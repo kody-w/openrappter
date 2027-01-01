@@ -47,7 +47,7 @@ describe('the conversation in the terminal', () => {
       onDelta('**Do'); onDelta('ne** now'); return answer('**Done** now');
     });
     const { out, it: assistant } = await talk(async type => { await type('make it polite'); await type('\r'); }, { getResponseStreaming });
-    for (const part of ['● I look.', '⎿ Updated a.txt +1 -1', '-hi', '+good day', '● Done now', 'raptr -c', 'done!', '\\VVv']) expect(out).toContain(part);
+    for (const part of ['● I look.', '⎿ Updated a.txt +1 -1', '-hi', '+good day', '● Done now', 'raptr -c', 'done!', '▜▜▜███']) expect(out).toContain(part);
     expect(assistant.setCharacter).toHaveBeenCalledWith({ voice: false });
     const kept = Chat.open(home, process.cwd())!;
     expect(kept.messages.map(({ content }) => content)).toEqual(['make it polite', '**Done** now']);
@@ -416,7 +416,7 @@ let at = -1; // In this order; what is drawn anew stands between them.
 
   it('says which command waits for a person, and does not run it', async () => {
     expect(stripVTControlCharacters(outcome('Shell', { action: 'bash', command: 'npm test' }, '{"status":"error","blocked":true,"approval_required":true,"approval_id":"x"}', true).join())).toMatch(/^Not run: this one needs a person/);
-    expect(doing('Shell', { command: 'a\nb' })).toBe('Run(a)'); expect(doing('Weather', { place: 'Oslo' })).toBe('Weather(place: Oslo)');
+    expect(doing('Shell', { command: 'a\nb' })).toBe('Run(a)'); expect(doing('Weather', { place: 'Oslo' })).toBe('Weather(place: Oslo)'); expect([doing('Helpers', { questions: ['a', 'b'] }), doing('Helpers', { questions: ['a'] })]).toEqual(['Helpers(2 questions)', 'Helpers(1 question)']);
     expect([doing('Shell', { action: 'read', path: join(process.cwd(), 'src', 'a.ts') }), doing('Shell', { action: 'read', path: `${process.cwd()}-old/a.ts` })]).toEqual([`Read(${join('src', 'a.ts')})`, `Read(${process.cwd()}-old/a.ts)`]);
     const cwd = process.cwd(); for (const [action, path] of [['write', `${cwd}//etc/hosts`], ['write', `${cwd}/~/.zshrc`], ['list', `${cwd}/`]]) expect(doing('Shell', { action, path })).toContain(`(${path})`); // The short name would be another file.
     expect(doing('Shell', { command: `${cwd}/git push` })).toBe(`Run(${cwd}/git push)`);

@@ -26,7 +26,7 @@ import { askedHere, Chat, kept, setAuto, setClicks, setModel, setVoice } from '.
 import { asClaude, atTerminal, CLAUDE_MODELS, claudeModel } from '../providers/claude-code.js';
 import { placeOf as placeOfRar, rardex } from '../rars/index.js';
 import { isCommand, Line, type Key } from './line.js';
-import { BESIDE, type Mood, change, isChange, lasted, letters, listed, mint, printing, theEnd, type Prints, notRun, raptor, saidNo, something, tally, thousands, whole as allOf, type Call } from './look.js';
+import { BESIDE, PET, PET_ROWS, type Mood, change, isChange, lasted, letters, listed, mint, printing, theEnd, type Prints, notRun, raptor, saidNo, something, tally, thousands, whole as allOf, type Call } from './look.js';
 import { markdownRows, whole as ready } from './markdown.js';
 import { askForNotes, branch, filesLike, folderName, notes, short, withFiles } from '../terminal/place.js';
 import { clean, cut, Screen, width, wrap } from './screen.js';
@@ -75,7 +75,7 @@ export function shown(text: string): { text: string; spoken?: string } {
 const firstLine = (text: unknown) => clean(String(text ?? '')).trim().split('\n')[0];
 /** What an agent is about to do, in one line. */
 export function doing(tool: string, args: Record<string, unknown>): string {
-  const [verb, what] = tool !== 'Shell' ? [tool, Object.entries(args).filter(([, value]) => typeof value !== 'object').map(([name, value]) => name === 'query' || name === 'action' ? String(value) : `${name}: ${value}`).join(', ')]
+  const [verb, what] = tool !== 'Shell' ? [tool, Object.entries(args).filter(([, value]) => typeof value !== 'object' || Array.isArray(value)).map(([name, value]) => Array.isArray(value) ? `${value.length} ${value.length === 1 ? name.replace(/s$/, '') : name}` : name === 'query' || name === 'action' ? String(value) : `${name}: ${value}`).join(', ')]
     : args.action === 'read' ? ['Read', args.offset ? `${args.path}, from line ${args.offset}` : args.path ?? args.query] : args.action === 'write' ? ['Write', args.path] : args.action === 'edit' ? ['Edit', args.path]
       : args.action === 'list' ? ['List', args.path ?? '.'] : args.action === 'search' ? ['Search', `${args.pattern ?? args.query}${args.path ? ` in ${args.path}` : ''}`] : ['Run', args.command ?? args.query];
   // A file in this folder by its short name, as the person would say it. Never where that would name another one, and never a command.
@@ -161,8 +161,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   /** A press on the raptr pets it. Whatever else is done with the mouse is meant for the terminal, which has it back until the next key. */
   const pressedAt = (what: string) => {
     const [, button, x, y, end] = /^<(\d+);(\d+);(\d+)([Mm])$/.exec(what) ?? []; if (end !== 'M') return;
-    if (Number(button) || petAt === undefined || Number(x) < screen.wide - 14) { mouse(false); return; }
-    spot = row => { const line = Number(y) - row + cursorAt; if (line >= petAt! - 1 && line < petAt! + 5) feels('petted'); else mouse(false); };
+    if (Number(button) || petAt === undefined || Number(x) < screen.wide - PET) { mouse(false); return; }
+    spot = row => { const line = Number(y) - row + cursorAt; if (line >= petAt! - 1 && line < petAt! + PET_ROWS) feels('petted'); else mouse(false); };
     output.write('\x1b[6n'); // Where the cursor stands: from there on the lines are counted.
   };
 
@@ -280,7 +280,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       const rest = [[called(who()), place, keys], [called(who()), keys], [keys]].map(some => some.join(' · ')).find(some => width(mode()) + width(some) + 20 <= wide) ?? '';
       lines.push(cut(hint || command ? chalk.dim(`  ${hint || 'You run this, not the AI'}`) : `  ${mint(plan.on ? `‖ ${mode()}` : `▸▸ ${mode()}`)}${chalk.dim(' (shift+tab)')}${rest ? chalk.dim(` · ${rest}`) : ''}`, wide));
     }
-    if (pet) for (const [row, part] of raptor(turn, !!busy, 'raptr', mood && Date.now() < mood.until ? mood.is : undefined, petted).entries()) { const at = first + row, there = lines[at] ?? ''; lines[at] = `${there}${' '.repeat(Math.max(0, all - 14 - width(there)))}${part}`; }
+    if (pet) for (const [row, part] of raptor(turn, !!busy, 'raptr', mood && Date.now() < mood.until ? mood.is : undefined, petted).entries()) { const at = first + row, there = lines[at] ?? ''; lines[at] = `${there}${' '.repeat(Math.max(0, all - PET - width(there)))}${part}`; }
     const gone = Math.max(0, lines.length - (screen.high - 1)); cursorAt = Math.max(0, top + at[0] - gone); petAt = pet ? first - gone : undefined;
     screen.show({ lines: lines.slice(-(screen.high - 1)), at: [cursorAt, at[1] + 2] });
   };
@@ -522,7 +522,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const quiet = Date.now() - pressed; pressed = Date.now();
     // The end of a paste can get lost. Ctrl+C by itself gives the keys back; within a paste more follows at once.
     clearTimeout(alone);
-    if (pasting && key.ctrl && key.name === 'c' && quiet > 300) alone = setTimeout(() => { if (pasting === 'line') line.key(undefined, { name: 'paste-end' } as Key); pasting = undefined; draw(); }, 60);
+    if (pasting && key.ctrl && key.name === 'c' && quiet > 300) alone = setTimeout(() => { if (pasting === 'line') line.key(undefined, { name: 'paste-end' } as Key); pasting = undefined; hint = ''; draw(); }, 60);
     // What is pasted goes where it began: into the line, or nowhere while a question stands there.
     if (key.name === 'paste-start') pasting = cards.length ? 'nowhere' : 'line';
     const into = pasting;

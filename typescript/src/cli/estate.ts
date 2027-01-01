@@ -219,7 +219,7 @@ export function registerEstateCommand(program: Command): void {
   cmd.command('refresh', { hidden: true }).description('What the gateway does for keep and share').action(safe(async () => {
     const home = homeDir();
     if (!due(home)) return;
-    const { gather, takeStock, tradeAll } = await import('../estate/everywhere.js'), { lan } = config(home), local = lan.enabled && peers(home).length ? await localPeer(home, lan) : undefined;
+    const { everywhere, gather, takeStock, tradeAll } = await import('../estate/everywhere.js'), { lan } = config(home), local = lan.enabled && peers(home).length ? await localPeer(home, lan) : undefined;
     await round(home, async () => {
       const s = await search(userInfo().homedir, { stop: AbortSignal.timeout(4 * LONGEST_MS), skip: [home], waiting: unchosen(home) });
       if (!s.whole) throw new Error('The search ran out of time, so nothing was changed.');
@@ -228,7 +228,7 @@ export function registerEstateCommand(program: Command): void {
       const { plan: p } = await gather(home, s, local, true), before = entries(home).length;
       if (!chosen(home).keep) return; // Turned off meanwhile, by an undo for example.
       build(home, p, new Date(), true);
-      if (entries(home).length > before) writeMap(home, p);
+      if (entries(home).length > before) writeMap(home, plan(everywhere(home, s))); // Also what was left out of the rappters.
     }).catch(error => { console.error('The estate:', error instanceof Error ? error.message : error); process.exit(1); });
     process.exit(0);
   }));

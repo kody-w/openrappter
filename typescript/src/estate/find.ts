@@ -68,7 +68,7 @@ function agentName(path: string, text?: string, home = userInfo().homedir, /** W
   if (text === undefined || camel) return { name: camel ? snake(stem) : 'nameless_agent', derived: true };
   const inIt = /^[ \t]*class\s+(\w+)\s*\(\s*(?:\w+\.)*BasicAgent\s*\)/m.exec(text)?.[1] ?? '';
   let name = /^_*(?:My)?_*Agent$/i.test(inIt) ? '' : snake(inIt);
-  for (let at = dirname(path); !proper.test(name) && at !== home && dirname(at) !== at; at = dirname(at)) if (!plainFolder.test(basename(at)) && !(isDownload(join(at, '_')) && !isDownload(at))) { name = snake(asName(basename(at))); break; }
+  for (let at = dirname(path); !proper.test(name) && at !== home && dirname(at) !== at && (isDownload(at) || !isDownload(join(at, '_'))); at = dirname(at)) if (!plainFolder.test(basename(at))) { name = snake(asName(basename(at))); break; }
   return { name: proper.test(name) ? name : `agent_${hash(Buffer.from(text)).slice(0, 8)}_agent`, derived: true };
 }
 

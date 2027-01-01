@@ -51,13 +51,12 @@ export class EstateAgent extends BasicAgent {
       const without = gone.length ? `\n${forMember() ? n(gone.length, 'rappter') : gone.map(r => r.name).join(', ')} you removed, so ${gone.length === 1 ? 'it stays' : 'they stay'} out. To have ${gone.length === 1 ? 'it' : 'them'} again: raptr estate build` : '';
       if (!made.rappters.length) return say(`There is nothing here to make a rappter from.${this.left(p)}${without}`);
       const said = await this.asked('build', 'Make these rappters?', `${this.summary(made, true)}${without}\n\nThey get copies. The files stay where they are, and undo takes it back.`, async () => {
-        const { rappters, changed } = build(home, p, new Date(), true); writeMap(home, plan(all)); await estateChanged(); const wrong = forMember() ? '' : await brokenWords(home);
+        const { rappters: now, still, changed } = build(home, p, new Date(), true), rappters = [...now, ...still.filter(one => !now.some(r => r.id === one.id))]; writeMap(home, plan(all)); await estateChanged(); const wrong = forMember() ? '' : await brokenWords(home);
         return say(`${rappters.length} rappters are ready${forMember() ? '' : `: ${rappters.map(r => r.name).join(', ')}`}.${changed.length ? ` ${changed.length} files changed meanwhile and stayed as they were.` : ''}${wrong ? `\n${wrong}` : ''}`);
       });
       return JSON.stringify({ ...JSON.parse(said), found: sum }); // What the card is about, for the talk.
     }
     if (action === 'tidy') {
-      const p = plan(all);
       if (!p.tidy.length) return say('There are no loose copies to move.');
       return this.asked('tidy', `Move ${p.tidy.length} loose copies aside?`, `${p.tidy.map(f => f.path).join('\n')}\n\nNothing is deleted, and undo puts them back.`, async () => {
         const { moved, left } = tidy(home, p);

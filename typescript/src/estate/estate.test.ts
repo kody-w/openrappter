@@ -310,14 +310,14 @@ it('the same file in Downloads, where its name would be another, neither comes b
 });
 it('no agent is called after a folder for downloads, whatever that is called', async () => {
   put('.config/user-dirs.dirs', 'XDG_DOWNLOAD_DIR="$HOME/Descargas"\n');
-  const bare = (words: string) => agent('', words).replace(/class .*\(BasicAgent\)/, 'class Agent(BasicAgent)'); put('Descargas/agent.py', bare('one')); put('Descargas/agent (1).py', bare('two')); put('Descargas/garden/agent.py', bare('three'));
-  const names = (await look()).search.found.map(f => f.name).sort(); expect(names).toHaveLength(3); expect(new Set(names).size).toBe(3); expect(names.join()).not.toContain('descargas'); expect(names).toContain('garden_agent');
+  const bare = (words: string) => agent('', words).replace(/class .*\(BasicAgent\)/, 'class Agent(BasicAgent)'); put('Descargas/agent.py', bare('one')); put('Descargas/agent (1).py', bare('two')); put('Descargas/garden/agent.py', bare('three')); put('OneDrive/Downloads/agent.py', bare('four')); put('OneDrive/Downloads/agent (1).py', bare('five'));
+  const names = (await look()).search.found.map(f => f.name).sort(); expect(names).toHaveLength(5); expect(new Set(names).size).toBe(5); expect(names.join()).not.toContain('descargas'); expect(names).toContain('garden_agent');
 });
 it('asked in a chat to make rappters, it says what it leaves out: downloads nobody chose, and what the person removed', async () => {
   vi.stubEnv('OPENRAPPTER_HOME', home); mkdirSync(home, { recursive: true });
   try {
     const estate = new EstateAgent(root), ask = async (action: string) => (JSON.parse(await estate.perform({ action })) as { message: string }).message, made = () => readdirSync(join(home, 'rappters')).sort();
-    put('Downloads/bill_agent.py', agent('Bill', 'Writes an invoice')); expect(await ask('build')).toMatch(/nothing here[\s\S]*1 more lies in Downloads/); expect(await listOpen()).toEqual([]);
+    put('Downloads/bill_agent.py', agent('Bill', 'Writes an invoice')); expect(await ask('build')).toMatch(/nothing here[\s\S]*1 more lies in Downloads/); expect(await ask('tidy')).toBe('There are no loose copies to move.'); expect(await listOpen()).toEqual([]);
     put('work/film_agent.py', agent('Film', 'Makes a video')); put('work/mail_agent.py', agent('Mail', 'Sorts the e-mail'));
     const go = async () => { await ask('build'); const [card] = await listOpen(); await answer(card.id, 1, 'test'); return { card: JSON.stringify(card), said: await ask('build') }; };
     const first = await go(); expect(first.card).toContain('1 more lies in Downloads'); expect(made()).toEqual(['maker', 'organizer']);

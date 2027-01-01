@@ -58,6 +58,7 @@ export function jobFrom(params: Record<string, unknown>): CronJobPatch {
     job.message = said.trim();
   }
   if (params.enabled !== undefined) job.enabled = params.enabled === true;
+  if (typeof params.tell === 'string' && /^[\w:.-]{1,200}$/.test(params.tell)) job.tell = params.tell;
   // Both pages have a name of their own for "whoever answers the chat".
   if (typeof params.agentId === 'string' && params.agentId) job.agentId = /^(default|main)$/.test(params.agentId) ? 'Assistant' : params.agentId;
   return job;
@@ -75,13 +76,13 @@ export async function cronJobs(service: CronService, file: string): Promise<Cron
       const jobs: CronJob[] = [];
       for (const item of kept) {
         try {
-          const { name, schedule, message, enabled, agentId } = jobFrom(item);
+          const { name, schedule, message, enabled, agentId, tell } = jobFrom(item);
           if (typeof item.id !== 'string' || !schedule || !message) throw new Error('incomplete');
           const dates = Object.fromEntries(['lastRun', 'updatedAt'].flatMap(key => typeof item[key] === 'string' ? [[key, item[key]]] : []));
           // As the pages and the menu bar app saved a job that then never ran, or ran without its words. Whoever made it gave
           // up on it or made it again, so it is shown and waits to be turned on. Every job is saved with a message now.
           const old = typeof item.schedule !== 'string' || !item.message || !!item.payload || /^(default|main)$/.test(item.agentId ?? '');
-          jobs.push({ ...dates, id: item.id, name: name ?? item.id, schedule, message, enabled: !old && (enabled ?? true), agentId: agentId ?? 'Assistant',
+          jobs.push({ ...dates, ...(tell ? { tell } : {}), id: item.id, name: name ?? item.id, schedule, message, enabled: !old && (enabled ?? true), agentId: agentId ?? 'Assistant',
             createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString() });
         } catch (error) {
           aside.push(item);
@@ -107,10 +108,10 @@ export async function cronJobs(service: CronService, file: string): Promise<Cron
     get: id => { const job = service.getJob(id); return job && shown(job); },
     async add(params) {
       may();
-      const { name, schedule, message, enabled = true, agentId = 'Assistant' } = jobFrom(params);
+      const { name, schedule, message, enabled = true, agentId = 'Assistant', tell } = jobFrom(params);
       if (!name || !schedule || !message) throw new InvalidParams(`A job needs ${!name ? 'a name' : !schedule ? 'a schedule' : 'words: what should be done?'}`);
       due(schedule);
-      const job = await service.addJob({ name, schedule, message, enabled, agentId });
+      const job = await service.addJob({ name, schedule, message, enabled, agentId, ...(tell ? { tell } : {}) });
       save();
       return shown(job);
     },

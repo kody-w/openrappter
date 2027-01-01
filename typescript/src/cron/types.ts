@@ -9,6 +9,8 @@ export interface CronJob {
   agentId: string;
   message: string;
   enabled: boolean;
+  /** The chat on this computer that asked for it, and hears what came of it (tell.ts). */
+  tell?: string;
   lastRun?: string;
   nextRun?: string;
   createdAt: string;
@@ -21,6 +23,7 @@ export interface CronJobCreate {
   agentId?: string;
   message: string;
   enabled?: boolean;
+  tell?: string;
 }
 
 export interface CronJobPatch {
@@ -29,6 +32,7 @@ export interface CronJobPatch {
   agentId?: string;
   message?: string;
   enabled?: boolean;
+  tell?: string;
 }
 
 export interface CronStatus {

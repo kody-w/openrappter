@@ -1,0 +1,36 @@
+name: Windows proof
+
+# The Windows twin of mac-proof.yml: once a night, and at a change to the installer, a Windows machine that nobody uses installs
+# OpenRappter from nothing and uses it from a new window. Once as GitHub has it, once without Node.js, winget and Chocolatey.
+on:
+  schedule:
+    - cron: '27 4 * * *'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'install.ps1'
+      - 'tests/install/fresh-windows.ps1'
+      - '.github/workflows/windows-proof.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fresh-install:
+    name: Install on a fresh Windows${{ matrix.without && ', without Node.js' || '' }}
+    if: github.repository == 'kody-w/openrappter'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        without: ['', '-WithoutNode']
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: ./tests/install/fresh-windows.ps1 ${{ matrix.without }}

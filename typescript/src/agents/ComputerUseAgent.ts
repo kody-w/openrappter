@@ -206,7 +206,8 @@ export class ComputerUseAgent extends BasicAgent {
   }
 
   protected async runFile(file: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
-    return execFileAsync(file, args, { encoding: 'utf8', env: appEnv() });
+    // Only what opens an app: `cc` below needs the name raptr set, or a Mac without the tools shows Apple's window.
+    return execFileAsync(file, args, { encoding: 'utf8', ...(file === '/usr/bin/open' ? { env: appEnv() } : {}) });
   }
 
   protected async takeScreenshot(): Promise<string> {

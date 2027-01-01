@@ -336,6 +336,11 @@ class Mail(BasicAgent):
     answers.push({ content: 'A.' }, { content: 'B.' }, { content: 'C.' });
     await chat.getResponse('how often does my cactus need water?'); expect(last()).toContain('rappter garden, which has "plants: Says how often'); expect(last().startsWith('how often does my cactus need water?\n\n<may_fit>')).toBe(true); expect(last().match(/<\/may_fit>/g)).toHaveLength(1);
     await chat.getResponse('hello'); expect(last()).toBe('hello');
+    // The app's window: nobody can say who typed it, and it puts its own words behind.
+    const { typed } = await import('../security/ask-first.js'), { byItself } = await import('../gateway/elsewhere.js'), fromApp = 'how often does my cactus need water?\n\nAnswer in under 60 words, then end with |||VOICE||| and a one or two sentence spoken version.';
+    answers.push({ content: 'D.' }, { content: 'E.' });
+    await typed.run('', () => chat.getResponse(fromApp)); expect(last()).toContain('rappter garden, which has "plants');
+    await typed.run('', () => byItself.run(true, () => chat.getResponse('how often does my cactus need water?'))); expect(last()).not.toContain('garden'); // A job goes on as before.
     await askedIn.run({ channel: 'telegram', conversationId: '7001', sessionId: 't', from: '7001' }, () => chat.getResponse('how often does my cactus need water?')); expect(last()).not.toContain('garden');
   });
 

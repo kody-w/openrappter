@@ -25,7 +25,7 @@ import { duringTask } from '../lan/activity.js';
 import { toldOf, wished } from '../estate/wished.js';
 import { asTheAiReads, asTheySaid } from '../gateway/app-words.js';
 import { withEarlier, writing } from './owner-name.js';
-import { elsewhere } from '../gateway/elsewhere.js';
+import { byItself, elsewhere } from '../gateway/elsewhere.js';
 import { failed, lived } from '../lan/life.js';
 import { homeDir } from '../lan/peers.js';
 import {
@@ -862,10 +862,13 @@ const now = learn.getLoadedAgents();
     }
   }
 
-  /** Which rappter the question sounds like. Only for the person: what theirs are called is nobody else's business. */
+  /**
+   * Which rappter the question sounds like. Only for the person: what theirs are called is nobody else's business. It allows nothing, so the question itself
+   * counts also where nobody can say who typed it: that is every question from the app's window. Not in a job: one that always did its work alone would stop at a card.
+   */
   private hint(message: string): string {
     if (somebodyElse()) return '';
-    for (const agent of this.agents.values()) if (agent instanceof RappterAgent && offered(agent)) return agent.hint(typed.getStore() ?? message);
+    for (const agent of this.agents.values()) if (agent instanceof RappterAgent && offered(agent)) return agent.hint(typed.getStore() || (byItself.getStore() ? '' : asTheySaid(message)));
     return '';
   }
 

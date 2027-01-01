@@ -44,13 +44,13 @@ ZIPS = {".docx": r"word/document\.xml", ".xlsx": r"xl/(sharedStrings|worksheets/
 PAGES = {".html", ".htm", ".rtf"}
 # What nobody looks for in this way, and what is nobody's business.
 NOT_IN = {"node_modules", "__pycache__", "venv", "target", "build", "dist", "Library", "site-packages"}
-_KEY = r"(api|ssh|gpg|pgp|private|secret|access|auth|licen[sc]e|product|security|recovery|encryption|master|wallet|wi ?fi|wlan) ?keys?"
+_KEY = r"(api|aws|openai|github|ssh|gpg|pgp|private|secret|access|auth|licen[sc]e|product|security|recovery|encryption|master|wallet|wi ?fi|wlan) ?keys?"
 # Read in `plain_name`: small letters, one space between the words. Whole words where the word also stands inside everyday ones.
 PRIVATE = re.compile(
-    r"passwor[dt](?!h)|passwd|pass words?|pass ?codes?\b|pass ?phrase|pass ?keys?\b|credentials?\b|backup codes?|(recovery|seed) (codes?|phrases?|words?)|service account"
+    r"pa(ss|\u00df)w(o|\u00f6|oe)r[dt](?!h)|passwd|\bpass (words?|w\u00f6rter)\b|\bpass ?codes?\b|\bpass ?phrase|\bpass ?keys?\b|credentials?\b|backup codes?|(recovery|seed) (codes?|phrases?|words?)|service account\b"
     r"|kennw(o|\u00f6)rt|zugangsdaten|anmeldedaten|log ?in ?(daten|data)|contrase\u00f1a|mots? de passe|wachtwoord|l\u00f6senord|adgangskode|passord|has\u0142[oa]|\u043f\u0430\u0440\u043e\u043b"
     r"|\u5bc6\u7801|\u5bc6\u78bc|\u30d1\u30b9\u30ef\u30fc\u30c9|\ube44\ubc00\ubc88\ud638|bitwarden|1password|keepass|lastpass|dashlane"
-    r"|\b(secrets?|senhas?|pw|pin ?codes?|pin numbers?|logins?|tokens?|t?otp codes?|totp|2fa|mfa codes?|\u015fifre|parola|heslo|identifiants)\b|\b" + _KEY + r"\b"
+    r"|\b(secrets?|senhas?|pw|pin ?codes?|pin numbers?|(bank|card|karten|sim) ?pins?|pin (visa|mastercard|card|karte|bank|sim)|keys? backup|logins?|tokens?|t?otp codes?|totp|2fa|mfa codes?|\u015fifre|parola|heslo|identifiants)\b|\b" + _KEY + r"\b"
     r"|\b(api|ssh|wlan|privater?|lizenz|produkt|wiederherstellungs) ?schl\u00fcssel|^(my |mis |meine )?(keys?|pins?|claves?|schl\u00fcssel)( \d+)?$", re.I)
 ENDS = {".pem", ".p12", ".pfx", ".p8", ".ppk", ".ovpn", ".kdb", ".kdbx", ".keychain", ".env", ".1pux", ".gpg", ".asc"}
 A_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY")
@@ -64,7 +64,7 @@ def plain_name(name, apart=True):
     """ "WifiKey_2.txt" as its words: "wifi key 2"."""
     s = os.path.splitext(unicodedata.normalize("NFC", name))[0]
     if apart:
-        s = re.sub(r"(?<=[a-z\u00df-\u00ff])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", s)
+        s = re.sub(r"(?<=[a-z\u00df-\u00ff])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[^\W\d_])(?=\d)", " ", s)
     return re.sub(r"[\s_.,;()+-]+", " ", s).strip().lower()
 
 

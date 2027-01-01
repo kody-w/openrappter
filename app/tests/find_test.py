@@ -41,9 +41,12 @@ for n in ("keys.txt", "api key.txt", "apikey.json", "ssh-keys.md", "Kennwort.txt
           "tokens.csv", "Logins.csv", "PIN codes.txt", "2FA backup codes.txt", "Passwords/list.txt", "My Keys/a.txt", unicodedata.normalize("NFD", "Schl\u00fcssel 2.txt")): put("Documents/" + n, "Wombat")
 for n in ("passkeys.txt", "pincode.txt", "Logindaten.txt", "Pass words.txt", "pw.txt", "MyKeys.txt", "WifiKey.txt", "AuthKey.txt", "GoogleLogin.txt", "APIKey.txt", "KeePass export.csv", "bitwarden_export.json", "seed words.txt", "server.key"): put("Documents/" + n, "Wombat")
 v = find("Wombat")[0]; assert not v["found"] and v["stayed_closed"] >= 30 and "stayed closed because" in v["message"], v
+for n in ("Passw\u00f6rter.txt", "PASSW\u00d6RTER.docx", "Meine Passw\u00f6rter.xlsx", "Passwoerter.txt", "Pa\u00dfw\u00f6rter.txt", "Passw\u00f6rter", "Passwort.txt", "My Password list.txt", "Logins2026.csv", "keys2.txt", "secrets2.txt", "pw2.txt", "tokens2.csv",
+          "2fa.txt", "AWS keys.txt", "openai key.txt", "keys-backup.txt", "bank pin.txt", "PIN Visa.txt", "1Password.csv"):
+    assert f.private(n) and f.private(unicodedata.normalize("NFD", n)), n
 # Everyday names that only hold such a word are open.
 fine = ("Key figures 2026.txt", "Key points.md", "Answer key.txt", "Piano keys.txt", "Secretary minutes.txt", "Recovery plan knee.txt", "Passworth Ltd.txt", "Rosenhaus invoice.txt", "Eisenhauer contract.txt", "Enclave.txt", "Palabras clave.txt",
-        "Schl\u00fcssel\u00fcbergabe Wohnung.txt", "Umlageschl\u00fcssel 2026.txt", "OTP Bank statement.txt", "MFA thesis.txt", "Pin board.txt", "log in the forest.txt", "Key Accounts/Hagen.txt", "Passport.txt", "Passage.txt")
+        "Schl\u00fcssel\u00fcbergabe Wohnung.txt", "Umlageschl\u00fcssel 2026.txt", "OTP Bank statement.txt", "MFA thesis.txt", "Pin board.txt", "log in the forest.txt", "Key Accounts/Hagen.txt", "Passport.txt", "Passage.txt", "Compass codes.txt", "Trespass keys.txt", "Customer Service Accounts 2026.txt", "Pinned notes.txt", "Turkeys 2.txt")
 assert not [n for n in fine if f.private(os.path.basename(n)) or f.private(n.split("/")[0])], [n for n in fine if f.private(os.path.basename(n))]
 assert not f.private("Talk.key", 400000) and f.private("server.key", 1700)
 put("Documents/Key Accounts/Numbat.txt", "Numbat notice 6 weeks"); assert find("Numbat", "notice")[1][0] == "Numbat.txt"

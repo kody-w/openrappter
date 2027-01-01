@@ -363,7 +363,7 @@ def _seen(words):
 
 FIND_ASKS = ("May I look for things in your files?", "When you ask for something of your own, I look through your Documents, Desktop, Downloads and cloud folders on this computer. I change nothing. What fits goes to the AI that answers you. Files and folders that I recognise by their name as passwords, keys or logins stay closed. I can't recognise all of them.")
 # Those words are true of one ability only, the one that comes with OpenRappter (tests/asks_first_test.py keeps this right).
-FIND_IS = "5e32dd5048859da59b0008e556b939f4517aac2d7d12872e775bc39287bd9838"
+FIND_IS = "6b0bde136b1c295dc234c2e51ab86cfac7389407109bc59e21da11749c2246cb"
 NOT_MINE = ("Use another ability called Find?", "This one did not come with OpenRappter, so I can't say what it reads or does. Its file: %s")
 
 

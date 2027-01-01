@@ -10,6 +10,9 @@ assert asks("CopilotCLI", action="dispatch", task="Tidy my desktop") and asks("C
 to = asks("iMessage", recipient="A" * 70 + " +49 1", message="Hi")[1]; assert "+49 1" in to and '"Hi"' in to and not asks("Web", action="search", query="rm -rf")
 for c in ("pbcopy --version", "yes --version", "reboot --version"): assert asks("RemoteControl", command=c), c
 assert "host: studio" in asks("RemoteControl", command="df -h", host="studio")[1] and "folder: /x" in asks("ClaudeCode", task="x", folder="/x")[1]
+for gap in ("\u3164", "\u2800", "\u00a0", "\ud800"): assert "\\u{%x}" % ord(gap) in asks("RemoteControl", command="ls" + gap + "; rm x")[1], ascii(gap)
+far = asks("RemoteControl", command="ls" + " " * 900 + "\n  " * 300 + "; rm x")[1]; assert "(900 spaces)" in far and "empty lines)" in far and len(far) < 200, far
+assert "sandbox: False" in asks("ClaudeCode", task="x", sandbox=False)[1]
 assert "\\u{202e}" in asks("RemoteControl", command="rm a\u202eb")[1] and "\\u{200b}" in asks("ClaudeCode", task="a\u200bb")[1]
 
 
@@ -45,15 +48,21 @@ ns["_card"] = None; RemoteControl.ran.clear(); one = RemoteControl(); ns["_watch
 at, said = os.path.join(home, "find_agent.py"), []
 def card(title, ctx, yes, wait=120): said.append(yes); return answer[0]
 ns["_card"], answer, may = card, [None], lambda here: (os.environ.__setitem__("OPENRAPPTER_HERE", here), ns["_may_find"](at))[1]
-open(at, "w").write("one")
+import hashlib
+theirs = open(os.path.join(R, "agents", "find_agent.py"), "rb").read() if "R" in globals() else open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agents", "find_agent.py"), "rb").read()
+theirs = theirs.replace(b"\r\n", b"\n"); assert hashlib.sha256(theirs).hexdigest() == ns["FIND_IS"], "find_agent.py changed: FIND_IS in synapse/worker.py is the SHA-256 of it"
+open(at, "wb").write(theirs)
 assert may("1") is None and may("1") is None and len(said) == 2, "no answer is no yes"
 answer[0] = False; assert may("1") is False and may("1") is False and len(said) == 4, "a no is no yes"
 answer[0] = True; assert may("0") and said[-1] == "Yes, this once" and may("0") and len(said) == 6, "from elsewhere each time"
 assert may("1") and said[-1] == "Yes, always" and may("1") and len(said) == 7, "once, here"
 answer[0] = False; assert may("0") is False and may("1") is True, "the yes of here is not for elsewhere"
-open(at, "w").write("two"); assert may("1") is False, "another file is asked about again"
+open(at, "wb").write(theirs.replace(b"\n", b"\r\n")); assert may("1") is False, "other bytes are asked about again"
+open(at, "w").write("two"); answer[0] = True; n = len(said); assert may("1") and may("1") and said[n:] == ["Yes, this once"] * 2, "another ability called Find gets its own card, each time"
+open(at, "wb").write(theirs); assert may("1") and len(said) == n + 2, "and takes nothing from the yes of the real one"; answer[0] = False
 class Find:
     def perform(self, words=None): return "looked"
-one = Find(); ns["_watch"]("Find", one); assert "stay closed" in json.loads(one.perform(words=["rent"]))["message"]
+one = Find(); ns["_watch"]("Find", one); assert "stay closed" in json.loads(one.perform(["rent"]))["message"], "words without their name"
+assert "stay closed" in json.loads(one.perform(words=["rent"]))["message"]
 answer[0] = True; assert one.perform(words=["rent"]) == "looked"
 print("they ask first: all right")

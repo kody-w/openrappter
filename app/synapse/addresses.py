@@ -6,7 +6,7 @@ search or a file, exactly as they gave them. The first page of a host that was n
 """
 import json, re, urllib.parse
 
-OUTSIDE = {"Web", "ReadFile"}               # what comes back from these was written by others
+OUTSIDE = {"Web", "ReadFile", "Find"}       # what comes back from these was written by others
 TOLD = {"Herd", "LongJob"}                  # and from these by another AI that may have read it: that gives no address either
 FREE = {"ShowPage"}                         # a drawn page reaches nothing (ui_page.rs)
 OPEN = ("wikipedia.org",)                   # nobody there is told who asked for what

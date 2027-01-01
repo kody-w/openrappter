@@ -328,7 +328,7 @@ CARD_HOLDS = 2000
 def _asks_first(name, args):
     """What the person's own Brainstem brings along can do more than they think of when this AI reads a page or a window for them:
     these act at once and for good, and none of them asks. So the person is asked here. (the card's title, its words, its yes)"""
-    a = {k: str(v or "").strip() for k, v in args.items()}
+    a = {k: "" if v is None else str(v).strip() for k, v in args.items()}
     # Everything else that was named goes on the card, too: a folder or another computer changes what the same words do.
     more = "".join("\n%s: %s" % (k, v) for k, v in sorted(a.items()) if v and k not in ("command", "task", "message", "recipient", "action", "user_guid"))
     if name == "RemoteControl" and a.get("command") and (more or not ONLY_SHOWS.fullmatch(a["command"])):
@@ -345,10 +345,16 @@ def _asks_first(name, args):
 def _seen(words):
     """What doesn't show, or turns the words around, is written out: a card that looks harmless has to be harmless."""
     import unicodedata
-    return "".join(c if c == "\n" or unicodedata.category(c) not in ("Cc", "Cf", "Zl", "Zp", "Co", "Cn") else "\\u{%x}" % ord(c) for c in words)
+    words = "".join(c if c in "\n " or unicodedata.category(c) not in ("Cc", "Cf", "Zs", "Zl", "Zp", "Co", "Cn", "Cs") and c not in "\u3164\u2800\u115f\u1160\uffa0" else "\\u{%x}" % ord(c) for c in words)
+    # Nor does a long gap push the end of it out of sight.
+    words = re.sub(r"\n(?: *\n){2,}", lambda m: "\n(%d empty lines)\n" % (m[0].count("\n") - 1), words)
+    return re.sub(r" {4,}", lambda m: " (%d spaces) " % len(m[0]), words)
 
 
-FIND_ASKS = ("May I look for things in your files?", "When you ask for something of your own, I look through your Documents, Desktop, Downloads and cloud folders on this computer. I change nothing. What fits goes to the AI that answers you. Files with passwords or keys in their name stay closed.")
+FIND_ASKS = ("May I look for things in your files?", "When you ask for something of your own, I look through your Documents, Desktop, Downloads and cloud folders on this computer. I change nothing. What fits goes to the AI that answers you. Files and folders named after passwords, keys or logins stay closed. A password in a file with another name I can't know about.")
+# Those words are true of one ability only, the one that comes with OpenRappter (tests/asks_first_test.py keeps this right).
+FIND_IS = "2a225648298d3609cd02c833eff2a2b83cb2570a728900600da83d5df55da62c"
+NOT_MINE = ("Use another ability called Find?", "This one did not come with OpenRappter, so I can't say what it reads or does. Its file: %s")
 
 
 def _may_find(source):
@@ -364,6 +370,8 @@ def _may_find(source):
         except OSError:
             return b""
     it = read(source)
+    if hashlib.sha256(it.replace(b"\r\n", b"\n")).hexdigest() != FIND_IS:
+        return _card(NOT_MINE[0], _seen(NOT_MINE[1] % (source or "unknown")), "Yes, this once")
     this = hashlib.sha256(it).hexdigest() if it else ""
     if here and this and read(at).decode("ascii", "replace").strip() == this:
         return True
@@ -424,7 +432,7 @@ def _watch(name, one):
         nobody_gave = GIVEN.refuses(name, args) if GIVEN else None
         if nobody_gave:
             return json.dumps({"status": "error", "message": ADDRESSES.SAY % nobody_gave})
-        if name == "Find" and args.get("words"):
+        if name == "Find" and (given or args):
             yes = _may_find(call["file"])
             if not yes:
                 return json.dumps({"status": "error", "message": "%s Their files stay closed. Say so in one line, and ask them to tell you or to give you the file." % ("They gave no answer within two minutes." if yes is None else "They said no.")})

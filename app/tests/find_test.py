@@ -27,6 +27,30 @@ assert find()[0]["status"] == "error"
 put("Desktop/to do.txt", "- order new blades\n"); many = ["deadline", "expires", "renew", "cancel", "31 December", "Dec 31", "2026-12-31", "12/31", "year end", "unpaid", "overdue", "invoice", "due", "to do", "todo"]
 v, names = find(*many); assert names == ["to do.txt"] and "not_looked_for" not in v, v
 v, names = find(*["zz%d" % n for n in range(40)], "blades"); assert not names and v["not_looked_for"] == ["blades"], v
+# A link leads out of the named places, and the whole home is no named place.
+if hasattr(os, "symlink") and os.name != "nt":
+    put("Private/diary.txt", "Quokka at the lake"); put(".ssh/id_x", "Quokka")
+    for n, to in (("holiday.txt", "Private/diary.txt"), ("notes2.txt", ".ssh/id_x"), ("more", "Private")): os.symlink(os.path.join(H, to), os.path.join(H, "Documents", n))
+    os.symlink(H, os.path.join(H, "Dropbox")); os.symlink(os.path.join(H, ".ssh"), os.path.join(H, "OneDrive")); assert find("Quokka")[1] == [] and [os.path.basename(p) for p in f.places()] == ["Documents", "Desktop"]
+    os.remove(os.path.join(H, "Dropbox")); os.makedirs(os.path.join(H, "Library/CloudStorage/Dropbox")); os.symlink(os.path.join(H, "Library/CloudStorage/Dropbox"), os.path.join(H, "Dropbox"))
+    put("Library/CloudStorage/Dropbox/far.txt", "Quokka tour"); assert find("Quokka")[1] == ["far.txt"], "a cloud folder that is a link itself"
+    os.mkfifo(os.path.join(H, "Documents/pipe.txt"))
+# What speaks of passwords, keys and logins in its name stays closed, a folder too, however the name is written.
+import unicodedata
+for n in ("keys.txt", "api key.txt", "apikey.json", "ssh-keys.md", "Kennwort.txt", "Kennw\u00f6rter.txt", "Contrase\u00f1as.txt", "Mot de passe.txt", "Zugangsdaten.txt", "Schl\u00fcssel.txt", "credentials.json", "service-account.json",
+          "tokens.csv", "Logins.csv", "PIN codes.txt", "2FA backup codes.txt", "Passwords/list.txt", "My Keys/a.txt", unicodedata.normalize("NFD", "Schl\u00fcssel 2.txt")): put("Documents/" + n, "Wombat")
+put("Documents/harmless.txt", "Wombat\n-----BEGIN OPENSSH " + "PRIVATE KEY-----\nx"); put("Documents/keynote.txt", "Wombat talk"); put("Documents/monkeys.txt", "Wombat zoo"); assert sorted(find("Wombat")[1]) == ["keynote.txt", "monkeys.txt"], find("Wombat")[1]
+# One broken or odd file stops nothing.
+with open(os.path.join(H, "Documents/offer.docx"), "rb") as o: b = bytearray(o.read())
+import time as clock; i = b.index(b"word/document.xml") + 17
+with zipfile.ZipFile(os.path.join(H, "Documents/big.docx"), "w", zipfile.ZIP_DEFLATED) as z: z.writestr("word/document.xml", "<" * (3 << 20))
+with zipfile.ZipFile(os.path.join(H, "Documents/bomb.docx"), "w", zipfile.ZIP_DEFLATED) as z: z.writestr("word/document.xml", b"\0" * (60 << 20))
+with zipfile.ZipFile(os.path.join(H, "Documents/hurt.docx"), "w", zipfile.ZIP_DEFLATED) as z: z.writestr("word/document.xml", "Platypus " * 999)
+with open(os.path.join(H, "Documents/hurt.docx"), "r+b") as o: o.seek(50); o.write(b"\xff" * 20)
+put("Documents/a.html", "<" * (3 << 20)); put("Documents/b.html", "<script " * (3 << 17)); put("Documents/c.html", "<p>Platypus &amp; co</p><script>Echidna</script><STYLE>Echidna</style> end"); put("Documents/d.txt", "Platypus here")
+t = clock.time(); v, names = find("Platypus"); assert sorted(names) == ["c.html", "d.txt"] and clock.time() - t < 6, (clock.time() - t, names)
+assert "Platypus & co" in json.dumps(v) and "Echidna" not in json.dumps(v) and "not_all" not in v, v
+for n in ("a.html", "b.html", "big.docx", "bomb.docx", "hurt.docx"): os.remove(os.path.join(H, "Documents", n))
 # The Mac's index is busy and says nothing: the files are read all the same, and soon.
 import subprocess, time; was, plat = subprocess.run, sys.platform
 def silent(*a, timeout=60, **k): time.sleep(timeout); raise subprocess.TimeoutExpired("mdfind", timeout)

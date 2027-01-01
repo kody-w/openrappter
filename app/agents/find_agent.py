@@ -5,14 +5,17 @@ It reads what is theirs without being told which file, so OpenRappter asks them 
 Brainstem can run it.
 """
 import datetime
+import io
 import json
 import math
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
@@ -41,8 +44,26 @@ ZIPS = {".docx": r"word/document\.xml", ".xlsx": r"xl/(sharedStrings|worksheets/
 PAGES = {".html", ".htm", ".rtf"}
 # What nobody looks for in this way, and what is nobody's business.
 NOT_IN = {"node_modules", "__pycache__", "venv", "target", "build", "dist", "Library", "site-packages"}
-PRIVATE = re.compile(r"passw|passcode|secret|private.?key|recovery|seed.?phrase|\.(pem|key|p12|pfx|kdbx|keychain|env|1pux)$|^id_(rsa|ed25519)|^\.", re.I)
+PRIVATE = re.compile(r"passw|passcode|passphrase|secret|recovery|seed.?phrase|credential|(api|ssh|private|access|license).?key|(?<![a-z])(keys?|pins?|tokens?|log.?ins?|2fa|mfa|t?otp)(?![a-z])|backup.?codes?|service.?account"
+                     r"|kennw(o|\u00f6)rt|zugangsdaten|schl\u00fcssel|contrase\u00f1a|clave|mots?.de.passe|identifiants|senha|wachtwoord|credenziali|has\u0142[oa]|\u043f\u0430\u0440\u043e\u043b|\u5bc6\u7801|\u5bc6\u78bc|\u30d1\u30b9\u30ef\u30fc\u30c9|\ube44\ubc00\ubc88\ud638"
+                     r"|\.(pem|key|p12|pfx|p8|ppk|ovpn|kdbx?|keychain|env|1pux|gpg|asc)$|^id_(rsa|dsa|ecdsa|ed25519)|^\.", re.I)
+A_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY")
 SECS, MOST, SHOWS, WORDS = 9, 40000, 5, 40
+HOLDS = 20 << 20            # so much is unpacked of one file, and no more
+# In a cloud, and not on this disk: reading it would fetch it (a Mac, then Windows: offline, or fetched when opened or read).
+ELSEWHERE_MAC, ELSEWHERE_WIN = 0x40000000, 0x1000 | 0x40000 | 0x400000
+
+
+def private(name):
+    return bool(PRIVATE.search(unicodedata.normalize("NFC", name)))
+
+
+def theirs(place):
+    """Whether a named place is one: a link to the whole home folder, to what is above it or to something hidden is not."""
+    home, real = os.path.realpath(os.path.expanduser("~")), os.path.realpath(place)
+    if home == real or home.startswith(real.rstrip(os.sep) + os.sep):
+        return False
+    return not real.startswith(home + os.sep) or not any(n.startswith(".") for n in os.path.relpath(real, home).split(os.sep))
 
 
 def places():
@@ -55,7 +76,7 @@ def places():
     for p in PLACES + more:
         p = os.path.join(home, p)
         r = os.path.realpath(p)
-        if os.path.isdir(p) and r not in seen:
+        if os.path.isdir(p) and r not in seen and theirs(p):
             seen.add(r)
             out.append(p)
     return out
@@ -67,13 +88,15 @@ def all_files(end):
 
     def walk(root, mine):
         for at, folders, files in os.walk(root, onerror=lambda e: shut.append(e.filename)):
-            folders[:] = [f for f in folders if not f.startswith(".") and f not in NOT_IN and not re.search(r"\.(app|photoslibrary|bundle|framework|xcodeproj|logicx|fcpbundle)$", f)]
+            folders[:] = [f for f in folders if not private(f) and f not in NOT_IN and not re.search(r"\.(app|photoslibrary|bundle|framework|xcodeproj|logicx|fcpbundle)$", f)]
             for f in files:
-                if not PRIVATE.search(f):
+                if not private(f):
                     p = os.path.join(at, f)
                     try:
-                        s = os.stat(p)
-                        mine.append((s.st_mtime, s.st_size, p))
+                        s = os.lstat(p)      # a link leads anywhere, and a pipe never ends: files only
+                        if stat.S_ISREG(s.st_mode):
+                            away = getattr(s, "st_flags", 0) & ELSEWHERE_MAC or getattr(s, "st_file_attributes", 0) & ELSEWHERE_WIN
+                            mine.append((s.st_mtime, -1 if away else s.st_size, p))
                     except OSError:
                         pass
             if time.time() > end or len(mine) > MOST:
@@ -95,23 +118,54 @@ def all_files(end):
     return sorted(out, reverse=True)[:MOST], list(dict.fromkeys(shut)), not late
 
 
+def without_tags(s):
+    """The words of a page. Each step goes forward only, so no page, however odd, takes long."""
+    out, at, opens, shuts = [], 0, re.compile(r"<(?:script|style)\b", re.I), re.compile(r"</(?:script|style)", re.I)
+    while True:
+        m = opens.search(s, at)
+        out.append(s[at:m.start() if m else len(s)])
+        end = shuts.search(s, m.end()) if m else None
+        if not end:
+            break
+        at = end.start()
+    first, *rest = " ".join(out).split("<")
+    return unescape(first + "".join(" " + (t.partition(">")[2] if ">" in t else t) for t in rest))
+
+
+def bytes_of(path):
+    """A file as it was seen: not a link that came in its place meanwhile."""
+    with open(os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)), "rb") as f:
+        return f.read(HOLDS) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else b""
+
+
 def said_in(path, size):
+    """What `words_of` reads, and nothing for a file that is broken in whatever way, or that is a key: one file never stops the others."""
+    try:
+        text = words_of(path, size) if size >= 0 else None
+    except Exception:
+        return None
+    return None if text and A_KEY.search(text) else text
+
+
+def words_of(path, size):
     """The words of a file, or None when this one can't be read here by itself (a PDF or a picture is found by its name, and on a Mac by its own index)."""
     ext = os.path.splitext(path)[1].lower()
-    try:
-        if ext in TEXT and size < 4 << 20:
-            with open(path, "rb") as f:
-                return f.read().decode("utf-8", "replace")
-        if ext in PAGES and size < 4 << 20:
-            with open(path, "rb") as f:
-                s = f.read().decode("utf-8", "replace")
-            return re.sub(r"\\[a-z]+-?\d* ?|[{}]", " ", s) if ext == ".rtf" else unescape(re.sub(r"(?s)<(script|style).*?</\1>|<[^>]+>", " ", s))
-        if ext in ZIPS and size < 20 << 20:
-            with zipfile.ZipFile(path) as z:
-                parts = [n for n in sorted(z.namelist()) if re.fullmatch(ZIPS[ext], n)][:30]
-                return "\n".join(unescape(re.sub(r"<[^>]+>", " ", re.sub(r"</(w:p|a:p|row|si|text:p)>", "\n", z.read(n).decode("utf-8", "replace")))) for n in parts)
-    except (OSError, ValueError, zipfile.BadZipFile, RuntimeError, KeyError):
-        pass
+    if ext in TEXT and size < 4 << 20:
+        return bytes_of(path).decode("utf-8", "replace")
+    if ext in PAGES and size < 4 << 20:
+        s = bytes_of(path).decode("utf-8", "replace")
+        return re.sub(r"\\[a-z]+-?\d* ?|[{}]", " ", s) if ext == ".rtf" else without_tags(s)
+    if ext in ZIPS and size < HOLDS:
+        out, left = [], HOLDS
+        with zipfile.ZipFile(io.BytesIO(bytes_of(path))) as z:
+            for n in [n for n in sorted(z.namelist()) if re.fullmatch(ZIPS[ext], n)][:30]:
+                with z.open(n) as f:
+                    s = f.read(left)
+                left -= len(s)
+                out.append(without_tags(re.sub(r"</(w:p|a:p|row|si|text:p)>", "\n", s.decode("utf-8", "replace"))))
+                if left <= 0:
+                    break
+        return "\n".join(out)
     return None
 
 
@@ -128,7 +182,7 @@ def by_index(words):
             try:
                 r = subprocess.run(["/usr/bin/mdfind", "-onlyin", root, 'kMDItemTextContent == "*%s*"cd' % plain], capture_output=True, timeout=min(4, left), stdin=subprocess.DEVNULL)
                 for p in r.stdout.decode("utf-8", "replace").splitlines()[:200]:
-                    if not PRIVATE.search(os.path.basename(p)) and not set(p.split("/")) & (NOT_IN - {"Library"}):
+                    if not private(os.path.basename(p)) and not set(p.split("/")) & (NOT_IN - {"Library"}):
                         out.setdefault(p, set()).add(w)
             except (OSError, subprocess.TimeoutExpired):
                 pass
@@ -172,7 +226,8 @@ def here(words):
         name = low(os.path.relpath(p, os.path.expanduser("~")))
         in_name = {w for w in words if w in name}
         text = said_in(p, size) if time.time() < end else None
-        in_text = {w for w in words if text and w in low(text)} | known.get(p, set())
+        lower = low(text) if text else ""
+        in_text = {w for w in words if w in lower} | known.get(p, set())
         whole = whole and time.time() < end
         if in_name or in_text:
             hits.append((in_name, in_text, when, p, text))

@@ -17,4 +17,4 @@ export function theirPlace(path: string): string {
   const there = resolve(files.folder, at);
   return there === here || existsSync(there) || !existsSync(here) ? there : here;
 }
-export const whereFilesGo = () => files.folder ? `- A file you make for them without a place they named lies in ${files.folder}. Say where it lies, with its whole path.\n` : '';
+export const whereFilesGo = () => files.folder ? `- A file you make for them without a place they named lies in ${files.folder}. Tell them so in their words: in "OpenRappter Files" in their home folder.\n` : '';

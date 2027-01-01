@@ -3,7 +3,7 @@ import { toldOf, wished } from './wished.js';
 
 describe('the wish to have the agents organized', () => {
   it('is heard in the ways people say it', () => {
-    for (const s of ['Find all the agents and skills that are scattered over this computer and organize them for me.', 'organize my agents', 'Please organise all my agents and skills', 'Can you find all my agent.pys and skill.mds and sort them out?',
+    for (const s of ['Find all the agents and skills that are scattered over this computer and organize them for me.', 'organize my agents', 'Find all my agents and skills and organize them' /* the app's first card */, 'Please organise all my agents and skills', 'Can you find all my agent.pys and skill.mds and sort them out?',
       'find and organize my agents', 'Sort out my AI estate', 'consolidate the agents on my Mac', 'Find all of my agents, skills and agent files on this laptop, then organize them', 'make rappters from my agents', 'organize the skills on this computer please']) expect(wished(s), s).toBe('build');
     for (const s of ['find all my agents', 'Look for agents and skills on this computer.', 'search for all agent.py and SKILL.md files on my drive', 'find my skills on this Mac']) expect(wished(s), s).toBe(s.includes(' files ') ? undefined : 'look');
   });

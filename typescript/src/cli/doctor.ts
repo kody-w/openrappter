@@ -85,7 +85,7 @@ export function checkTool(name: string, cmd: string, displayName: string): Check
   try {
     // The Node this runs with can have brought its own npm.
     const env = { ...process.env, PATH: `${process.env.PATH ?? ''}${delimiter}${dirname(process.execPath)}` };
-    const out = execSync(cmd, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env }).toString().trim().split('\n')[0];
+    const out = execSync(cmd, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env }).toString().trim().split(/\r?\n/)[0];
     return { name: displayName, status: 'pass', message: out || 'available' };
   } catch {
     return { name: displayName, status: 'warn', message: `${name} not found`, detail: `Install ${name} to enable related features` };

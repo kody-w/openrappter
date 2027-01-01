@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkTool } from './cli/doctor.js';
-import { withoutAppleWindow } from './env.js';
+import { appEnv, withoutAppleWindow } from './env.js';
 
 afterEach(() => { vi.unstubAllEnvs(); });
 describe('the first minute on a new computer', () => {
@@ -13,6 +13,7 @@ describe('the first minute on a new computer', () => {
     for (const has of ['/Library/Developer/CommandLineTools', '/var/db/xcode_select_link', '/Applications/Xcode.app']) expect(on([has])).toBeUndefined();
     expect(on([], { DEVELOPER_DIR: '/mine' })).toBe('/mine');
     expect(on([], {}, 'linux')).toBeUndefined();
+    expect(appEnv({ DEVELOPER_DIR: on([]), A: 'b' })).toEqual({ A: 'b' }); expect(appEnv({ DEVELOPER_DIR: '/mine' })).toEqual({ DEVELOPER_DIR: '/mine' });
   });
   it.skipIf(process.platform !== 'darwin')('git then says no by itself, without a window', async () => {
     const { spawnSync } = await import('node:child_process');
@@ -23,7 +24,7 @@ describe('the first minute on a new computer', () => {
     expect(checkTool('ffmpeg', 'no-such-ffmpeg -version', 'FFmpeg')).toMatchObject({ status: 'warn', message: 'ffmpeg not found' });
     const dir = mkdtempSync(join(tmpdir(), 'beside-')), real = process.execPath;
     try {
-      writeFileSync(join(dir, 'its-own'), '#!/bin/sh\necho 10.9.2\necho more\n', { mode: 0o755 }); writeFileSync(join(dir, 'its-own.cmd'), '@echo 10.9.2\r\n');
+      writeFileSync(join(dir, 'its-own'), '#!/bin/sh\nprintf "10.9.2\\r\\nmore\\r\\n"\n', { mode: 0o755 }); writeFileSync(join(dir, 'its-own.cmd'), '@echo 10.9.2\r\n');
       process.execPath = join(dir, 'node');
       expect(checkTool('npm', 'its-own --version', 'npm')).toMatchObject({ status: 'pass', message: '10.9.2' });
     } finally { process.execPath = real; rmSync(dir, { recursive: true, force: true }); }

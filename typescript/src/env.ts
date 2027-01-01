@@ -15,6 +15,8 @@ export function withoutAppleWindow(env: NodeJS.ProcessEnv = process.env, there =
   if (platform === 'darwin' && !env.DEVELOPER_DIR && ![appleTools, '/var/db/xcode_select_link', '/Applications/Xcode.app'].some(path => there(path))) env.DEVELOPER_DIR = appleTools;
 }
 withoutAppleWindow();
+/** For an app that is opened: it asks `xcode-select` itself whether the tools are there, which believes this name unseen. */
+export function appEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv { const own = { ...env }; if (own.DEVELOPER_DIR === appleTools) delete own.DEVELOPER_DIR; return own; }
 
 export async function ensureHomeDir(): Promise<void> {
   await fs.mkdir(HOME_DIR, { recursive: true });

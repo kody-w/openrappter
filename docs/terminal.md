@@ -10,7 +10,7 @@ It looks at your files, changes them and says what it does while it does it. Bef
 
 | | |
 | --- | --- |
-| `@name` | A file or folder goes along with your question. Tab completes. |
+| `@name` | A file or folder goes along with your question, and a picture so that the AI sees it. Tab completes. You can also drag a picture into the window. |
 | `!command` | You run it, not the AI. The AI sees what came out; `!!` keeps it from the AI. |
 | `/new` `/resume` `/compact` | Begin anew, go back to an earlier conversation, sum up a long one. |
 | `/model` `/tools` `/notes` `/voice` | Who answers, what it can use, which notes it read, answers said aloud on a Mac. |
@@ -23,7 +23,9 @@ It looks at your files, changes them and says what it does while it does it. Bef
 
 While a command you allowed runs, the last lines it printed stand under it. Ctrl+O shows all that came of what the AI did for your last question, as far as the AI got it.
 
-`/undo` takes back what the AI changed in files for your last question, and once more the one before. A file that was changed since by you or by a command stays as it is, and it says so. What a command changed is not taken back, and after you leave `raptr` nothing is. Ctrl+C empties the line, and twice leaves. A long paste stands in the line as one sign, and goes along in full.
+`/call` is a call with it, hands-free, on a Mac with macOS 26 or newer: it listens, shows what it heard, works, says the answer and listens again. What you say becomes words on the Mac itself, and only the words go to the AI you use. While it works or speaks the microphone is off. When a command needs your answer it says so, and you answer on the keyboard: no voice can say yes. In auto mode what was heard allows nothing by itself either, for anybody in the room may have said it, so there it asks more often than when you type. Hang up with Esc, or say goodbye; after five minutes without a word it hangs up by itself. The first call makes the part that listens, which needs Apple's command line tools, and the Mac asks whether your terminal may use the microphone.
+
+`/undo` takes back what the AI changed in files for your last question, and once more the one before. A file that was changed since by you or by a command stays as it is, and it says so. What a command changed is not taken back, and after you leave `raptr` nothing is. Ctrl+C empties the line, and twice leaves. What a command of the AI left running, such as a server, goes on after that: the line below counts it, and when you leave it says which command it was and how to stop it. It does not see what made itself independent, such as a container or a service. A long paste stands in the line as one sign, and goes along in full.
 
 ## Auto mode
 
@@ -54,7 +56,9 @@ The one beside your line is a raptr. Several of them, in more than one window or
 
 ## For scripts and other AIs
 
-`raptr -p "…"` prints the answer and nothing else, and ends with 1 when there was none. `--json` gives one line of JSON with `answer`, `steps`, `model` and `chat`; go on with that one by `-r <chat>`. `-m <model>` chooses who answers. What is piped in is read to its end; a program that keeps the pipe open without using it should start raptr with `< /dev/null`.
+**Helpers** look into several questions at the same time: put `organs/helpers/helpers_agent.py` into `~/.openrappter/agents/` and say "use helpers, one for each folder". Each is a `raptr -p --look` of its own, at most eight, four at once, and 100 seconds for all of them. Take the file out, and raptr is as it was.
+
+`raptr -p "…"` prints the answer and nothing else, and ends with 1 when there was none. `--json` gives one line of JSON with `answer`, `steps`, `model` and `chat`; go on with that one by `-r <chat>`. `-m <model>` chooses who answers. With `--look` it may read, search and open web pages, and cannot change anything; no conversation stays behind. What is piped in is read to its end; a program that keeps the pipe open without using it should start raptr with `< /dev/null`.
 
 ## What it does not do by itself
 

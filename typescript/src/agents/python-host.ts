@@ -7,7 +7,10 @@ export const pythonHost = String.raw`
 import sys
 # Before anything else is imported: Python looks in the folder it starts in first, and a json.py there would be taken for its own.
 sys.path[:] = [p for p in sys.path if p]
-import os, json, hashlib, types, threading, tempfile, re, asyncio, inspect, importlib.util, time
+import os, json, hashlib, types, threading, tempfile, re, asyncio, inspect, importlib.util, time, signal
+# Stopped by the person: what an agent wrote under finally is still done.
+me = os.getpid() # A child that an agent forked just ends: it has no answer to give.
+if os.name != "nt": signal.signal(signal.SIGTERM, lambda *_: sys.exit(143) if os.getpid() == me else os._exit(143))
 answer = os.fdopen(os.dup(1), "w", encoding="utf-8")
 os.dup2(2, 1)
 sys.stdout = sys.stderr

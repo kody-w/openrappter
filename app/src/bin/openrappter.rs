@@ -422,8 +422,8 @@ fn say() -> bool {
             let said = if down { format!("{}. {said}", openrappter::brainstem::DOWN_LINE) } else { said };
             let offer = if tool || signed_out || openrappter::login::is_sign_in_ask(words) || openrappter::builtins::is_direct(words) { None } else { openrappter::builtins::first_offer(&home, &said) };
             let mut text = match offer { Some(o) => format!("{said} {o}"), None => said };
-            // No model answering: every reply says so in one plain line (rule 3741). With a model, none do.
-            if !signed_out && !openrappter::login::is_sign_in_ask(words) && !openrappter::builtins::model_connected(&home) { text = openrappter::builtins::with_marker(&text); }
+            // No model answering: every reply says so in one plain line (rule 3741). With a model, none do, and the gateway says itself when it has none.
+            if !signed_out && !openrappter::login::is_sign_in_ask(words) && openrappter::gateway::health(&home).is_none() && !openrappter::builtins::model_connected(&home) { text = openrappter::builtins::with_marker(&text); }
             save_turn_from(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &text, sent_by_check(), &r.agent_logs); println!("{text}");
         }
         Err(e) => { log_line(&format!("no Brainstem answered ({e:?})")); eprintln!("{}", openrappter::jobs::say_failure(&e)); std::process::exit(1); }
@@ -763,7 +763,7 @@ mod win {
         let mut y = px(20);
         if let Some(n) = &v.need {
             words(a, &for_this_device(&n.title), a.big, &mut y, px(10));
-            if let Some(ctx) = n.ctx.as_deref().filter(|c| !c.is_empty()) { words(a, &for_this_device(ctx), a.small, &mut y, px(8)); }
+            if let Some(ctx) = openrappter::needs::told_here(&openrappter::record::default_home(), n) { words(a, &for_this_device(&ctx), a.small, &mut y, px(8)); }
             y += px(10);
             let first = n.opts.iter().position(|o| o.rec == Some(true)).unwrap_or(0);
             for (i, o) in n.opts.iter().enumerate() { part(a, 0, "BUTTON", &for_this_device(&o.label), if i == first { BS_DEFPUSHBUTTON } else { 0 }, y, px(38), 100 + i as isize, a.small); y += px(46); }

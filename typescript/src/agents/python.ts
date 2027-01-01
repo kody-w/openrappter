@@ -10,14 +10,16 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { byItself, elsewhere } from '../gateway/elsewhere.js';
 import { choices } from '../lan/choices.js';
 import { log } from '../lan/fold.js';
 import { installedPath } from '../lan/holding-files.js';
 import { activeVersion, activeHash, ownerPick } from '../lan/holdings.js';
 import { homeDir } from '../lan/peers.js';
-import { ApprovalSession, askFirst, blocked, forMember, waitsForCard } from '../security/ask-first.js';
+import { atTerminal } from '../providers/claude-code.js';
+import { ApprovalSession, askFirst, asksHere, blocked, forMember, waitsForCard } from '../security/ask-first.js';
+import { BUILD, VERSION } from '../version.js';
 import { BasicAgent, unfit } from './BasicAgent.js';
 import { bodyDir } from './body.js';
 import { pythonHost } from './python-host.js';
@@ -71,12 +73,14 @@ const terminated = (signal: NodeJS.Signals) => {
 function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: string; sha256: string; [key: string]: unknown }, limit: number, outside = false, computer?: string): Promise<Reply> {
   const python = agentPython();
   if (!python) return Promise.resolve({ error: 'Python 3 is not on this computer' });
-  const { OPENRAPPTER_TOKEN: _own, ...env } = process.env; // The key to this gateway is not the agent's.
+  const { OPENRAPPTER_TOKEN: _own, OPENRAPPTER_FOLDER: _folder, OPENRAPPTER_THINKER: thinker, ...env } = process.env; // The key to this gateway is not the agent's, and where somebody works is told only for them.
+  const atHand = ask.op === 'perform' ? asksHere.getStore()?.signal : undefined; // To be read takes a moment, and one that is stopped in it would count as broken.
+  if (atHand?.aborted) return Promise.resolve({ error: 'the person stopped it' });
   const agents = join(homeDir(), 'agents'), room = inRoom.getStore();
   return new Promise(done => {
     const child = spawn(python[0], [...python.slice(1), '-u', '-c', pythonHost], {
       cwd: room?.data ?? homeDir(), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_PACKAGES: join(homeDir(), 'python'), OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), ...(computer ? { OPENRAPPTER_FOR_COMPUTER: computer } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
+      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_PACKAGES: join(homeDir(), 'python'), OPENRAPPTER_ASKS: '1', OPENRAPPTER_BUILD: BUILD ?? `v${VERSION}`, ...(atTerminal.getStore() ? { OPENRAPPTER_FOLDER: process.cwd(), ...(thinker ? { OPENRAPPTER_THINKER: thinker } : {}) } : {}), ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), ...(computer ? { OPENRAPPTER_FOR_COMPUTER: computer } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
         ...(room ? { BRAINSTEM_HOME: room.data, BRAINSTEM_MEMORY_PATH: join(room.data, 'memory.json') } : {}) },
     });
     const out: Buffer[] = [];
@@ -86,16 +90,22 @@ function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: s
       if (windows) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill());
       else try { process.kill(-child.pid, 'SIGKILL'); } catch { /* it is gone */ }
     };
-    const end = (reply: Reply) => {
+    // Esc ends it and all it started: first they may tidy up after themselves.
+    const byPerson = () => {
+      if (windows) stop(); else try { process.kill(-child.pid!, 'SIGTERM'); } catch { /* it is gone */ }
+      end({ error: 'the person stopped it' }, !windows);
+      if (!windows) setTimeout(() => { stop(); gone(); }, 1500).unref(); // Until then the end of this program ends it, too.
+    };
+    const gone = () => { running.delete(stop); if (!running.size) for (const signal of signals) process.off(signal, terminated); };
+    const end = (reply: Reply, still = false) => {
       if (settled) return;
       settled = true;
-      running.delete(stop);
-      if (!running.size) for (const signal of signals) process.off(signal, terminated);
-      clearTimeout(timer);
+      if (!still) gone();
+      clearTimeout(timer); atHand?.removeEventListener('abort', byPerson);
       done(reply);
     };
     if (!running.size) for (const signal of signals) process.on(signal, terminated);
-    running.add(stop);
+    running.add(stop); atHand?.addEventListener('abort', byPerson, { once: true });
     const timer = setTimeout(() => { stop(); end({ error: `it took longer than ${limit / 1000} seconds and was stopped` }); }, limit);
     child.on('error', error => end({ error: error.message }));
     child.stdout.on('data', (data: Buffer) => {
@@ -201,16 +211,28 @@ export async function forComputer(agent: PythonAgent, args: Record<string, unkno
   return result;
 }
 
+/** What the owner's own setting or their answer on a card already allowed, for exactly what `approved` stands for. Never for a model's call. */
+export async function allowedByOwner(agent: PythonAgent, args: Record<string, unknown>): Promise<string> {
+  const { error, result } = await run({ op: 'perform', file: agent.file, sha256: agent.sha256, name: agent.name, args }, 300_000);
+  if (error || !result) throw new Error(error ?? 'it gave no answer');
+  return result;
+}
+
 interface Looked { sha256: string; at: number; agents: PythonAgent[]; wrong: string[] }
 const looked = new Map<string, Looked>();
 const placed = new WeakMap<Map<string, BasicAgent>, Set<PythonAgent>>();
 /** What came with OpenRappter and has its place taken by a file, to come back when that file goes. */
 const under = new WeakMap<Map<string, BasicAgent>, Map<string, BasicAgent>>();
 
+/** What the look of estate/broken.ts told of this very file. Every other reason shows only when one is started, so it is told then. */
+const toldOnce = (file: string, why: string) => { try { return wasFound.test(why) && (JSON.parse(readFileSync(join(homeDir(), 'estate', 'told.json'), 'utf8')) as unknown[]).includes(file.slice(homeDir().length + 1)); } catch { return false; } };
+const wasFound = /^(?:SyntaxError|IndentationError|TabError)\b|^it needs the Python packages? /;
 /** Files that are not used, and why. */
 export const setAside = new Map<string, string>();
 function aside(file: string, why: string) {
-  if (setAside.get(file) !== why) console.warn(`${basename(file)} is not used: ${why}.`);
+  // What was told when the rappter was made, and is once a week, does not stand beside every answer.
+  const told = process.stderr.isTTY && toldOnce(file, why) && file.startsWith(join(homeDir(), 'rappters') + sep);
+  if (setAside.get(file) !== why && !told) console.warn(`${basename(file)} is not used: ${why}.`);
   setAside.set(file, why);
 }
 

@@ -116,7 +116,7 @@ body.talking #hello { display: none; } #signline.small { margin-top: 26px; displ
 .dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--think); animation: dot 1.2s infinite ease-in-out; }
 .dots i:nth-child(2) { animation-delay: .15s; } .dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes dot { 0%, 70%, 100% { opacity: .25; } 35% { opacity: 1; } }
-/* An egg: it rocks while the raptr is really being made, cracks, and lets it out. */
+/* An egg: three taps, as in AI Raptr. Each cracks it a little more; it rocks while the raptr is really being made, and lets it out. */
 #herd .other.new { border-style: dashed; background: none; }
 .nest { position: relative; display: grid; place-items: center; width: 150px; height: 175px; }
 .nest .egg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
@@ -130,6 +130,11 @@ body.talking #hello { display: none; } #signline.small { margin-top: 26px; displ
 .nest.open .top { transform: translate(46px, -74px) rotate(64deg); opacity: 0; transition: transform .6s cubic-bezier(.2, .7, .4, 1), opacity .3s .3s; }
 .nest.open .bottom { transform: translateY(18px) scale(1.06, .82); opacity: 0; transition: transform .5s .3s, opacity .35s .5s; }
 .nest.open .face { opacity: 1; transform: none; transition: transform .62s cubic-bezier(.3, 1.7, .5, 1) .08s, opacity .15s .08s; }
+button.nest { all: unset; position: relative; display: grid; place-items: center; width: 150px; height: 175px; cursor: pointer; border-radius: 50%; -webkit-tap-highlight-color: transparent; }
+button.nest:focus-visible { outline: 2px solid var(--focus); outline-offset: 10px; } button.nest:disabled { cursor: default; }
+.nest.tap1 .crack { stroke-dashoffset: 92; } .nest.tap2 .crack { stroke-dashoffset: 46; } .nest.tap1 .crack, .nest.tap2 .crack { transition: stroke-dashoffset .18s ease-out; }
+.nest.whole .egg { animation: rock 2.6s infinite ease-in-out; transform-origin: 50% 94%; } .nest.hit .egg { animation: hit .42s ease-out; transform-origin: 50% 94%; } .nest.whole.hit .egg { animation: rock 2.6s infinite ease-in-out, hit .42s ease-out; }
+@keyframes hit { 0% { transform: scale(1.08, .9); } 30% { transform: rotate(-11deg); } 60% { transform: rotate(9deg); } 100% { transform: rotate(0); } }
 @keyframes rock { 0%, 55%, 100% { transform: rotate(0); } 12% { transform: rotate(-7deg); } 26% { transform: rotate(7deg); } 40% { transform: rotate(-3deg); } }
 #herd .nest { width: 58px; height: 58px; }
 .meet.born { min-height: 0; padding: 44px 0 4px; } .meet .nest .face { margin: 0; background: none; font-size: 88px; }
@@ -148,12 +153,13 @@ body.talking #hello { display: none; } #signline.small { margin-top: 26px; displ
 .from .page:hover { color: var(--text); } .from .page:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 .quietline { color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 13px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%; }
-.box h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.box h3 { margin: 0; font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
 .box p { margin: 0; white-space: pre-wrap; }
 .from.each { flex-direction: column; align-items: flex-start; } .from .one { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
 .box.letter p { white-space: pre-wrap; }
 .box.letter { margin-top: 10px; align-self: stretch; } .box.letter p { font-size: 15px; overflow-wrap: anywhere; }
 .box .preview { color: var(--muted); font-size: 14px; }
+.asks .whole-why { max-height: 34vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .box.asks { border-color: var(--asks); box-shadow: inset 4px 0 0 var(--asks); }
 #askMore { display: block; margin-top: 8px; color: var(--muted); font-size: 12.5px; } #askMore:empty { display: none; }
 .box.wrong { box-shadow: inset 4px 0 0 var(--asks); }
@@ -241,7 +247,7 @@ body.dragging #drop { display: grid; }
   <button type="button" class="btn" id="forYouBtn" aria-haspopup="dialog" hidden></button>
   <button type="button" class="btn quiet" id="cardsBtn" aria-expanded="false" aria-controls="cards">Cards</button>
 </header>
-<template id="egg"><svg class="egg" viewBox="0 0 120 140" aria-hidden="true"><g class="bottom"><path class="shell" d="M14 78L26 70L38 80L50 69L62 80L74 69L86 80L98 70L106 78C108 110 88 132 60 132C32 132 12 110 14 78Z"/><ellipse class="spot" cx="34" cy="98" rx="8" ry="6"/><ellipse class="spot" cx="70" cy="108" rx="10" ry="7"/><circle class="spot" cx="92" cy="94" r="5"/></g><g class="top"><path class="shell" d="M14 78.6L26 70L38 80L50 69L62 80L74 69L86 80L98 70L106 78.6C104 42 84 8 60 8C36 8 16 42 14 78.6Z"/><ellipse class="spot" cx="44" cy="40" rx="8" ry="10"/><ellipse class="spot" cx="78" cy="54" rx="10" ry="8"/><circle class="spot" cx="66" cy="24" r="4"/><path fill="#fff" opacity=".45" d="M34 40c4-12 10-19 17-22-3 9-9 15-17 22Z"/></g><path class="crack" d="M14 78L26 70L38 80L50 69L62 80L74 69L86 80L98 70L106 78"/></svg></template>
+<template id="egg"><svg class="egg" viewBox="0 0 120 140" aria-hidden="true"><g class="bottom"><path class="shell" d="M14 76L26 67L38 77L50 66L62 77L74 66L86 77L98 67L106 76C108 110 88 132 60 132C32 132 12 110 14 78Z"/><ellipse class="spot" cx="34" cy="98" rx="8" ry="6"/><ellipse class="spot" cx="70" cy="108" rx="10" ry="7"/><circle class="spot" cx="92" cy="94" r="5"/></g><g class="top"><path class="shell" d="M14 78.6L26 70L38 80L50 69L62 80L74 69L86 80L98 70L106 78.6C104 42 84 8 60 8C36 8 16 42 14 78.6Z"/><ellipse class="spot" cx="44" cy="40" rx="8" ry="10"/><ellipse class="spot" cx="78" cy="54" rx="10" ry="8"/><circle class="spot" cx="66" cy="24" r="4"/><path fill="#fff" opacity=".45" d="M34 40c4-12 10-19 17-22-3 9-9 15-17 22Z"/></g><path class="crack" d="M14 78L26 70L38 80L50 69L62 80L74 69L86 80L98 70L106 78"/></svg></template>
 <template id="trike"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#c8763c" d="M22 31C30 21 45 21 51 31c3 6 6 9 12 14-6 2-10 1-14-2v11a1.500 1.500 0 0 1-1.500 1.500h-5A1.500 1.500 0 0 1 41 54l-1-7H32l-.5 7a1.500 1.500 0 0 1-1.500 1.500h-5A1.500 1.500 0 0 1 23.500 54Z"/><path fill="#a35a29" d="M33 25c6-3 12-1 15 4-5-2-10-3-15-4Zm3 7c4-2 9-1 11 2-4 0-8-1-11-2Z"/><path fill="#7d5bb5" d="M15 14c3-4 8-3 9-1 3-1 7 1 7 4 4 1 5 5 4 7 3 3 2 7 0 9 1 4-2 7-5 7L17 30Z"/><path fill="#ae8fdb" d="M18 18c5-3 12 1 13 8 1 5-1 9-3 10L17 29Z"/><path fill="#e79b58" d="M25 23c-7-2-12 3-15 8-4 5-7 9-5 13 3 1 5 0 7-1 6 3 15 2 18-6 2-7 0-12-5-14Z"/><path fill="#a35a29" d="M5 44c3 1 5 0 7-1 3 1 6 2 9 1-3 3-8 4-11 2-2 1-4 1-5-2Z"/><path fill="#fbf3dc" d="M14.500 27.500 4 13c7 1 13 5 16 11ZM21 24 17 6c6 4 9 10 9 17ZM8 34 3 26c5 0 8 2 9 4Z"/><circle cx="18.500" cy="32" r="2.300" fill="#1d2a20"/><circle cx="17.800" cy="31.200" r=".8" fill="#fff"/></svg></template>
 <template id="stego"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#f0a24a" d="M13 33 11 23l9 4ZM19 27l0-13 11 9ZM29 22 33 8l9 14ZM41 23l8-11 4 15ZM50 30l9-6-1 12Z"/><path fill="#c97a28" d="M21 25l1-7 5 5ZM32 21l2-8 5 8ZM44 23l4-6 2 8Z"/><path fill="#3f9b8a" d="M3 45c0-5 4-7 8-7 4-10 12-16 22-16 11 0 17 7 20 14 2 4 5 5 9 3 0 6-5 10-11 9v7a1.500 1.500 0 0 1-1.500 1.500h-5A1.500 1.500 0 0 1 43 55l-1-6H28l-.5 6a1.500 1.500 0 0 1-1.500 1.500h-5a1.500 1.500 0 0 1-1.500-1.500v-7c-3 1-5 2-8 2-5 0-8.500-1.500-8.500-5Z"/><path fill="#2d7a6c" d="M31 29c6-2 12 0 15 6-5-3-10-4-15-6Zm-8 6c4-1 8 0 10 4-4-1-7-2-10-4Z"/><path fill="#fbf3dc" d="M57 37 61 29l2 9ZM60 41l4-5 0 7Z"/><circle cx="9.500" cy="42.500" r="1.900" fill="#1d2a20"/><circle cx="8.900" cy="41.900" r=".7" fill="#fff"/><path fill="none" stroke="#2d7a6c" stroke-width="1.200" stroke-linecap="round" d="M4.500 47c2 .8 4 .6 6-.4"/></svg></template>
 <template id="ptero"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#4d79c7" d="M30 34C24 24 14 21 2 24c6 3 8 7 8 12 4-2 7-1 9 3 4-1 8 1 11 5ZM36 34c4-13 14-20 27-20-5 5-7 10-6 16-5-1-8 1-9 6-5-1-9 2-12 8Z"/><path fill="#7ba0e0" d="M29 36c-5-7-11-10-19-10 4 2 5 5 5 8 4-1 6 1 8 4 3-1 5 0 7 2ZM37 36c4-10 10-15 19-18-3 4-4 7-4 11-4 0-6 2-7 5-4 0-6 2-8 5Z"/><path fill="#e8865a" d="M27 33c2-5 11-5 13 1 2 7-1 14-6 18-5-3-9-11-7-19Z"/><path fill="#f6b48f" d="M30 37c2-2 6-2 7 1 1 5-1 9-3 11-3-3-5-8-4-12Z"/><path fill="#c5633a" d="M30 50l-3 9 3-1 1 2 2-8ZM36 50l3 9-3-1-1 2-2-8Z"/><path fill="#e8865a" d="M27 21c3-4 9-4 12 0 2 4 1 9-3 12-3 1-6 0-8-3Z"/><path fill="#c5633a" d="M33 19C38 12 45 9 53 9c-4 6-8 11-15 14Z"/><path fill="#f3c34f" d="M29 22 8 31c6 2 14 3 21 0Z"/><path fill="none" stroke="#b98a1e" stroke-width="1" stroke-linecap="round" d="M11 30.500c6 0 11-.8 16-2.500"/><circle cx="31.500" cy="24" r="2.100" fill="#1d2a20"/><circle cx="30.900" cy="23.300" r=".8" fill="#fff"/></svg></template>
@@ -853,7 +859,9 @@ body.dragging #drop { display: grid; }
     });
   }
   function grow() { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 140) + "px"; document.body.classList.toggle("typed", !!box.value.trim()); showNow(); }
-  function sendBox() { var w = box.value.trim(); if (!w || now.kind === "egg") return; box.value = ""; grow(); ask(w); }
+  // Whoever writes to an egg sees it stir: it has no ears yet, it wants to be tapped.
+  function stir() { var n = thread.querySelector("button.nest"); if (!n || n.disabled) return; n.classList.remove("hit"); void n.offsetWidth; n.classList.add("hit"); }
+  function sendBox() { var w = box.value.trim(); if (now.kind === "egg") { stir(); return; } if (!w) return; box.value = ""; grow(); ask(w); }
   box.addEventListener("input", grow);
   box.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendBox(); } });
   $("composer").addEventListener("submit", function (e) { e.preventDefault(); sendBox(); });
@@ -885,7 +893,7 @@ body.dragging #drop { display: grid; }
     });
   }
   function quietEars() { here.listening = false; latched = false; box.placeholder = hint(); showNow(); }
-  function hint() { return now.kind === "egg" ? "Something is hatching…" : now.newborn ? "Tell " + now.name + " what it is for" : HINT; }
+  function hint() { return now.kind === "egg" ? now.out ? "Something is hatching…" : "" : now.newborn ? "Tell " + now.name + " what it is for" : HINT; }
   // In the calm first sight the empty line says, one after another, what one could ask. Never while somebody writes or talks.
   var ASKS = [/Mac/.test(navigator.platform) ? "What is on my week?" : "Remind me on Friday to call the bank", "Fill in this form. (Drop it here.)", "Is this mail real?", "When a bill lands in my Downloads, tell me", "Put the dates on this flyer in my calendar", "What did heating cost me, year by year?", "Every Monday at 8, look at the prices"], asked = 0;
   if (!still.matches) setInterval(function () {
@@ -962,7 +970,7 @@ body.dragging #drop { display: grid; }
     return n;
   }
   function meet(next) {
-    drafts[now.key] = box.value;
+    drafts[now.to || now.key] = box.value;
     if (now.kind === "me") while (thread.firstChild) mine.appendChild(thread.firstChild); else thread.replaceChildren();
     now = next; hold(null);
     if (next.kind === "me") thread.appendChild(mine);
@@ -978,9 +986,10 @@ body.dragging #drop { display: grid; }
     $("name").textContent = next.name; faceOf(next, $("face")); document.title = next.name;
     box.placeholder = hint(); box.value = drafts[next.key] || ""; grow(); listOthers(false); binder(false); toBottom(); box.focus();
   }
-  function load(msg, old, then) {
+  // `from`: an egg that opens. Who went elsewhere meanwhile stays there, and one that could not be opened leaves no empty shell.
+  function load(msg, old, then, from) {
     listOthers(false);
-    send(msg).then(function (r) { if (!r.key) { toast(r.sentence || OFFLINE); return; } r.kind = r.raptr ? (r.provider ? "computer" : "here") : "old"; r.old = !!old; meet(r); if (then) then(); });
+    send(msg).then(function (r) { if (from && now !== from) return; if (!r.key) { toast(r.sentence || OFFLINE); if (from) meet(ME); return; } r.kind = r.raptr ? (r.provider ? "computer" : "here") : "old"; r.old = !!old; meet(r); if (then) then(); });
   }
   function row(r, press) {
     var b = el("button", { type: "button", cls: "other" + (r.key === now.key && r.kind === now.kind ? " on" : ""), "data-raptr": r.key }, [faceOf(r), el("span", null, [el("b", { text: r.name }), r.about ? el("small", { text: r.about }) : null])]);
@@ -1082,9 +1091,20 @@ body.dragging #drop { display: grid; }
   // No form: it hatches, and then it asks its person itself what it is for (herd.rs), in the talk, where one can also say it.
   function hatchOne() {
     meet({ key: "egg", kind: "egg", name: "An egg" });
-    var egg = now, n = nest(null), frame = el("div", { cls: "meet born" }, [n]);
-    thread.replaceChildren(frame); n.classList.add("rock"); n.setAttribute("role", "img"); n.setAttribute("aria-label", "An egg. Something is hatching.");
-    Promise.all([send({ t: "hatch" }), after(1700)]).then(function (all) {
+    var egg = now, n = el("button", { type: "button", cls: "nest whole" }, [].slice.call(nest(null).childNodes)), taps = 0;
+    n.style.setProperty("--egg", 158); n.setAttribute("aria-label", "An egg. Tap it three times.");
+    thread.replaceChildren(el("div", { cls: "meet born" }, [n, el("p", { cls: "small", "aria-hidden": "true", text: "Tap the egg" })]));
+    // Until the third tap nobody is made: who leaves before it finds a whole egg again.
+    n.addEventListener("click", function () {
+      if (taps > 2) return;
+      taps++; n.classList.remove("whole", "hit"); void n.offsetWidth;   // so that it wobbles anew
+      n.classList.toggle("tap1", taps === 1); n.classList.toggle("tap2", taps === 2);   // the crack only ever grows
+      if (taps < 3) { n.classList.add("hit"); n.setAttribute("aria-label", taps === 1 ? "It cracked a little. Two more taps." : "It cracked more. One more tap."); return; }
+      n.disabled = true; n.setAttribute("aria-label", "An egg. Something is hatching."); n.classList.add("rock", "cracked"); n.nextSibling.style.visibility = "hidden"; egg.out = true; box.placeholder = hint(); box.focus(); comesOut(egg, n);
+    });
+  }
+  function comesOut(egg, n) {
+    Promise.all([send({ t: "hatch" }), after(300)]).then(function (all) {
       var r = all[0];
       if (!r.key) { if (now === egg) meet(ME); toast(r.sentence || OFFLINE); return; }
       r.kind = "here"; r.own = true; r.turns = [];
@@ -1092,8 +1112,8 @@ body.dragging #drop { display: grid; }
       faceOf(r, n.querySelector(".face"));
       open(n).then(function () {
         if (now !== egg) return;
-        drafts[r.key] = box.value;   // what was typed meanwhile is for the newborn
-        load({ t: "open-raptr", key: r.key }, false);
+        egg.to = r.key;   // what was typed, and still is until it stands there, is for the newborn and not for the next egg
+        load({ t: "open-raptr", key: r.key }, false, null, egg);
       });
     });
   }
@@ -1389,7 +1409,7 @@ body.dragging #drop { display: grid; }
     var more = n.more ? (n.more === 1 ? "One more question" : n.more + " more questions") + " after this one." : "", same = JSON.stringify([n.id, n.line, n.why, n.options]);
     if (same === drawnAsk) { $("askMore").textContent = more; return; }
     drawnAsk = same;
-    var b = el("div", { cls: "box asks", style: "margin-bottom:10px" }, [el("h3", { text: hidePaths(n.line) }), n.why ? el("p", { cls: "preview", text: clip(hidePaths(n.why), 5, 420) }) : null,
+    var b = el("div", { cls: "box asks", style: "margin-bottom:10px" }, [el("h3", { text: n.line }), n.why ? el("p", { cls: "preview whole-why", tabindex: "0", text: n.why }) : null,   // whole, and with its places: they say yes to what stands here
       el("div", { cls: "row" }, (n.options || []).map(function (o, i) { return btn(o, function () {
         if (performance.now() - cardCame.at < 500) return;
         // One press, one answer. A card that stays after it, as while they sign in on GitHub, can be pressed again.

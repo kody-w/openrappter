@@ -15,12 +15,16 @@ fn labels(n: &openrappter::needs::Need) -> Vec<String> { n.opts.iter().map(|o| o
 #[test]
 fn the_card_offers_what_is_here_with_a_real_first_result_always() {
     let stem = Stem { port: 7071, folder: scratch("b"), abilities: 29, signed_in: true };
-    let c = card(&[stem], &["Claude Code".into(), "GitHub Copilot CLI".into()]);
+    let c = card(&[stem], &["Claude Code".into(), "GitHub Copilot CLI".into()], false);
     assert_eq!(labels(&c), vec!["Use my Brainstem (29 abilities)", "Let Claude Code and GitHub Copilot CLI take my jobs", "Try one now", "Not now"]);
     assert_eq!(c.opts[0].action.as_deref(), Some("estate:use:7071"));
     assert_eq!(c.opts[2].action.as_deref(), Some("ask:what fills my disk"));
 
-    let bare = card(&[], &[]);
+    let more = card(&[], &["Claude Code".into()], true);
+    assert_eq!(labels(&more), vec!["Find and organize all my agents", "Let Claude Code take my jobs", "Try one now", "Not now"]);
+    assert_eq!((more.opts[0].action.as_deref(), more.opts[0].rec), (Some("ask:Find all my agents and skills and organize them"), Some(true)));
+
+    let bare = card(&[], &[], true);
     assert_eq!(labels(&bare), vec!["Try one now", "Not now"]);
     assert!(bare.title.contains("what fills your disk"));
 }

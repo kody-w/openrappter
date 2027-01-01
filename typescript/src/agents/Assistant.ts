@@ -22,6 +22,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
 import { duringTask } from '../lan/activity.js';
+import { toldOf, wished } from '../estate/wished.js';
+import { asTheAiReads, asTheySaid } from '../gateway/app-words.js';
+import { withEarlier, writing } from './owner-name.js';
+import { elsewhere } from '../gateway/elsewhere.js';
 import { failed, lived } from '../lan/life.js';
 import { homeDir } from '../lan/peers.js';
 import {
@@ -32,9 +36,9 @@ import {
   truncateHistory,
   truncateTextToBytes,
 } from '../providers/messages.js';
-import type { Message, Tool, ToolCall } from '../providers/types.js';
+import type { Picture, Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
-import { typed } from '../security/ask-first.js';
+import { forMember, typed } from '../security/ask-first.js';
 import { asking } from '../gateway/limits.js';
 import { FEW, inShort, needed, opened, opener, openTool } from './needed.js';
 import { HandedBack, handed, handTool, offering } from './hands.js';
@@ -112,7 +116,7 @@ type Tagged = { [ofRun]?: symbol };
 /** As a Brainstem writes it. A result's own lines are set in, so that one of them beginning with a bracket is not taken for another ability. */
 /** Whether the end of what is in mind is this whole history, by what was said to each other. The Mac app writes the day above the first words of each (app/src/transcript.rs), and blank space says nothing. */
 function sameTalk(mind: Pick<Message, 'role' | 'content'>[], history: Pick<Message, 'role' | 'content'>[]): boolean {
-  const said = (all: typeof mind) => all.flatMap(({ role, content }) => { const text = typeof content === 'string' ? content.split('|||VOICE|||')[0].replace(/^\s*\[[^\]\n]*\]\n/, '').replace(/\s+/g, ' ').trim() : ''; return text && (role === 'user' || role === 'assistant') ? [`${role} ${text}`] : []; });
+  const said = (all: typeof mind) => all.flatMap(({ role, content }) => { const text = typeof content === 'string' ? asTheySaid(content).split('|||VOICE|||')[0].replace(/^\s*\[[^\]\n]*\]\n/, '').replace(/\s+/g, ' ').trim() : ''; return text && (role === 'user' || role === 'assistant') ? [`${role} ${text}`] : []; });
   const all = said(mind), told = said(history);
   return told.length > 0 && told.length <= all.length && told.every((one, n) => one === all[all.length - told.length + n]);
 }
@@ -239,12 +243,13 @@ const now = learn.getLoadedAgents();
 
   /** What can be done for this message without a model, if anything (gateway/plain.ts). */
   plain(message: string): Promise<string | undefined> {
-    return plainChat(message, forChat(this.agents));
+    if (message.includes('\n<window>\n')) return Promise.resolve(undefined); // What stood in their front window is no wish, and nothing to remember.
+    return plainChat(asTheySaid(message), forChat(this.agents));
   }
 
   /** What its memory holds about this question, if it is all in there. */
   recollect(message: string): Promise<string | undefined> {
-    return recollect(message, forChat(this.agents));
+    return recollect(asTheySaid(message), forChat(this.agents));
   }
 
   /** Who it is from now on, in a conversation that goes on. */
@@ -323,8 +328,10 @@ const now = learn.getLoadedAgents();
     }
 
     // Add user message
-    let userMessage: Message = { role: 'user', content: message };
+    let userMessage: Message = { role: 'user', content: asTheAiReads(message) + this.hint(message) };
     add(history, userMessage);
+    const plain = await this.byItself(message, history, add, signal, onDelta);
+    if (plain) return plain;
 
     // Tool-call loop
     let rounds = 0;
@@ -332,6 +339,7 @@ const now = learn.getLoadedAgents();
 
     let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     const circles = this.circling();
+    const earlier: string[] = []; // What it wrote before it used a tool: who waits for the whole answer has not seen that.
     let hands = offering.getStore() ?? [];
     while (rounds < maxRounds) {
       rounds++;
@@ -370,6 +378,7 @@ const now = learn.getLoadedAgents();
           content: response.content ?? '',
           tool_calls: response.tool_calls,
         });
+        earlier.push(response.content ?? '');
 
         // Execute each tool call
         for (const tc of response.tool_calls) {
@@ -378,7 +387,7 @@ const now = learn.getLoadedAgents();
         }
         if (free > 0 && response.tool_calls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
 
-        if (circles(response.tool_calls, history)) return await this.breakOff(history, add, signal, onDelta);
+        if (circles(response.tool_calls, history)) { const end = await this.breakOff(history, add, signal, onDelta); return { ...end, content: withEarlier(earlier, end.content) }; }
 
         // Continue the loop — LLM may want to call more tools or produce final answer
         continue;
@@ -393,10 +402,11 @@ const now = learn.getLoadedAgents();
         history = this.keep(key, history, truncateHistory(history, 40));
       }
 
-      if (onDelta) onDelta(content);
+      const all = withEarlier(earlier, content);
+      if (onDelta) onDelta(all);
 
       return {
-        content,
+        content: all,
         agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
       };
     }
@@ -404,7 +414,7 @@ const now = learn.getLoadedAgents();
     // Max rounds exceeded — return whatever we have
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
-      content: this.usedUp(lastAssistant?.content ?? '', key),
+      content: this.usedUp(withEarlier(earlier.slice(0, -1), lastAssistant?.content ?? ''), key),
       agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
@@ -420,8 +430,9 @@ const now = learn.getLoadedAgents();
     conversationKey?: string,
     signal?: AbortSignal,
     hear?: Hear,
+    pictures: Picture[] = [],
   ): Promise<AssistantResponse> {
-    return this.noting(() => this.streamResponse(message, onDelta, conversationKey, signal), hear);
+    return this.noting(() => this.streamResponse(message, onDelta, conversationKey, signal, pictures), hear);
   }
 
   /** What it is told before all else, as it is now. */
@@ -449,7 +460,7 @@ const now = learn.getLoadedAgents();
   }
 
   private async streamResponse(
-    message: string, onDelta: (text: string) => void, conversationKey?: string, signal?: AbortSignal,
+    message: string, onDelta: (text: string) => void, conversationKey?: string, signal?: AbortSignal, pictures: Picture[] = [],
   ): Promise<AssistantResponse> {
     // Fall back to non-streaming if provider doesn't support chatStream
     if (!this.hasStreamSupport()) {
@@ -468,12 +479,15 @@ const now = learn.getLoadedAgents();
       history[0] = { role: 'system', content: systemContent };
     }
 
-    let userMessage: Message = { role: 'user', content: message };
+    let userMessage: Message = { role: 'user', content: asTheAiReads(message) + this.hint(message), ...(pictures.length ? { images: pictures } : {}) };
     add(history, userMessage);
+    const plain = pictures.length ? undefined : await this.byItself(message, history, add, signal, onDelta);
+    if (plain) return plain;
 
     let rounds = 0;
     let maxRounds = this.config.maxToolRounds ?? 10;
 
+    const earlier: string[] = []; // What it wrote before it used a tool: who waits for the whole answer has not seen that.
     let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     const circles = this.circling();
     while (rounds < maxRounds) {
@@ -552,6 +566,7 @@ const now = learn.getLoadedAgents();
           content: fullContent || '',
           tool_calls: assembledToolCalls,
         });
+        earlier.push(fullContent);
 
         if (fullContent.trim() && !fullContent.endsWith('\n') && assembledToolCalls.every(tc => this.opens(tc.function.name))) onDelta('\n'); // Nothing is shown of that, and what it says next is a new sentence.
         for (const [at, tc] of assembledToolCalls.entries()) {
@@ -559,7 +574,7 @@ const now = learn.getLoadedAgents();
           add(history, await this.executeToolCall(tc, signal, assembledToolCalls.slice(at + 1)));
         }
         if (free > 0 && assembledToolCalls.every(tc => this.opens(tc.function.name))) { free--; maxRounds++; }
-        if (circles(assembledToolCalls, history)) return await this.breakOff(history, add, signal, onDelta);
+        if (circles(assembledToolCalls, history)) { const end = await this.breakOff(history, add, signal, onDelta); return { ...end, content: withEarlier(earlier, end.content) }; }
 
         continue;
       }
@@ -576,14 +591,14 @@ const now = learn.getLoadedAgents();
       }
 
       return {
-        content: fullContent,
+        content: withEarlier(earlier, fullContent), // Streamed already, and kept as the whole answer.
         agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
       };
     }
 
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
-      content: this.usedUp(lastAssistant?.content ?? '', key),
+      content: this.usedUp(withEarlier(earlier.slice(0, -1), lastAssistant?.content ?? ''), key),
       agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
@@ -755,6 +770,22 @@ const now = learn.getLoadedAgents();
   /** Whether this is the call that gets other tools out, and no work itself. */
   private opens(name: string): boolean { const all = [...this.agents.values()].filter(offered); return all.length > FEW && name === opener(all); }
 
+  /** What OpenRappter is there for needs no model to find the way: the person's wish to have their agents organized goes straight to Estate, as if the model
+   * had called it, so its card, its limits and the talk are the same. Undefined: it was something else, or it broke, and the model goes on from there. */
+  private async byItself(message: string, history: Message[], add: (history: Message[], message: Message) => void, signal?: AbortSignal, onDelta?: (text: string) => void): Promise<AssistantResponse | undefined> {
+    const action = forMember() || elsewhere() ? undefined : wished(asTheySaid(message));
+    if (!action || !this.agents.has('Estate')) return;
+    const call: ToolCall = { id: `plain_${Date.now()}`, type: 'function', function: { name: 'Estate', arguments: JSON.stringify({ action }) } };
+    add(history, { role: 'assistant', content: '', tool_calls: [call] });
+    const result = await this.executeToolCall(call, signal);
+    add(history, result);
+    const content = toldOf(action, String(result.content));
+    if (!content) return;
+    add(history, { role: 'assistant', content });
+    onDelta?.(content);
+    return { content, agentLogs: this.logs() };
+  }
+
   /** Execute a single tool call by dispatching to the matching agent */
   private async executeToolCall(tc: ToolCall, signal?: AbortSignal, after: ToolCall[] = []): Promise<Message> {
     const toolResult = (content: string, status: 'success' | 'error'): Message => ({
@@ -768,6 +799,15 @@ const now = learn.getLoadedAgents();
     if (this.opens(agentName)) { const said = opened(tc.function.arguments, [...this.agents.values()].filter(offered)); return toolResult(said, failed(said) ? 'error' : 'success'); }
     if (agentName === 'LearnNew') this.teach();
     const agent = this.agents.get(agentName);
+
+    // A small model calls the rappter itself, as if it were a tool. It is asked the way it can be.
+    const by = agent ? undefined : [...this.agents.values()].find((one): one is RappterAgent => one instanceof RappterAgent && offered(one)), whom = by?.called(agentName);
+    if (by && whom) {
+      let given: unknown; try { given = JSON.parse(tc.function.arguments || '{}'); } catch { /* Then what the person said. */ }
+      const args = (given && typeof given === 'object' ? given : {}) as Record<string, unknown>, said = (it: unknown): it is string => typeof it === 'string' && !!it.trim();
+      const words = said(args.question) ? args.question : Object.values(args).filter(said).join('\n') || typed.getStore();
+      return this.executeToolCall({ ...tc, function: { name: by.metadata.name, arguments: JSON.stringify({ to: whom, question: words }) } }, signal, after);
+    }
 
     if (!agent) {
       const msg = `Agent '${agentName}' not found.`;
@@ -822,6 +862,13 @@ const now = learn.getLoadedAgents();
     }
   }
 
+  /** Which rappter the question sounds like. Only for the person: what theirs are called is nobody else's business. */
+  private hint(message: string): string {
+    if (somebodyElse()) return '';
+    for (const agent of this.agents.values()) if (agent instanceof RappterAgent && offered(agent)) return agent.hint(typed.getStore() ?? message);
+    return '';
+  }
+
   /** Convert agent metadata into OpenAI-compatible tool definitions */
   private buildTools(transcript: Message[]): Tool[] {
     this.takeInLearned();
@@ -858,7 +905,7 @@ const now = learn.getLoadedAgents();
     return `<identity>
 You are ${displayName}, ${this.config.description}.
 </identity>
-${this.config.character ? `\n<character>\n${this.config.character}\n</character>\n` : ''}${workspaceBlock}${who}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}${place ? `\n<working_here>\n${place}\n</working_here>\n` : ''}
+${this.config.character ? `\n<character>\n${this.config.character}\n</character>\n` : ''}${workspaceBlock}${who}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}${writing(!who && !forMember())}${place ? `\n<working_here>\n${place}\n</working_here>\n` : ''}
 <available_agents>
 ${agentList}
 </available_agents>

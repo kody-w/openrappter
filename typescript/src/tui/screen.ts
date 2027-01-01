@@ -16,6 +16,9 @@ export const calm = (text: string) => text.split(/(\x1b\[[0-9;]*m)/).map((part, 
 /** The same, for the screen. */
 export const clean = (text: string) => tame(text).replace(/\t/g, '  ');
 
+/** For what somebody is to say yes to: nothing in it stays unseen, and nothing steers the terminal. */
+export const unseen = (text: string) => text.replace(/\t/g, '  ').replace(/[^\P{C}\n]|[\p{DI}\u2800]|(?! )\p{Z}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`);
+
 /** Broken into lines of at most `wide` columns, at a space where there is one. Colours take no room and go on in the next line. */
 export function wrap(text: string, wide: number): string[] {
   const out: string[] = [];

@@ -2,9 +2,13 @@
  * Provider types for LLM integration
  */
 
+export interface Picture { type: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; /** base64 */ data: string }
+
 export interface Message {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  /** Go along with what a person asks. Only a provider that can show them sends them. */
+  images?: Picture[];
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   /** Local checkpoint evidence, never sent as OpenAI message fields. */

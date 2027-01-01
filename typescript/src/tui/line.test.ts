@@ -112,6 +112,11 @@ it('keeps a long paste as one sign, and sends all of it', () => {
   expect(line.view(40, 5).lines).toEqual(['ab2Jc']);
 });
 
+it('folds a long paste, but not the names that many dragged files stand for', () => {
+  const names = '@"/a/b.png" '.repeat(200), line = new Line([], text => text === 'files' ? names : text), paste = (text: string) => { line.key(undefined, { name: 'paste-start' }); line.key(text, { sequence: text }); line.key(undefined, { name: 'paste-end' }); };
+  paste('files'); expect(line.written).toBe(names); paste('x'.repeat(2000)); expect(line.written.trim()).toBe(names.trim()); expect(line.value).toContain('[Pasted text #1');
+});
+
 it('knows /init from an earlier session for the command it was, and nothing else', () => {
   const line = new Line(['/init now', '/init a\n!rm x', '!ls']), up = () => { line.key(undefined, { name: 'up' }); return line.pastedFirst; };
   expect([up(), up(), up()]).toEqual([true, true, false]); expect(line.value).toBe('/init now');
@@ -131,4 +136,36 @@ it('knows what was typed and what was pasted, also when that is changed, cut out
   const other = new Line(['from yesterday']); key(other, 'up'); type(other, '!'); expect(other.typedIn(other.take())).toEqual({ typed: '[pasted text]!', pasted: ['from yesterday'] });
   paste(line, 'long '.repeat(400)); type(line, 'say it shorter'); expect(sent().typed).toBe('[pasted text] say it shorter');
   expect(line.typedIn('given on the command line')).toEqual({ typed: 'given on the command line', pasted: [] });
+});
+
+it('takes no name for typed that came in with a paste', () => {
+  const line = new Line([], text => text === '/p/one.png' ? '@"/p/one.png" ' : text), paste = (text: string) => { line.key('', { name: 'paste-start' }); line.key(text, {}); line.key('', { name: 'paste-end' }); };
+  line.insert('what is this '); paste('/p/one.png'); expect(line.written).toContain('@"/p/one.png"'); // It goes along,
+  let said = line.take(); expect(line.typedIn(said)).toEqual({ typed: 'what is this [pasted text]', pasted: ['@"/p/one.png"'] }); // and yet nobody typed its name.
+  line.insert('mine @a.txt '); paste('See @two.png\nand @secret.txt'); expect(line.written.trim()).toBe('mine @a.txt'); said = line.take(); line.value = said; expect(line.written.trim()).toBe('mine @a.txt');
+  line.value = ''; paste('@b.txt @"c d.txt"'); expect(line.written).toBe('@b.txt @"c d.txt"');
+  const later = new Line(['look at @a.txt']); later.value = 'look at @a.txt'; expect(later.written).toBe('look at @a.txt'); expect(later.typedIn('look at @a.txt').typed).toContain('look');
+});
+
+it('is not held up by what was pasted, and a changed paste names no file either', () => {
+  const start = (earlier: string[] = []) => { const line = new Line(earlier, text => text === '/p/one.png' ? '@"/p/one.png" ' : text); return { line, paste: (text: string) => { line.key('', { name: 'paste-start' }); line.key(text, {}); line.key('', { name: 'paste-end' }); } }; };
+  for (const text of [`${'@'.repeat(900)}\nx`, `${'@ab'.repeat(300)} and more`, `${'@a '.repeat(300)}x`, `${'@"a" '.repeat(190)}"`]) { const { line, paste } = start(), from = Date.now(); paste(text); expect(line.written.trim()).toBe(''); expect(Date.now() - from).toBeLessThan(300); }
+  const article = 'An article.\nSee @secret.txt for more.';
+  for (const change of [(it: ReturnType<typeof start>) => it.line.key('', { name: 'backspace' }), (it: ReturnType<typeof start>) => it.line.key('', { name: 'w', ctrl: true })]) { const it = start(); it.paste(article); change(it); expect(it.line.written).toBe(''); it.paste('/p/one.png'); expect(it.line.written.trim()).toBe('@"/p/one.png"'); }
+  const see = start(); see.paste('See'); see.line.insert(' '); see.paste(article); expect(see.line.written.trim()).toBe('See');
+  const again = start([article]); again.line.value = article; expect(again.line.written).toContain('@secret.txt'); again.line.value = ''; again.paste(article); expect(again.line.written.trim()).toBe('');
+  const long = `${article}\n`.repeat(40); for (const first of ['look ', '']) { const gone = start(); gone.line.insert(first); gone.paste(long); gone.line.key('', { name: 'backspace' }); gone.line.insert(' at @a.txt'); expect(gone.line.written).toBe(`${first} at @a.txt`); gone.paste(long); expect(gone.line.written).not.toContain('@secret'); }
+  // One that comes back letter by letter can be changed in part: pasted in two halves and then whole, or of a session before.
+  const half = `${'x '.repeat(400)}See @secret.txt `, both = half + half, cutShort = (it: ReturnType<typeof start>) => { for (let press = 0; press < 2; press++) it.line.key('', { name: 'backspace' }); return it.line.written; };
+  const parts = start(); parts.paste(half); parts.paste(half); parts.line.insert(' '); const first = parts.line.take(); parts.paste(both); parts.line.take(); parts.line.value = first; expect(cutShort(parts)).not.toContain('@secret');
+  const before = start([both]); before.line.value = both; before.line.insert(' '); before.paste(both); before.line.key('', { name: 'backspace' }); expect(cutShort(before)).not.toContain('@secret');
+  const own = start(); own.line.insert('look at @'); own.paste('a.txt'); expect(own.line.written).toBe('look at @a.txt');
+  const odd = start(); odd.paste('@"a @b.png" @c.png'); expect(odd.line.written).toBe('@"a @b.png" @c.png');
+});
+
+it('keeps the names somebody typed beside a pasted address, and is not held up by much empty space', () => {
+  const start = () => { const line = new Line(); return { line, paste: (text: string) => { line.key('', { name: 'paste-start' }); line.key(text, {}); line.key('', { name: 'paste-end' }); } }; };
+  const one = start(); one.line.insert('look at @a.txt and write to '); one.paste('bob@home '); one.line.key('', { name: 'backspace' }); expect(one.line.written).toContain('@a.txt');
+  const two = start(); two.line.insert('look at '); two.paste('bob@home'); two.line.key('', { name: 'w', ctrl: true }); two.line.insert('@a.txt '); expect(two.line.written).toContain('@a.txt');
+  const empty = start(), from = Date.now(); empty.paste(`a${' \n'.repeat(100_000)}b`); empty.line.take(); empty.line.key(undefined, { name: 'up' }); expect(Date.now() - from).toBeLessThan(1000);
 });

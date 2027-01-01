@@ -16,6 +16,14 @@ class Ends {
 /** A long text as an AI gets it, with a word about what is left out. */
 export const ends = (text: string) => { const it = new Ends(); it.add(text); return it.text; };
 
+/** Commands that ended by themselves, by their group. What such a command put in the background is still in its group. */
+const groups = new Map<number, string>();
+/** Those of them in which something still runs that can be stopped, with the command as it was asked: the system's own list would show what stood behind a `$NAME`. */
+export function stillRunning(): { group: number; command: string }[] {
+  for (const group of groups.keys()) try { process.kill(-group, 0); } catch { groups.delete(group); }
+  return [...groups].map(([group, command]) => ({ group, command }));
+}
+
 export interface Ended { output: string; code: number | null; stopped?: 'person' | 'time' }
 export function runAsked(command: string, { cwd, signal, timeout, heard }: { cwd: string; signal: AbortSignal; timeout: number; /** What it prints, as it comes. */ heard?: (text: string) => void }): Promise<Ended> {
   return new Promise((done, fail) => {
@@ -34,6 +42,7 @@ export function runAsked(command: string, { cwd, signal, timeout, heard }: { cwd
       if (over) return; over = true;
       clearTimeout(late); clearTimeout(hard); signal.removeEventListener('abort', person); process.off('exit', gone); for (const [name, end] of ends) process.off(name, end);
       if (stopped) kill('SIGKILL'); // What did not listen to the first word.
+      else if (!windows && child.pid) groups.set(child.pid, command);
       child.stdout.destroy(); child.stderr.destroy();
       if (error) fail(error); else done({ output: out.text, code, ...(stopped ? { stopped } : {}) });
     };

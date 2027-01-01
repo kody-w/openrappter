@@ -18,7 +18,7 @@ import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
 import { offering } from './agents/hands.js';
 import { chatReply, drainLater, goOnAfterCards, modelUnavailable, remind, saveForLater } from './gateway/later.js';
-import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
+import { BAR_OPEN_COMMAND, closedAppLine, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
 import { helpWords, readWords, refuseUnknownWords } from './words.js';
 import { registerHatchCommand } from './cli/hatch.js';
@@ -150,6 +150,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     console.warn(`${EMOJI} Soul restore skipped: ${(err as Error).message}`);
   }
   server.setRappterManager(rappterManager);
+  (await import('./estate/build.js')).estateHears.add(() => rappterManager.inStep()); // Made while this runs: known at once.
 
   // Set up channel registry — register all channels so they appear in the UI
   const channelRegistry = new ChannelRegistry();
@@ -554,6 +555,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   // Before anybody can ask: a job made while the rest starts must not go to a list nothing runs from.
   const { CronService } = await import('./cron/service.js');
   const cronService = new CronService();
+  (await import('./agents/their-place.js')).workWhereTheyLook(HOME_DIR);
   const cronJobList = await (await import('./gateway/cron-jobs.js')).cronJobs(cronService, path.join(HOME_DIR, 'cron.json'));
   server.setCronService(cronJobList);
   (await import('./agents/CronAgent.js')).scheduler.jobs = cronJobList; // The jobs the Cron agent makes are these, and run.
@@ -640,6 +642,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const automation = new (await import('./cron/automation.js')).Automation(HOME_DIR, () => agents, assistant);
   setInterval(() => void automation.afterCards(cronService).catch(error => console.error('A job could not go on after its card:', error)), 2000).unref();
   cronService.onEvent(event => { if (event.type === 'job:removed') automation.forget(event.jobId); });
+  const tellJobs = new (await import('./cron/tell.js')).TellJobs(HOME_DIR, id => cronService.getJob(id), { ...(await import('./cron/tell.js')).ways, there: chat => server.hasChat(chat) });
+  cronService.onEvent(event => void tellJobs.hear(event));
   setInterval(() => void automation.catchUp(cronService).catch(error => console.error('What waited for an AI could not be done:', error)), 5 * 60_000).unref();
   try {
     await cronService.start({
@@ -657,7 +661,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
           throw err;
         }
       },
-    });
+    }, path.join(HOME_DIR, 'cron-seen.json'));
     // Send cron job results to Telegram when connected
     const CRON_TELEGRAM_CHAT_ID = process.env.CRON_TELEGRAM_CHAT_ID;
     cronService.onEvent(async (event) => {
@@ -874,6 +878,7 @@ program
   .option('-t, --task <task>', 'Run a single task')
   .option('-p, --print', 'Do one task with all its tools and print only the answer; takes what is piped in')
   .option('--json', 'With -p: the answer as JSON, with the steps')
+  .option('--look', 'With -p: it may read and search, and can change nothing')
   .option('-m, --model <model>', 'Which model answers')
   .option('-c, --continue', 'Go on with the last conversation of this folder')
   .option('-r, --resume <id>', 'Go on with this conversation')
@@ -940,6 +945,7 @@ program
     if (options.task) stay();
 
     if (options.model) { process.env.OPENRAPPTER_MODEL = asClaude(options.model) ?? options.model; modelNamed = true; }
+    if (options.look && !options.print) throw new Error('--look goes with -p: raptr -p --look "…"');
     if (options.print || options.continue || options.resume) {
       const { Chat } = await import('./terminal/chats.js');
       const before = options.continue || options.resume ? Chat.open(HOME_DIR, process.cwd(), options.resume) : undefined;
@@ -951,7 +957,7 @@ program
       if (!given.trim() && !said) throw new Error('Say what to do: raptr -p "…"');
       stay();
       const { assistant, agents } = await thinker(true, false, true);
-      if (!await printAnswer({ assistant, agents, task: said, given, chat: before ?? new Chat(HOME_DIR, process.cwd()), json: options.json })) process.exitCode = 1;
+      if (!await printAnswer({ assistant, agents, task: said, given, chat: before ?? new Chat(HOME_DIR, process.cwd()), json: options.json, look: options.look })) process.exitCode = 1;
       process.stdout.write('', () => process.exit()); // Not before a slow reader has it all.
       return;
     }
@@ -1058,8 +1064,10 @@ program
     }
     if (message) {
       const response = await chat(message, registry, '', false, async task => {
-        const { assistant } = await thinker(true, true, true), { Chat } = await import('./terminal/chats.js'), { answerOnce, tellSteps } = await import('./terminal/print.js');
-        const { answer } = await answerOnce(assistant, new Chat(HOME_DIR, process.cwd()), task, process.stderr.isTTY ? tellSteps(line => console.error(line)) : undefined);
+        const { assistant } = await thinker(true, true, true), { Chat } = await import('./terminal/chats.js'), { answerOnce, tellSteps, askOnce, oneAtATime } = await import('./terminal/print.js'), { cardHere } = await import('./security/ask-first.js');
+        const ask = () => answerOnce(assistant, new Chat(HOME_DIR, process.cwd()), task, process.stderr.isTTY ? tellSteps(line => console.error(line)) : undefined);
+        // Who sits here answers here. A script, or another AI that reads the answer, has the card as before.
+        const { answer } = await (process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? cardHere.run(oneAtATime(it => askOnce(it)), ask) : ask());
         return process.stdout.isTTY ? (await import('./tui/markdown.js')).renderMarkdown(answer) : answer;
       });
       displayResult(response);
@@ -1216,6 +1224,8 @@ async function statusCommand(json?: (text: string) => void): Promise<void> {
   console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — raptr local')}`);
   console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Its key is set') : chalk.dim('⬚  Not configured')}`);
   console.log(`  Setup:    ${fault ? chalk.yellow(`Settings cannot be read: ${fault} (${CONFIG_FILE})`) : config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: raptr onboard')}`);
+  const app = await closedAppLine();
+  if (app) console.log(`  Mac app:  ${chalk.yellow(app)}`);
   console.log(`  Agents:   ${agents.length} loaded`);
   if (agents.length > 0) {
     console.log(`    ${agents.map((a: AgentInfo) => a.name).join(', ')}`);

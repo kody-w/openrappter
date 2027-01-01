@@ -152,6 +152,18 @@ describe('going on after a card', () => {
     expect(assistant.getResponse).toHaveBeenCalledTimes(1);
   });
 
+  it('does it also for somebody who asked once and reads nothing later: a card says so, and the words stay here', async () => {
+    result = { status: 'success', message: 'Your balance is 1234.\nThe word is heron' };
+    const once = () => chatReply(assistant, { channel: 'webchat', conversationId: '42', sessionId: `once_${Math.random()}`, text: 'learn it' }, undefined, true);
+    await once(); await once();
+    await turn(); expect(did).toEqual(['pending', 'pending']);
+    const [{ id }] = await listOpen(); await yes(); await turn(); await turn();
+    expect(did).toEqual(['pending', 'pending', 'allowed']); expect(said()).toEqual([]);
+    const cards = await listOpen(); expect(cards).toHaveLength(1); expect(cards[0]).toMatchObject({ id: `done-${id}`, title: 'Done: Learn it? 0', opts: [{ label: 'Got it' }] });
+    expect(cards[0].expires).toBeGreaterThan(Date.now() / 1000); expect(JSON.stringify(cards)).not.toMatch(/1234|heron/);
+    expect(readFileSync(join(process.env.OPENRAPPTER_HOME!, 'done', `${id}.txt`), 'utf8')).toBe(result.message);
+  });
+
   it('passes on what came of it when that is no new ability', async () => {
     result = { status: 'success', message: 'Posted "Egg": https://youtu.be/x' };
     await ask();

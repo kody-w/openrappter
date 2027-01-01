@@ -60,6 +60,9 @@ export interface Waiting { card: string; again: () => Promise<string> }
 export const typed = new AsyncLocalStorage<string>();
 /** Set around a turn while somebody sits at the terminal and can answer at once: whether this very command may run. */
 export const asksHere = new AsyncLocalStorage<{ /** Undefined: the turn is over, nobody is asked. */ ask: (command: string, why: string) => Promise<boolean | undefined>; /** The person stops all of it. */ signal: AbortSignal; /** A command begins: what takes in what it prints while it runs, and hears when it has ended. */ prints?: (command: string) => { add: (text: string) => void; end: () => void } }>();
+/** Set around a turn while somebody sits at the terminal: a card is then answered right there. `last` is the choice beside yes and no, where there is one.
+ *  -> which choice, from 1 on as on a card, or undefined when it cannot be asked there. */
+export const cardHere = new AsyncLocalStorage<(it: { title: string; detail: string; last?: string }) => Promise<1 | 2 | 3 | undefined>>();
 /** Set around a turn of a conversation that can be answered later (gateway/later.ts). */
 export const waitsForCard = new AsyncLocalStorage<(waiting: Waiting) => void>();
 /** Cards whose answer was used. Each counts once: whoever says "go on" and what goes on by itself must not both use it. */
@@ -98,8 +101,18 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   // Each person has a card of their own, also two who call themselves the same: what comes of a yes goes to whoever waits for the card.
   const key = JSON.stringify([kind, title, detail, opts.request ?? null, asker()]);
   let pending = session.pending.get(key);
+  const last = everyTime ? undefined : opts.always && !peer ? 'Always' : 'Allow for this session';
+  // Only for what the person at this terminal asked for themselves: nobody else's task, and nothing that has a card already.
+  const ask = pending || peer || asker() ? undefined : cardHere.getStore();
+  if (ask) {
+    const said = await ask({ title, detail, last });
+    if (said === 2 || said === 3 && !last) return 'declined';
+    if (said === 3 && opts.always) opts.always(); else if (said === 3 || said && kind === 'screenshot') session.allowed.add(kind);
+    if (said) return 'allowed';
+    pending = session.pending.get(key);
+  }
   if (!pending) {
-    pending = create(title, everyTime ? ['Allow', 'Not now'] : ['Allow', 'Not now', opts.always && !peer ? 'Always' : 'Allow for this session'], {
+    pending = create(title, last ? ['Allow', 'Not now', last] : ['Allow', 'Not now'], {
       class: kind.startsWith('delete.') ? 'delete' : kind === 'delete' || kind === 'publish' ? kind : kind === 'peer.task' ? 'peer-task' : kind.startsWith('chat.') ? 'other' : 'task', ctx: detail, source: kind, ttl: waitSeconds,
     });
     session.pending.set(key, pending);
@@ -165,7 +178,7 @@ export function blocked(decision: Exclude<Decision, 'allowed'>, waitSeconds = 30
   return JSON.stringify({
     status: 'error', approval: decision,
     message: decision === 'pending'
-      ? `Waiting for your OK on the card I just showed you.${goesOn ? ' Once you approve it I do what the card says and tell you here. I do not use it by myself then: ask me again.' : ''}`
+      ? `Waiting for your OK on the card I just showed you.${goesOn ? ' Once you approve it I do what the card says and tell you. I do not use it by myself then: ask me again.' : ''}`
       : decision === 'expired'
         ? `Nobody answered the approval card in time (${minutes} minutes), so I did not do it. Ask again when someone can answer.`
         : "I didn't do that because permission was declined.",

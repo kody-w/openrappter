@@ -9,6 +9,10 @@ import { alone, loaded, unload, within } from './over-brainstem.js';
 import { codeIn, makeRoom } from './rooms.js';
 import { lately } from './use.js';
 
+/** Who wants to hear that rappters were made or taken back: the gateway, which has them running. */
+export const estateHears = new Set<() => Promise<unknown>>();
+export const estateChanged = async () => { for (const hear of estateHears) await hear().catch(error => console.error('The rappters here could not be brought in step:', error)); };
+
 /** A model picks well among this many tools. More are kept in the rappter's `more` folder. */
 export const MOST_TOOLS = 24;
 const themes = [
@@ -41,7 +45,7 @@ export type Plan = { rappters: Rappter[]; /** Projects whose parts are with seve
 
 /** What is not in Downloads goes first: a download is nearly always the newest, and would take the place of the person's own. Then the newest. */
 /** What is on this computer goes before what another one has: a newer one there is named and never takes the place of the person's own by itself. */
-const before = (a: Found, b: Found) => a.downloaded !== b.downloaded ? b.downloaded : !a.on !== !b.on ? !a.on : a.changed > b.changed || a.changed === b.changed && !a.loose && b.loose;
+const before = (a: Found, b: Found) => a.downloaded !== b.downloaded ? b.downloaded : !a.on !== !b.on ? !a.on : !a.derived !== !b.derived ? !a.derived : a.changed > b.changed || a.changed === b.changed && !a.loose && b.loose;
 const same = (f: Found) => `${f.kind}:${f.name.toLowerCase()}`;
 
 /** One of each name. Other versions stay where they are and are only counted. What is still on another computer counts with `all`. */
@@ -90,7 +94,8 @@ export function plan(s: Search, all = false): Plan {
     older: s.found.filter(f => !kept.has(`${f.kind}:${f.sha256}`)),
     passed: s.found.filter(f => f.downloaded && !f.on && !kept.has(`${f.kind}:${f.sha256}`) && !best.get(same(f))!.downloaded && f.changed > best.get(same(f))!.changed),
     // Of a loose skill the folder can hold more than its SKILL.md, so only agent files are tidied.
-    tidy: s.found.filter(f => f.loose && f.kind === 'agent' && kept.has(`agent:${f.sha256}`)),
+    // And what is called otherwise can be what a script beside it imports.
+    tidy: s.found.filter(f => f.loose && f.kind === 'agent' && !f.derived && kept.has(`agent:${f.sha256}`)),
     search: s,
   };
 }

@@ -126,13 +126,16 @@ More: [the pack](docs/pack.md) · [connecting computers](docs/lan.md) · [taking
 
 Without a terminal: download the DMG from [Releases](https://github.com/kody-w/openrappter/releases?q=bar), or `brew install --cask kody-w/tap/openrappter`. The app is not signed by Apple yet: the first time, **right-click it → Open → Open**.
 
+The gateway keeps running while the app is closed. Then `raptr status` and `raptr doctor` say so, and how to open it. They never open it
+themselves: you may have quit it.
+
 ## Its agents
 
 Say what you want, and the right one is used. `raptr tools list` shows them all, `raptr tools show Cron` what one takes.
 
 | For | Agents |
 |---|---|
-| This computer | `ThisComputer` `Health` `CleanUp` `ColdStore` `Jobs` `Estate` `Shell` `ComputerUse` |
+| This computer | `ThisComputer` `Health` `Renew` `CleanUp` `ColdStore` `Jobs` `Estate` `Shell` `ComputerUse` |
 | Every day | `Weather` `Memory` `WhatTheyKnow` `Reminder` `Cron` `Message` `NotesIntake` `DocScanner` `ProductivityStack` |
 | The web | `Web` `Browser` ([also your own Chrome](docs/signed-in-browser.md)) `HackerNews` `YouTube` |
 | Making things | `Git` `CodeReview` `Image` `TTS` `DemoRecorder` `Skills` |

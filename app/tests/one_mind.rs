@@ -578,6 +578,11 @@ fn a_button_is_pressed_only_for_the_person_who_sits_here() {
 }
 
 #[test]
+fn it_finds_what_stands_in_their_files() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/find_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+}
+#[test]
 fn lots_are_drawn_by_real_chance() {
     let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/chance_test.py")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -1052,4 +1057,11 @@ fn its_own_hands_are_those_of_this_version() {
     assert!(old().len() == 1 && old()[0].shelf.is_none()); assert_eq!(std::fs::read_to_string(&shelf).unwrap(), new);
     assert_eq!(std::fs::read_to_string(r.from.join("agents/shelf_agent.py")).unwrap(), "old = 1\n", "theirs is only read");
     again.stop();
+}
+#[test]
+fn what_acts_for_good_asks_first_and_the_ai_they_chose_goes_on() {
+    for t in ["asks_first_test.py", "same_ai_test.py"] {
+        let o = std::process::Command::new(PY).arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(t)).output().unwrap();
+        assert!(o.status.success(), "{t}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    }
 }

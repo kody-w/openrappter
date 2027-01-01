@@ -433,12 +433,14 @@ fn shut_in(own: &Path, shop: &Path, programs: bool, also: &[String]) -> Result<s
     let hide: String = [".ssh", ".aws", ".gnupg", ".config/gh", ".copilot", ".claude", "Library/Keychains", "Library/Messages", "Library/Mail", ".netrc", ".git-credentials", ".npmrc"].iter().map(|d| format!("(subpath \"{}\")", q(&home.join(d).display().to_string()))).collect();
     // What was said here, and the secrets the other computers know this one by, are nothing for a trial.
     let own = std::fs::canonicalize(own).unwrap_or(own.into());
-    let hide = hide + &["peers.json", "lan-tls.json", "lan", "transcripts", "chats", "needs", "mind/synapse"].iter().map(|d| format!("(subpath \"{}\")", q(&own.join(d).display().to_string()))).collect::<String>();
+    let hide = hide + &["peers.json", "lan-tls.json", "lan", "transcripts", "chats", "needs", "done", "mind/synapse"].iter().map(|d| format!("(subpath \"{}\")", q(&own.join(d).display().to_string()))).collect::<String>();
     // Signals only to what it started itself; nothing opened, nothing asked of other programs, no work left for later.
     let rules = format!("(version 1)(allow default)(deny network*){net}(deny appleevent-send)(deny lsopen)(deny job-creation)(deny signal)(allow signal (target same-sandbox))(deny file-read* {hide}(regex #\"/\\.copilot_(token|session)\"))\
         (deny file-write*)(allow file-write* (subpath \"{shop}\")(literal \"/dev/null\")(literal \"/dev/tty\")(literal \"/dev/dtracehelper\"){also}){exec}",
         shop = q(&shop.display().to_string()), also = also.concat(),
-        net = if programs { format!("(allow network* (local ip \"localhost:*\"))(allow network* (remote ip \"localhost:*\"))(allow network* (local unix-socket (subpath \"{0}\")))(allow network* (remote unix-socket (subpath \"{0}\")))", q(&shop.display().to_string())) + &not_these_ports(&own).iter().map(|p| format!("(deny network* (remote ip \"localhost:{p}\"))")).collect::<String>() } else { String::new() },
+        // Each by its own direction: "network* (local ip localhost)" also fits a call that goes out, and the whole internet was open.
+        // The ports that are kept away need the same word: a rule for one direction wins over a later one for all.
+        net = if programs { format!("(allow network-outbound (remote ip \"localhost:*\"))(allow network-bind (local ip \"localhost:*\"))(allow network-inbound (local ip \"localhost:*\"))(allow network* (local unix-socket (subpath \"{0}\")))(allow network* (remote unix-socket (subpath \"{0}\")))", q(&shop.display().to_string())) + &not_these_ports(&own).iter().map(|p| format!("(deny network-outbound (remote ip \"localhost:{p}\"))")).collect::<String>() } else { String::new() },
         exec = if programs { "" } else { "(deny process-exec*)(allow process-exec* (regex #\"/[Pp]ython[^/]*$\"))" });
     let mut c = std::process::Command::new("/usr/bin/sandbox-exec");
     c.arg("-p").arg(rules);
@@ -624,6 +626,21 @@ mod tests {
         assert!(block("no file", "python").is_none());
         assert_eq!(object_in("Sure: {\"ok\": true}.").unwrap()["ok"], true);
         assert_eq!(kind("KeyError: 'a12'"), kind("KeyError: 'a7'"));
+    }
+    #[test]
+    fn a_trial_talks_to_itself_and_sends_nothing_out() {
+        if !Path::new("/usr/bin/sandbox-exec").is_file() { return; }
+        let d = std::env::temp_dir().join(format!("or-grow-net-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap();
+        let d = std::fs::canonicalize(d).unwrap();
+        // OpenRappter's own port, as it is written down in its home: a trial must not reach it.
+        let own = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let port = own.local_addr().unwrap().port();
+        std::fs::create_dir_all(d.join("mind")).unwrap(); std::fs::write(d.join("mind/port"), port.to_string()).unwrap();
+        // 192.0.2.1 is nobody's (RFC 5737). Refused by the lock it says "not permitted", whether there is a line or not.
+        let says = "import socket as s\na = s.socket(); a.bind(('127.0.0.1', 0)); a.listen(1); s.create_connection(a.getsockname(), 3)\ndef out(kind, to=('192.0.2.1', 53)):\n  c = s.socket(s.AF_INET, kind); c.settimeout(2)\n  try: c.connect(to); c.send(b'x')\n  except OSError as e: return e.errno == 1\nown = ('127.0.0.1', PORT)\nprint(out(s.SOCK_DGRAM), out(s.SOCK_STREAM), out(s.SOCK_DGRAM, own), out(s.SOCK_STREAM, own))".replace("PORT", &port.to_string());
+        let o = shut_in(&d, &d, true, &[]).unwrap().args(["/usr/bin/python3", "-c", &says]).output().unwrap();
+        if o.status.code() == Some(71) { return; } // Tried inside such a lock itself: a Mac puts none inside another.
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "True True True True", "{}", String::from_utf8_lossy(&o.stderr));
+        std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
     fn an_edit_fits_once_and_leaves_the_tests_alone() {

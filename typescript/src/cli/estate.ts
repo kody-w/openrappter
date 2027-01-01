@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Command } from 'commander';
+import { brokenWords } from '../estate/broken.js';
 import { build, entries, MOST_TOOLS, plan, tidy, undo, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
 import { tellKeys } from '../estate/keys.js';
@@ -76,6 +77,7 @@ function doBuild(p: Plan) {
   if (out.length) console.log(`${many(out.length, 'file')} that you took out of a rappter ${out.length === 1 ? 'stays' : 'stay'} out.`);
   console.log(`Ask one: raptr estate ask ${rappters[0].id} "What can you do?"\nTake it back: raptr estate undo`);
 }
+async function tellBroken() { const words = await brokenWords(homeDir()); if (words) console.log(words); }
 function doTidy(p: Plan) {
   const { moved, left } = tidy(homeDir(), p);
   console.log(`${many(moved.length, 'file')} moved to ${join(homeDir(), 'estate', 'aside')}; nothing was deleted.${left.length ? ` ${many(left.length, 'file')} stayed: changed since, or in no rappter.` : ''} Take it back: raptr estate undo`);
@@ -87,7 +89,7 @@ export async function estateTour(root?: string, all?: boolean): Promise<void> {
   if (!p.rappters.length) return;
   if (!process.stdin.isTTY) return console.log(`\nMake them: raptr estate build ${root !== undefined ? `--in ${shellWord(root)} ` : ''}--yes`);
   if (!await yes('Make these rappters? The files stay where they are.')) return console.log('Nothing was changed. Any time: raptr estate');
-  doBuild(p);
+  doBuild(p); await tellBroken();
   if (p.tidy.length && await yes(`Move ${many(p.tidy.length, 'loose copy').replace('copys', 'copies')} aside? Nothing is deleted.`)) doTidy(p);
   if (!root && !chosen(homeDir()).keep && await yes(`Keep it in order from now on? ${KEEP}`)) keep(true);
 }
@@ -187,7 +189,7 @@ export function registerEstateCommand(program: Command): void {
   cmd.command('build').description('Make the rappters; the files stay where they are').option('--in <folder>', 'Search only there').option('--yes', 'Without asking').action(safe(async (o: { in?: string; yes?: boolean }) => {
     const p = await look(o.in); console.log(told(p));
     if (!p.rappters.length) return;
-    if (await yes('Make these rappters?', o.yes)) doBuild(p); else console.log('Nothing was changed. Without a question: --yes');
+    if (await yes('Make these rappters?', o.yes)) { doBuild(p); await tellBroken(); } else console.log('Nothing was changed. Without a question: --yes');
   }));
   cmd.command('tidy').description('Move loose copies of what a rappter has aside; nothing is deleted').option('--in <folder>', 'Search only there').option('--yes', 'Without asking').action(safe(async (o: { in?: string; yes?: boolean }) => {
     const p = await look(o.in);

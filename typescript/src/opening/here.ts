@@ -8,6 +8,7 @@ import type { BasicAgent } from '../agents/BasicAgent.js';
 import type { Assistant } from '../agents/Assistant.js';
 import { resolveGithubToken, saveDeviceLogin } from '../copilot-check.js';
 import { changeConfig, CONFIG_FILE, loadEnv } from '../env.js';
+import { brokenWords } from '../estate/broken.js';
 import { build } from '../estate/build.js';
 import { choose, chosen, wake } from '../estate/everywhere.js';
 import { homeDir } from '../lan/peers.js';
@@ -24,13 +25,24 @@ import { shareWithBrainstem } from '../cli/login.js';
 import { brainstemSharingEnabled } from '../providers/borrowed-token.js';
 
 const orNull = <T>(value: T | symbol): T | null => isCancel(value) ? null : value as T;
+/** What somebody types while something is being looked up is not lost: it stands in the next question. */
+export function typedAhead(keys: NodeJS.EventEmitter) {
+  let words = '';
+  const key = (text: string | undefined, k?: { name?: string; ctrl?: boolean; meta?: boolean }) => {
+    if (k?.name === 'backspace') words = [...words].slice(0, -1).join('');
+    else if (k?.name === 'return' || k?.name === 'enter') words = words && `${words.trimEnd()} `;
+    else if (text && !k?.ctrl && !k?.meta && !/[\x00-\x1f\x7f]/.test(text)) words += text;
+  };
+  return { listen: () => { keys.off('keypress', key); keys.on('keypress', key); }, done: () => { keys.off('keypress', key); }, take: () => { const all = words.trim(); words = ''; return all; } };
+}
+const ahead = typedAhead(process.stdin);
 export const terminal: Ui = {
   hello: () => intro('🦖 OpenRappter'),
   say: message => log.message(message),
-  ask: async (message, otherwise) => { const said = orNull(await text({ message, placeholder: otherwise })); return said === null ? null : said?.trim() || otherwise; },
-  yes: async (message, otherwise = true) => orNull(await confirm({ message, initialValue: otherwise })),
-  pick: async (message, options) => orNull(await select({ message, options })) as string | null,
-  busy: message => { const s = spinner(); s.start(message); return { say: t => s.message(t), stop: t => s.stop(t) }; },
+  ask: async (message, otherwise) => { const said = orNull(await text({ message, placeholder: otherwise, initialValue: ahead.take() || undefined })); return said === null ? null : said?.trim() || otherwise; },
+  yes: async (message, otherwise = true) => (ahead.take(), orNull(await confirm({ message, initialValue: otherwise }))),
+  pick: async (message, options) => (ahead.take(), orNull(await select({ message, options })) as string | null),
+  busy: message => { const s = spinner(); s.start(message); ahead.listen(); return { say: t => s.message(t), stop: t => { ahead.done(); s.stop(t); } }; },
   answer: (words, by) => log.message(words.replace(/\*\*(.+?)\*\*/g, (_, bold: string) => chalk.bold(bold)) + (by ? chalk.dim(`\n${by}`) : ''), { symbol: '🦖' }),
   bye: message => outro(message),
 };
@@ -113,6 +125,7 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     }),
     alone: (question, error, done) => quietly(async () => (await (await import('../chat.js')).withoutAi(question, await agents(), error, done))?.replace('/quit, then raptr tools', 'raptr tools')),
     look: () => lookAtHome(userInfo().homedir, homeDir()),
+    broken: () => brokenWords(homeDir()),
     // As the gateway does it: what the person removed stays removed.
     build: p => { const { rappters: made, still } = build(homeDir(), p, new Date(), true), rappters = [...made, ...still.filter(one => !made.some(r => r.id === one.id))]; return { names: rappters.map(r => r.name), first: rappters[0]?.id }; },
     kept: () => chosen(homeDir()).keep,

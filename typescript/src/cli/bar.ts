@@ -11,6 +11,7 @@ import os from 'os';
 import { exec, execFile, spawnSync } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
+import { appEnv } from '../env.js';
 import { gatewayRunning } from './lan.js';
 
 const execAsync = promisify(exec);
@@ -21,12 +22,14 @@ const EMOJI = '🦖';
 
 export const BAR_OPEN_COMMAND = 'open -b com.openrappter.bar';
 
+const BUILT_HERE = path.resolve(__dirname, '../../../macos/dist/OpenRappter.app');
+
 /** An unrelated app also ships as OpenRappter.app. Never trust the filename alone. */
 export function resolveAppPath(): string | null {
   const candidates = [
     '/Applications/OpenRappter.app',
     path.join(os.homedir(), 'Applications/OpenRappter.app'),
-    path.resolve(__dirname, '../../../macos/dist/OpenRappter.app'),
+    BUILT_HERE,
     '/Applications/OpenRappter Bar.app',
     path.join(os.homedir(), 'Applications/OpenRappter Bar.app'),
     process.env.OPENRAPPTER_BAR_PATH,
@@ -43,15 +46,33 @@ export function resolveAppPath(): string | null {
   return null;
 }
 
-/** Check if the bar app is already running */
+/** Check if the bar app is already running. `-a`: without it macOS leaves out the app when it is what started this command. */
 export async function isBarRunning(): Promise<boolean> {
   try {
-    const { stdout } = await execAsync('pgrep -x OpenRappterBar');
+    const { stdout } = await execAsync('pgrep -a -x OpenRappterBar', { timeout: 5000 });
     return stdout.trim().length > 0;
   } catch (err) {
     if (err instanceof Error && 'code' in err && err.code === 1) return false;
     throw err;
   }
+}
+
+/**
+ * What status and doctor say while the app is installed on this Mac but closed; nothing while it is open or not installed.
+ * It only says so: the owner may have quit it. macOS tells only the app itself whether it opens at login. The app asks for that
+ * when it starts, and that can fail (registerAsLoginItem in AppDelegate.swift), so the line promises nothing about login.
+ */
+export async function closedAppLine(platform: string = process.platform, find = resolveAppPath, running = isBarRunning): Promise<string | undefined> {
+  if (platform !== 'darwin') return undefined;
+  let app: string | null;
+  try { app = find(); } catch { return undefined; }  // Perhaps not our app at all.
+  if (!app || app === BUILT_HERE) return undefined;   // Built in this folder is not installed.
+  try {
+    if (await running()) return undefined;
+  } catch {
+    return 'could not check whether it is open';
+  }
+  return `closed. To open it: ${BAR_OPEN_COMMAND} (when opened it asks macOS to start it at login; whether it will is not checked here, see System Settings > General > Login Items)`;
 }
 
 export async function installBarApp(): Promise<void> {
@@ -165,7 +186,7 @@ async function launchMacBar(port: number, autoStartGateway: boolean): Promise<vo
 
   console.log(`${EMOJI} Launching OpenRappter…`);
   try {
-    await execAsync(BAR_OPEN_COMMAND);
+    await execAsync(BAR_OPEN_COMMAND, { env: appEnv() });
     console.log(`${EMOJI} OpenRappter is running in your menu bar.`);
   } catch (err) {
     console.error(`${EMOJI} Failed to launch: ${(err as Error).message}`);

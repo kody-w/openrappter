@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { HOME_DIR } from '../env.js';
 import type { Assistant, Step } from '../agents/Assistant.js';
@@ -13,7 +13,7 @@ import { ownTalk } from './whose-memory.js';
 import { OWN, askedIn, handOver, isSet, onScreen } from './reminders.js';
 import { mendDue } from '../estate/mend.js';
 import { noteDue } from '../story/week.js';
-import { get, readAnswer } from '../needs/index.js';
+import { create, get, readAnswer, withdraw } from '../needs/index.js';
 import { answerUsed, blocked, waitsForCard, type Waiting, typed } from '../security/ask-first.js';
 
 export const offlineReply = "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.";
@@ -96,7 +96,7 @@ async function answer(assistant: ChatAssistant, question: Question, onDelta?: (d
 }
 
 /** What waits for a card, with the conversation that asked. Kept only while this runs, like the approvals themselves. */
-type Asked = Waiting & { question: Question };
+type Asked = Waiting & { question: Question; /** It was asked once, and nobody reads along there: what came of it is a note on the screen. */ once?: boolean };
 let waitingForCards: Asked[] = [];
 const atWork = new Set<string>();
 /** Turns that run now. A conversation can be deleted before its turn is over: then nothing of that turn waits. */
@@ -109,6 +109,28 @@ const wait = (one: Asked) => {
   const same = (other: Asked) => other.card === one.card && other.question.channel === one.question.channel && other.question.sessionId === one.question.sessionId;
   if (!waitingForCards.some(same)) waitingForCards.push(one);
 };
+
+/**
+ * A card can go to a phone, another computer or a stand-in, and what came of it can be private. So the card says only that it is done; the words stay in a file
+ * here, and whoever draws the card on this screen puts them on it (`told_here` in app/src/needs.rs, `raptr needs`).
+ */
+async function noteOnce(id: string, asked: string, said: string, came: 'Done' | 'That did not work' | 'One more step') {
+  const file = join(doneFolder(), `${id}.txt`), before = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  if (`\n\n${before}\n\n`.includes(`\n\n${said}\n\n`)) return; // Two that waited for the same card: one note.
+  await showHere(id, `${came}: ${asked.replace(/\?$/, '')}`, `${before ? `${before}\n\n` : ''}${said}`, id); // The last word counts.
+}
+const doneFolder = () => join(process.env.OPENRAPPTER_HOME || HOME_DIR, 'done');
+/** A note on the screen of this computer. `instead`: the one before it, which it takes the place of. */
+export async function showHere(id: string, title: string, said: string, instead?: string) {
+  const dir = doneFolder();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const name of readdirSync(dir)) try { if (Date.now() - statSync(join(dir, name)).mtimeMs > 7 * 86_400_000) rmSync(join(dir, name)); } catch { /* Gone already. */ }
+  writeFileSync(join(dir, `${id}.txt`), said.slice(0, 4000), { mode: 0o600 });
+  if (instead) await withdraw(`done-${instead}`).catch(() => {});
+  await create(title.slice(0, 180), ['Got it'], { id: `done-${id}`, class: 'other', source: 'done', gateway: false, ttl: 86_400 });
+}
+/** Said in a chat of this computer, by the way of every later answer. */
+export const putInChat = (sessionId: string, text: string, answer: string) => append({ id: randomUUID(), at: new Date().toISOString(), channel: 'webchat', conversationId: sessionId, sessionId, text, answer, reminder: true });
 
 /**
  * Once a card is approved, do what it names and say so where it was asked for. Nothing more: what was learned is not used until
@@ -135,11 +157,12 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
       // Only a new ability has a name; anything else says itself what came of it.
       const isThere = (it: { agent_name?: string; untried?: string; message?: string }) => !it.agent_name && it.message ? it.message : `Done: ${it.agent_name ?? 'it'} is there now.${it.untried ? ` ${it.untried}` : ''} Ask me and I use it.`;
       const result = await act();
-      let told = 0, anew = false;
+      let told = 0, anew = false, well = result.status === 'success';
       const tell = async (said: string) => {
-        told++;
-        for (const { question } of asked()) try { // As they are now: one can have been deleted.
-          if (question.channel === 'webchat') server.deliverChat(question.sessionId, `card_${id}_${told}`, said);
+        told++; const came = next.length ? 'One more step' : well ? 'Done' : 'That did not work';
+        for (const { question, once } of asked()) try { // As they are now: one can have been deleted.
+          if (once) await noteOnce(id, card?.title ?? '', said, came);
+          else if (question.channel === 'webchat') server.deliverChat(question.sessionId, `card_${id}_${told}`, said);
           else await channels.sendMessage({ channelId: question.channel, conversationId: question.conversationId, content: said });
           news.set(place(question), [...news.get(place(question)) ?? [], `OpenRappter told the person here: ${said}`].slice(-5));
         } catch (error) { console.error(`What came of card ${id} could not be sent:`, error); }
@@ -152,11 +175,12 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
         if (again && asked().length) {
           anew = true;
           const second = await act(); // With "Allow for this session" it needs no card.
-          if (second.status === 'success') await tell(isThere(second));
+          well = second.status === 'success';
+          if (well) await tell(isThere(second));
           else if (!next.length) await tell(`I tried to write it anew at once. ${second.message ?? 'That did not work.'}`); // Never silent.
         }
       }
-      for (const waiting of next) for (const { question } of asked()) wait({ ...waiting, question });
+      for (const waiting of next) for (const { question, once } of asked()) wait({ ...waiting, question, once });
       if (next.length) await tell(anew ? 'I wrote it anew. There is a new card for it.' : 'There is one more card for it.');
       done();
     } finally { atWork.delete(id); }
@@ -165,7 +189,7 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
 
 const from = ({ channel, conversationId, sessionId, from, by }: Question) => ({ channel, conversationId, sessionId, ...(from ? { from } : {}), ...(by ? { by } : {}) });
 
-/** `once`: nobody is there to hear a later answer, so without an AI it fails instead of being saved. */
+/** `once`: nobody is there to hear a later answer, so without an AI it fails instead of being saved. What waits for a card is done all the same. */
 export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, once = false, signal?: AbortSignal, ran?: (logs: string[], model?: string) => void) {
   let started = false;   // once part of a reply has streamed, "I'll answer later" would replace half an answer
   const relay = onDelta && ((delta: string) => { if (delta) started = true; onDelta(delta); });
@@ -176,7 +200,7 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   const told = heard ? { ...question, text: `[Since your last answer. ${heard.join(' ')}]\n\n${question.text}` } : question;
   try {
     const go = () => typed.run(once ? '' : question.text, () => askedIn.run(once ? OWN : from(question), () => answer(assistant, told, relay, signal, ran)));
-    return await (once ? go() : waitsForCard.run(waiting => { noted.push(waiting); }, go));
+    return await waitsForCard.run(waiting => { noted.push(waiting); }, go);
   } catch (error) {
     if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
@@ -190,7 +214,7 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
     return [known ?? waiting(), saveForLater(question, error)].filter(Boolean).join('\n\n');
   } finally {
     turns.delete(turn);
-    if (!signal?.aborted && !turn.deleted) for (const waiting of noted) wait({ ...waiting, question }); // Stopped: nothing goes on.
+    if (!signal?.aborted && !turn.deleted) for (const waiting of noted) wait({ ...waiting, question, once }); // Stopped: nothing goes on.
   }
 }
 

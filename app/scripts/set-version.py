@@ -9,5 +9,5 @@ for name, pattern in (("Cargo.toml", r'(?m)\A((?:(?!^version = ).*\n)*version = 
     file = app / name
     text, n = re.subn(pattern, lambda m: m.group(1) + version, file.read_text(encoding="utf-8"), count=1)
     assert n == 1, name
-    file.write_text(text, encoding="utf-8", newline="\n")
+    file.write_bytes(text.encode("utf-8"))  # Python 3.9 of macOS knows no newline= here
 print(version)

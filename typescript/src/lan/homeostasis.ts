@@ -1,11 +1,9 @@
 import { statfsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { freemem, totalmem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { promisify } from 'node:util';
 import { z } from 'zod';
 import { gatewayHealth } from '../cli/lan.js';
+import { availableMemory } from '../infra/memory.js';
 import { VERSION } from '../version.js';
 import { idleSeconds, loadVisits } from '../visits/index.js';
 import { busy, working } from './activity.js';
@@ -22,6 +20,7 @@ import { checkShelf, heal, tidy } from './upkeep.js';
 import { heal as healPacks, healers } from './healers.js';
 import { deviceNeeds } from '../device/index.js';
 import { follow } from '../update/follow.js';
+import { renew } from '../update/renew.js';
 import { keepWindow } from '../cli/window.js';
 import { updateSettings } from '../update/state.js';
 import { askPack, tendAll } from '../builder/watch.js';
@@ -73,23 +72,6 @@ async function probe(local: LocalPeer, cached: Pulse[]) {
       return { peer, live: recentlySeen(local.home, peer, seen), inbound: false, last: prior };
     }
   }));
-}
-
-/**
- * Memory a program could still get. macOS keeps next to nothing "free": it fills memory with cached files and gives them
- * up when asked. Counted as free pages, a Mac with 6 GB to spare shows 1.5, and never once did a resting pass. What the
- * system itself calls its level (kern.memorystatus_level) is no use: it counts memory programs are using as well.
- */
-const pages = ['hw.pagesize', 'vm.page_free_count', 'vm.page_pageable_external_count', 'vm.page_purgeable_count'];
-export async function availableMemory(platform = process.platform, ask: () => string | Promise<string> = async () =>
-  (await promisify(execFile)('/usr/sbin/sysctl', ['-n', ...pages], { timeout: 5000 })).stdout) {
-  if (platform !== 'darwin') return freemem();
-  try {
-    const [size, ...counts] = (await ask()).trim().split(/\s+/).map(text => /^\d+$/.test(text) ? Number(text) : NaN);
-    const bytes = size * counts.reduce((sum, n) => sum + n, 0);
-    if (counts.length === pages.length - 1 && bytes <= totalmem()) return Math.max(freemem(), bytes);
-  } catch { /* Then only what is free is sure. */ }
-  return freemem();
 }
 
 export async function resources(home: string) {
@@ -174,7 +156,9 @@ async function pass(home: string, opts: Options) {
   // Keep the pack on one build: one member at a time, each proven before the next (update/follow.ts).
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
     const spare = v.memoryGB >= updateSettings(home).minFreeGB;
-    record('update', [...await follow(home, local, undefined, spare).catch(() => ['Check the update step: raptr update --check']),
+    // First what needs no restart: agent files are read anew for every message.
+    const renewed = await renew(home).catch(() => ['Check the agent files: raptr "Renew look"']);
+    record('update', [...renewed, ...await follow(home, local, undefined, spare).catch(() => ['Check the update step: raptr update --check']),
       ...await keepWindow(home, () => spare && !v.active && !busy() && !opts.stopped?.()).catch(() => ['Check the window: raptr window'])]);
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).

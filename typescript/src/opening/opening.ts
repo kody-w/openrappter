@@ -45,6 +45,8 @@ export interface Hands {
   /** Does it keep the agents and skills here in order already? */
   kept(): boolean;
   keep(): void;
+  /** Which of them cannot start, in words, or nothing. */
+  broken(): Promise<string>;
   /** The other AIs here that do not have it at hand yet, and putting it into their settings. */
   others(): string[];
   joinThem(): string;
@@ -230,7 +232,7 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
       else if (!agents && !skills) l.stop(left ? 'None outside Downloads.' : 'None yet. Say "make an agent that…" and I write you one.');
       else {
         l.stop(`You have ${list([...agents ? [many(agents, 'agent')] : [], ...skills ? [many(skills, 'skill')] : []])} here.`);
-        try { const { names, first } = hands.build(p); ui.say(first ? `${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: raptr estate ask ${first} "What can you do?"` : 'You removed the rappters I made of them before, so I make none again. If you want them after all: raptr estate build'); }
+        try { const { names, first } = hands.build(p); ui.say(first ? `${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: raptr estate ask ${first} "What can you do?"` : 'You removed the rappters I made of them before, so I make none again. If you want them after all: raptr estate build'); const wrong = first && await hands.broken(); if (wrong) ui.say(wrong); }
         catch (error) { ui.say(`I could not make rappters of them: ${why(error)}. Any time: raptr estate`); }
       }
       if (left) ui.say(`${left} more ${left === 1 ? 'lies' : 'lie'} in Downloads and may be somebody else's. To see them and choose: raptr estate`);

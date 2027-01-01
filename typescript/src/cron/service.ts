@@ -14,6 +14,9 @@ import type {
   JobExecutor,
 } from './types.js';
 
+import { randomUUID } from 'node:crypto';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+
 let idCounter = 0;
 function generateId(): string {
   return `job_${Date.now()}_${++idCounter}`;
@@ -93,14 +96,32 @@ export class CronService {
   private executor: JobExecutor | null = null;
   private eventHandlers: CronEventHandler[] = [];
 
-  async start(executor?: JobExecutor): Promise<void> {
+  /** Until when each job was looked after, for one that came due while this computer was off. Only jobs that come at most once an hour: the others come again soon. */
+  private seen: Record<string, string> = {};
+  private seenFile = '';
+  private saw(job: CronJob, at: Date) {
+    if (!this.seenFile || !this.seen[job.id] && this.often(job.schedule)) return;
+    if (this.often(job.schedule)) delete this.seen[job.id]; else this.seen[job.id] = at.toISOString();
+    this.saveSeen();
+  }
+  /** More than once in an hour. */
+  private often(schedule: string) { const minute = resolveSchedule(schedule).split(' ')[0]; return [...Array(60).keys()].filter(n => this.fieldMatches(minute, n)).length > 1; }
+  private saveSeen() {
+    const next = `${this.seenFile}.${randomUUID()}.tmp`;
+    try { writeFileSync(next, JSON.stringify(this.seen), { mode: 0o600 }); renameSync(next, this.seenFile); } catch (err) { console.warn(`Cron: could not write ${this.seenFile}: ${(err as Error).message}`); }
+  }
+
+  async start(executor?: JobExecutor, seenFile = ''): Promise<void> {
+    this.seenFile = seenFile;
+    try { const kept: unknown = seenFile && JSON.parse(readFileSync(seenFile, 'utf8')); if (kept && typeof kept === 'object' && !Array.isArray(kept)) this.seen = kept as Record<string, string>; } catch { /* The first start. */ }
     this.executor = executor ?? null;
     this.running = true;
 
     // Schedule all enabled jobs
     for (const job of this.jobs.values()) {
       if (job.enabled) {
-        this.scheduleJob(job);
+        const since = new Date(this.seen[job.id]);
+        this.scheduleJob(job, since < new Date() && validateCronExpression(job.schedule) && !this.often(job.schedule) ? since : undefined);
       }
     }
   }
@@ -128,6 +149,7 @@ export class CronService {
       agentId: input.agentId ?? 'main',
       message: input.message,
       enabled: input.enabled ?? true,
+      ...(input.tell ? { tell: input.tell } : {}),
       createdAt: now,
     };
 
@@ -171,6 +193,7 @@ export class CronService {
     const existed = this.jobs.delete(id);
     if (existed) {
       this.unscheduleJob(id);
+      if (this.seen[id]) { delete this.seen[id]; this.saveSeen(); }
       this.emit({ type: 'job:removed', jobId: id, timestamp: new Date().toISOString() });
     }
     return existed;
@@ -228,6 +251,7 @@ export class CronService {
 
       if (quiet && byClock) {
         this.runLogs = this.runLogs.filter(entry => entry !== logEntry);
+        this.emit({ type: 'job:quiet', jobId: id, timestamp: logEntry.completedAt });
         return result;
       }
       this.emit({ type: 'job:executed', jobId: id, timestamp: logEntry.completedAt, data: { result } });
@@ -285,20 +309,33 @@ export class CronService {
     };
   }
 
-  private scheduleJob(job: CronJob): void {
+  private scheduleJob(job: CronJob, since?: Date): void {
     // One saved job with no or a broken schedule used to throw inside this timer every minute and take the whole
     // gateway down (2026-12-20: a leftover test job, cron.json). Such a job is never scheduled; the rest run.
     if (typeof job.schedule !== 'string' || !validateCronExpression(job.schedule)) {
       console.warn(`Cron: not scheduling "${job.name ?? job.id}": its schedule is missing or invalid`);
       return;
     }
-    // Check every 60s but only execute if the cron expression matches the current minute
+    // Looked at each minute: did its time come since the last look? After a sleep of this computer that look is hours ago: then it is done once, late,
+    // and not at once, as the network may need a moment to come back.
     const intervalMs = 60000;
+    const often = this.often(job.schedule);
+    let looked = since ?? new Date();
+    if (!since) this.saw(job, looked);
     const timer = setInterval(() => {
       try {
-        if (job.enabled && this.cronMatches(job.schedule)) {
+        const now = new Date(), due = this.nextRun(job.schedule, looked);
+        // In the hour that comes twice in autumn, one that comes every few minutes goes on.
+        const twice = often && Math.floor(now.getTime() / intervalMs) !== Math.floor(looked.getTime() / intervalMs) && this.cronMatches(job.schedule, now);
+        if (now < looked && looked.getTime() - now.getTime() < 3 * 3_600_000 && !twice) return; // The clock was set back a little: what was done is done.
+        looked = now;
+        if (!job.enabled || !twice && (!due || due > now)) return;
+        const go = () => {
+          if (this.timers.get(job.id) !== timer) return;
+          this.saw(job, new Date()); // First: whatever happens then, it is not done twice. And not before: it could be stopped while it waits.
           this.executeJob(job.id, 'force', true).catch(() => {});
-        }
+        };
+        if (twice || now.getTime() - due!.getTime() < 2 * intervalMs) go(); else setTimeout(go, 30_000).unref?.();
       } catch (err) {
         console.warn(`Cron: skipped "${job.name ?? job.id}" this minute: ${(err as Error).message}`);
       }

@@ -13,7 +13,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import type { Command } from 'commander';
-import { HOME_DIR } from '../env.js';
+import { appEnv, HOME_DIR } from '../env.js';
 import { save } from '../lan/peers.js';
 import { newer } from '../update/package.js';
 import { isInstalled, updateSettings, updateState, storeState, type State } from '../update/state.js';
@@ -28,7 +28,7 @@ export class NoWindow extends Error {}
 type Run = (file: string, args: string[], wait?: number) => Promise<string>;
 export interface Place { platform: NodeJS.Platform; home: string; version: string; apps: string; from: string; run: Run; fetch: typeof fetch }
 
-const run: Run = async (file, args, wait = 60_000) => (await promisify(execFile)(file, args, { timeout: wait, windowsHide: true, maxBuffer: 8 << 20 })).stdout;
+const run: Run = async (file, args, wait = 60_000) => (await promisify(execFile)(file, args, { timeout: wait, windowsHide: true, maxBuffer: 8 << 20, env: appEnv() })).stdout;
 
 /** Another place to fetch from is for trials, and only on this computer. */
 export function source(version: string, asked = process.env.OPENRAPPTER_WINDOW_FROM): string {

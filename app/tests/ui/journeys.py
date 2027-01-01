@@ -69,6 +69,7 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'open-raptr') { var x = f.herd.filter(function (h) { return h.key === m.key; })[0]; r = {key: x.key, name: x.name, about: x.about, dino: x.dino, own: x.own, newborn: x.newborn, raptr: true, provider: x.kind === 'computer' ? 'another computer' : '', turns: x.newborn ? [{role: 'assistant', content: "Hi! I'm Fern. I just hatched.\\n\\nWhat am I here for?"}] : []}; }
   else if (m.t === 'ears') r = m.on ? f.ears : {ok: true, words: f.once ? f.once.shift() || '' : f.heard};
   else if (m.t === 'speak') { wait = m.words ? 400 : 5; if (m.words && f.cut !== undefined) r = {ok: true, heard: f.cut}; if (m.over && (f.over_it || []).length) r = {ok: true, heard: 'Here is', asked: f.over_it.shift()}; }
+  if (f.slow && m.t === 'open-raptr') wait = f.slow;
   if (r) setTimeout(function () { r = JSON.parse(JSON.stringify(r)); r.id = m.id; rappter.reply(r); }, wait);
 }}}};"""
 J = []
@@ -555,14 +556,25 @@ def let_one_go_and_bring_it_back(ctx):
 @journey
 def it_hatches_and_asks_what_it_is_for(ctx):
     pg = page(ctx, plan={"ok": True, "sentence": "The garden, then. What grows there now?"}, learned={"name": "Fern", "about": "Garden"}); pg.click("#newOne")
-    pg.wait_for_timeout(500); assert pg.is_visible(".nest.rock .egg") and len(sent(pg, "hatch")) == 1 and pg.locator("main form, nav form").count() == 0; shot(pg, "8-egg"); pg.keyboard.type("half"); pg.press("#box", "Enter")
-    until(pg, "document.querySelector('.nest.cracked')"); pg.wait_for_timeout(600); shot(pg, "8b-cracked")
+    egg = "button.nest"; pg.wait_for_selector(egg + ".whole .egg"); assert pg.inner_text(".meet.born") == "Tap the egg" and pg.get_attribute("#box", "placeholder") == "" and pg.locator("main form, nav form").count() == 0; shot(pg, "8-egg")
+    shape = "new Promise(function (d) { var a = [], e = document.querySelector('button.nest .egg'); (function f() { var m = new DOMMatrix(getComputedStyle(e).transform); a.push(Math.hypot(m.a, m.b)); a.length < 12 ? requestAnimationFrame(f) : d(Math.max.apply(0, a)); })(); })"
+    for wait in (900, 1300): pg.wait_for_timeout(wait); pg.press("#box", "Enter"); assert pg.evaluate(shape) > 1.01, "it is squashed and swings, also when it has stood there rocking for a while"
+    pg.keyboard.type("hello"); pg.press("#box", "Enter"); assert pg.is_visible(egg + ".whole.hit") and pg.is_visible("text=Tap the egg") and pg.input_value("#box") == "hello" and not sent(pg, "desk"), "it stirs, and still says what it wants"; pg.fill("#box", "")
+    pg.click(egg); pg.wait_for_timeout(450); pg.click(egg); pg.wait_for_timeout(450); shot(pg, "8a-two-taps"); assert pg.is_visible(egg + ".tap2") and "One more" in pg.get_attribute(egg, "aria-label")
+    pg.click("#who"); pg.click("#others .other >> nth=0"); pg.click("#who"); pg.click("text=New dino"); pg.wait_for_selector(egg + ".whole"); assert not sent(pg, "hatch"), "who leaves before the third tap finds a whole egg, and nobody was made"
+    pg.evaluate("__f.slow = 500"); far = "(function () { var c = getComputedStyle(document.querySelector('.nest .crack')); return c.opacity === '0' ? 0 : parseFloat(c.strokeDashoffset); })()"; seen = []
+    for _ in range(3): pg.click(egg); seen += pg.evaluate("new Promise(function (d) { var a = []; (function f() { a.push(" + far + "); a.length < 12 ? requestAnimationFrame(f) : d(a); })(); })")
+    assert seen == sorted(seen, reverse=True) and seen[-1] < 46, "the crack only ever grows"
+    pg.evaluate("document.querySelector('button.nest').click()"); assert pg.evaluate("document.activeElement.id") == "box"; pg.keyboard.type("half"); pg.press("#box", "Enter")
+    until(pg, "document.querySelector('.nest.cracked, .nest.open')"); shot(pg, "8b-cracked"); assert len(sent(pg, "hatch")) == 1, "three taps make one, and a fourth makes no other"
     until(pg, "document.querySelector('.nest.open .egg')"); pg.wait_for_timeout(230); shot(pg, "8c-out")
+    until(pg, "__sent.some(function (m) { return m.t === 'open-raptr'; })"); pg.keyboard.type(" more")   # in the moment before it stands there
     until(pg, "/What am I here for/.test(document.getElementById('thread').innerText)"); assert pg.inner_text("#name") == "Fern" and pg.is_visible(".meet .face"); shot(pg, "8d-asks"); plain(pg)
     assert pg.get_attribute("#box", "placeholder") == "Tell Fern what it is for" and pg.evaluate("document.activeElement.id") == "box"
-    assert pg.input_value("#box") == "half" and not sent(pg, "desk") and not sent(pg, "ask-raptr"), "words typed meanwhile wait for the newborn"
+    assert pg.input_value("#box") == "half more" and not sent(pg, "desk") and not sent(pg, "ask-raptr"), "words typed meanwhile wait for the newborn"
+    pg.click("#who"); pg.click("text=New dino"); pg.wait_for_selector(egg + ".whole"); assert pg.input_value("#box") == "", "and not for the next egg"; pg.click("#who"); pg.click("#others .other:has-text('Fern')"); until(pg, "document.getElementById('name').textContent === 'Fern'")
     ask(pg, "You're for my garden", ".msg:last-child .words"); until(pg, "/What grows/.test(document.getElementById('thread').innerText)"); assert pg.get_attribute("#box", "placeholder") == "Ask me anything"
-    pg = page(ctx); pg.click("#who"); pg.click("text=New dino"); pg.wait_for_selector(".nest.rock"); pg.click("#who"); pg.click("#others .other >> nth=0")   # gone on to somebody else: nothing pulls back
+    pg = page(ctx); pg.click("#who"); pg.click("text=New dino"); [pg.click("button.nest") for _ in range(3)]; pg.click("#who"); pg.click("#others .other >> nth=0")   # gone on to somebody else: nothing pulls back
     pg.wait_for_timeout(3600); assert pg.inner_text("#name") == "Rappter" and not pg.errors
 
 @journey
@@ -697,6 +709,12 @@ def a_list_of_theirs_can_be_changed_without_asking(ctx):
     pg = page(ctx, plan={"ok": True, "sentence": "Jones is off.", "filing": dict(f, done=True)}); ask(pg, "Jones is done"); pg.wait_for_selector("text=In place. I keep yours as it was.")
     assert pg.locator("text=Put in place").count() == 0; pg.click("text=Show what changes"); assert "Park invoice" in pg.inner_text(".differs"); pg.click(".filing >> text=Put back"); until(pg, "document.querySelector('.filing h3').textContent.includes('Put back')"); assert not sent(pg, "file-yes")
     ask(pg, "yes"); assert not sent(pg, "file-yes"), "there is no open question"
+@journey
+def a_card_that_asks_shows_all_it_is_about(ctx):
+    pg = page(ctx); why = "The command: echo " + "a b " * 300 + "; rm -rf ~/Documents/taxes ~/Pictures"
+    tell(pg, {"type": "need", "need": dict(NEED, line="Run a command in ~/Work?", why=why)}); assert pg.inner_text(".asks h3") == "Run a command in ~/Work?"
+    assert pg.evaluate("document.querySelector('.whole-why').textContent") == why; shot(pg, "12b-whole")
+    box = pg.evaluate("(function(){var w=document.querySelector('.whole-why'),b=[].slice.call(document.querySelectorAll('.asks button'));return [w.scrollHeight>w.clientHeight, b.every(function(x){return x.getBoundingClientRect().bottom<=innerHeight})]})()"); assert box == [True, True], box
 @journey
 def it_asks_to_read_what_it_found(ctx):
     l = {"key": "let-7", "what": [{"name": "proj", "in": "your home folder", "files": "2 files"}]}

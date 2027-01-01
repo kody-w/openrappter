@@ -1,6 +1,6 @@
 // Which agents cannot start, found before somebody needs them. It reads the files and runs nothing of them: found is not the same as started.
 import { spawn } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { agentPython, files as chosen } from '../agents/python.js';
 
@@ -76,3 +76,11 @@ const look = (python: string[], cwd: string, ask: object, limit: number) => new 
   child.on('error', error => { clearTimeout(timer); fail(error); }).on('close', () => { clearTimeout(timer); done({ late, text }); });
   child.stdin.end(JSON.stringify(ask));
 });
+
+/** Once, when rappters were made. What cannot be looked at is no reason to say that something is wrong. */
+export async function brokenWords(home: string): Promise<string> {
+  const all = await broken(home).catch(() => []);
+  // What is told here need not stand beside every answer (agents/python.ts).
+  try { mkdirSync(join(home, 'estate'), { recursive: true, mode: 0o700 }); writeFileSync(join(home, 'estate', 'told.json'), JSON.stringify(all.map(one => one.file))); } catch { /* Then it is said more often. */ }
+  return all.length ? `${all.length === 1 ? '1 agent' : `${all.length} agents`} cannot start yet, the others do not mind:\n${all.slice(0, 20).map(one => `  ${one.name}${one.of ? ` (${one.of})` : ''}: ${one.why}`).join('\n')}${all.length > 20 ? `\n  and ${all.length - 20} more` : ''}${all.some(one => one.lacks?.length) ? '\nTo get the packages they need, say: get what my agents need' : ''}` : '';
+}

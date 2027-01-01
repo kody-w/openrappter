@@ -571,7 +571,7 @@ describe('Assistant (direct Copilot API)', () => {
             const [card] = await listOpen();
             expect(Math.round(card.expires! - card.created)).toBe(300);
             expect(noted).toEqual(goesOn ? [card.id] : []);
-            expect(String(result.message).includes('I do what the card says and tell you here')).toBe(goesOn);
+            expect(String(result.message).includes('I do what the card says and tell you')).toBe(goesOn);
             expect(String(result.next).includes('Do not do it again yourself')).toBe(goesOn); // Not both "by itself" and "do the same again".
             await answer(card.id, 2, 'cli');
           }

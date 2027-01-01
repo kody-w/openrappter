@@ -178,7 +178,7 @@ export function blocked(decision: Exclude<Decision, 'allowed'>, waitSeconds = 30
   return JSON.stringify({
     status: 'error', approval: decision,
     message: decision === 'pending'
-      ? `Waiting for your OK on the card I just showed you.${goesOn ? ' Once you approve it I do what the card says and tell you here. I do not use it by myself then: ask me again.' : ''}`
+      ? `Waiting for your OK on the card I just showed you.${goesOn ? ' Once you approve it I do what the card says and tell you. I do not use it by myself then: ask me again.' : ''}`
       : decision === 'expired'
         ? `Nobody answered the approval card in time (${minutes} minutes), so I did not do it. Ask again when someone can answer.`
         : "I didn't do that because permission was declined.",

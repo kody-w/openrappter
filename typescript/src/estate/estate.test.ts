@@ -237,7 +237,7 @@ it('does all of it as an agent without a model, and changes something only after
     put('work/film_agent.py', agent('Film', 'Makes a video')); const loose = put('Downloads/film_agent.py', agent('Film', 'Makes a video'));
     const estate = new EstateAgent(root), ask = async (action: string) => JSON.parse(await estate.perform({ action })) as { status: string; message: string; approval?: string };
     const yes = async () => { const [card] = await listOpen(); await answer(card.id, 1, 'test'); };
-    expect((await ask('look')).message).toMatch(/2 agents and skills, 1 of them exact copies[\s\S]*Maker: 1 agents/);
+    expect((await ask('look')).message).toMatch(/2 agents and skills, 1 of them an exact copy: [\s\S]*Maker: 1 agent$/m);
     expect((await ask('map')).message).toContain('MAP.md');
     put('work/login_agent.py', agent('Login', 'x', 'password = input()\n')); expect((await ask('look')).message).not.toContain('looks like a real one');
     const real = put('work/pay_agent.py', agent('Pay', 'x', `api_key = "${[...'q7Rz9KdLw2Vx8Bn4Mc6Tf'].reverse().join('')}"\n`)); expect((await ask('look')).message).toContain('pay_agent.py:');

@@ -150,6 +150,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     console.warn(`${EMOJI} Soul restore skipped: ${(err as Error).message}`);
   }
   server.setRappterManager(rappterManager);
+  (await import('./estate/build.js')).estateHears.add(() => rappterManager.inStep()); // Made while this runs: known at once.
 
   // Set up channel registry — register all channels so they appear in the UI
   const channelRegistry = new ChannelRegistry();

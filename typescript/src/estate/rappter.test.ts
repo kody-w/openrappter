@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 import { agentPython } from '../agents/python.js';
 import { BasicAgent } from '../agents/BasicAgent.js';
 import { answer, listOpen } from '../needs/index.js';
-import { ApprovalSession } from '../security/ask-first.js';
+import { ApprovalSession, typed } from '../security/ask-first.js';
 
 let dir: string, server: Server, asked: { messages: { role: string; content: string }[]; tools?: { function: { name: string } }[] }[];
 const answers: object[] = [], before = { ...process.env };
@@ -352,6 +352,21 @@ class Mail(BasicAgent):
     const none = await ask({ to: 'business', question: 'x' }); expect(none.status).toBe('error'); expect(none.message).toContain('keeper: '); expect(none.message).not.toContain('business: ');
     answers.push({ content: 'A boat.' }); expect(await ask({ to: 'maker', question: 'Draw' })).toMatchObject({ from: 'Painter', answer: 'A boat.' }); expect(await ask({ to: 'keeper', question: ' ' })).toMatchObject({ status: 'error' });
     expect((await ask({})).message).toContain('maker: "A rappter for maker"');
+  });
+
+  it('also when the model calls it by its name, as if it were a tool', async () => {
+    const { chat } = await start(); make('helper');
+    answers.push(call({ question: 'When is the birthday?' }, 'Helper'), { content: '14 May.' }, { content: 'On 14 May.' });
+    expect((await chat.getResponse('ask my helper when the birthday is')).content).toBe('On 14 May.');
+    expect(asked[1].messages[0].content).toContain('You are Helper'); expect(asked[1].messages.at(-1)!.content).toBe('When is the birthday?');
+    answers.push(call({}, 'helper_rappter'), { content: '14 May.' }, { content: 'Yes.' }); await typed.run('ask my helper again', () => chat.getResponse('ask my helper again')); expect(asked[4].messages.at(-1)!.content).toBe('ask my helper again'); expect(asked[5].messages.at(-1)!.content).toContain('14 May');
+    answers.push(call({}, 'Nobody'), { content: 'Nobody there.' }); await chat.getResponse('ask nobody'); expect(asked.at(-1)!.messages.at(-1)!.content).toContain("'Nobody' not found");
+  });
+
+  it('runs those made meanwhile, and stops those that were taken back', async () => {
+    const all = new RappterManager(new Map(), new SoulStore(join(dir, 'souls'))), ids = () => all.listSouls().map(one => one.id).sort();
+    await all.loadSoul({ id: 'default', name: 'D', description: 'x' }); make('helper'); await all.inStep(); expect(ids()).toEqual(['default', 'helper']);
+    rmSync(join(dir, 'souls/helper.json')); make('maker'); await all.inStep(); expect(ids()).toEqual(['default', 'maker']); make('maker', { description: 'Another' }); await all.inStep(); expect(all.listSouls().find(one => one.id === 'maker')?.description).toBe('Another');
   });
 
   it('passes over the damaged ones, gives no name away where others read, and stays small however many there are', async () => {

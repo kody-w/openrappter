@@ -413,7 +413,7 @@ fn chat_now(a: &mut App) {
     let state = match v.posture { Posture::Listening => "listening", Posture::Thinking => "thinking", Posture::Speaking => "speaking", _ => "awake" };
     // A suggestion stays out of the talk; it is in the dino's box when the person looks there.
     a.chat_card = v.need.take().filter(|n| !n.is_quiet());
-    let need = a.chat_card.as_ref().map(|n| serde_json::json!({"id": n.id, "line": n.title, "why": n.ctx, "options": n.opts.iter().map(|o| &o.label).collect::<Vec<_>>(), "more": openrappter::steady::more(n, &v.asking)}));
+    let need = a.chat_card.as_ref().map(|n| serde_json::json!({"id": n.id, "line": n.title, "why": openrappter::needs::told_here(&creature_home(), n), "options": n.opts.iter().map(|o| &o.label).collect::<Vec<_>>(), "more": openrappter::steady::more(n, &v.asking)}));
     let now = (openrappter::chat::event_script(&serde_json::json!({"type": "now", "state": state})), openrappter::chat::event_script(&serde_json::json!({"type": "need", "need": need})));
     let Ok(mut told) = TOLD.lock() else { return };
     if told.0 != now.0 { chat_js(a, &now.0); }
@@ -1231,7 +1231,7 @@ fn refresh(a: &mut App, focus: bool) {
         let page = n.page.as_deref().filter(|p| html && !p.trim().is_empty() && p.len() <= openrappter::ui_page::MAX)
             .and_then(|p| openrappter::ui_page::keep(&creature_home(), p.as_bytes()));
         if let Some(sha) = page { spec.push(page_spec(a, &sha, "", "")); }
-        else if let Some(ctx) = n.ctx.as_deref().filter(|c| !c.is_empty()) { put_label(&mut parts, &mut spec, &for_this_device(ctx), 13.0, false, 6); }
+        else if let Some(ctx) = openrappter::needs::told_here(&creature_home(), n) { put_label(&mut parts, &mut spec, &for_this_device(&ctx), 13.0, false, if n.id.starts_with("done-") { 14 } else { 6 }); }
         let first = n.opts.iter().position(|o| o.rec == Some(true)).unwrap_or(0);
         for (i, o) in n.opts.iter().enumerate() { put_button(a, &mut parts, &mut spec, &for_this_device(&o.label), 100 + i as isize, i == first); }
         // A card that can be steered takes one typed line too; Return sends it. It gets the keyboard only when clicked.

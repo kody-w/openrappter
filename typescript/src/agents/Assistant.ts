@@ -22,6 +22,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
 import { duringTask } from '../lan/activity.js';
+import { toldOf, wished } from '../estate/wished.js';
+import { elsewhere } from '../gateway/elsewhere.js';
 import { failed, lived } from '../lan/life.js';
 import { homeDir } from '../lan/peers.js';
 import {
@@ -34,7 +36,7 @@ import {
 } from '../providers/messages.js';
 import type { Picture, Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
-import { typed } from '../security/ask-first.js';
+import { forMember, typed } from '../security/ask-first.js';
 import { asking } from '../gateway/limits.js';
 import { FEW, inShort, needed, opened, opener, openTool } from './needed.js';
 import { HandedBack, handed, handTool, offering } from './hands.js';
@@ -325,6 +327,8 @@ const now = learn.getLoadedAgents();
     // Add user message
     let userMessage: Message = { role: 'user', content: message + this.hint(message) };
     add(history, userMessage);
+    const plain = await this.byItself(message, history, add, signal, onDelta);
+    if (plain) return plain;
 
     // Tool-call loop
     let rounds = 0;
@@ -471,6 +475,8 @@ const now = learn.getLoadedAgents();
 
     let userMessage: Message = { role: 'user', content: message + this.hint(message), ...(pictures.length ? { images: pictures } : {}) };
     add(history, userMessage);
+    const plain = pictures.length ? undefined : await this.byItself(message, history, add, signal, onDelta);
+    if (plain) return plain;
 
     let rounds = 0;
     let maxRounds = this.config.maxToolRounds ?? 10;
@@ -756,6 +762,22 @@ const now = learn.getLoadedAgents();
   /** Whether this is the call that gets other tools out, and no work itself. */
   private opens(name: string): boolean { const all = [...this.agents.values()].filter(offered); return all.length > FEW && name === opener(all); }
 
+  /** What OpenRappter is there for needs no model to find the way: the person's wish to have their agents organized goes straight to Estate, as if the model
+   * had called it, so its card, its limits and the talk are the same. Undefined: it was something else, or it broke, and the model goes on from there. */
+  private async byItself(message: string, history: Message[], add: (history: Message[], message: Message) => void, signal?: AbortSignal, onDelta?: (text: string) => void): Promise<AssistantResponse | undefined> {
+    const action = forMember() || elsewhere() ? undefined : wished(message);
+    if (!action || !this.agents.has('Estate')) return;
+    const call: ToolCall = { id: `plain_${Date.now()}`, type: 'function', function: { name: 'Estate', arguments: JSON.stringify({ action }) } };
+    add(history, { role: 'assistant', content: '', tool_calls: [call] });
+    const result = await this.executeToolCall(call, signal);
+    add(history, result);
+    const content = toldOf(action, String(result.content));
+    if (!content) return;
+    add(history, { role: 'assistant', content });
+    onDelta?.(content);
+    return { content, agentLogs: this.logs() };
+  }
+
   /** Execute a single tool call by dispatching to the matching agent */
   private async executeToolCall(tc: ToolCall, signal?: AbortSignal, after: ToolCall[] = []): Promise<Message> {
     const toolResult = (content: string, status: 'success' | 'error'): Message => ({
@@ -769,6 +791,15 @@ const now = learn.getLoadedAgents();
     if (this.opens(agentName)) { const said = opened(tc.function.arguments, [...this.agents.values()].filter(offered)); return toolResult(said, failed(said) ? 'error' : 'success'); }
     if (agentName === 'LearnNew') this.teach();
     const agent = this.agents.get(agentName);
+
+    // A small model calls the rappter itself, as if it were a tool. It is asked the way it can be.
+    const by = agent ? undefined : [...this.agents.values()].find((one): one is RappterAgent => one instanceof RappterAgent && offered(one)), whom = by?.called(agentName);
+    if (by && whom) {
+      let given: unknown; try { given = JSON.parse(tc.function.arguments || '{}'); } catch { /* Then what the person said. */ }
+      const args = (given && typeof given === 'object' ? given : {}) as Record<string, unknown>, said = (it: unknown): it is string => typeof it === 'string' && !!it.trim();
+      const words = said(args.question) ? args.question : Object.values(args).filter(said).join('\n') || typed.getStore();
+      return this.executeToolCall({ ...tc, function: { name: by.metadata.name, arguments: JSON.stringify({ to: whom, question: words }) } }, signal, after);
+    }
 
     if (!agent) {
       const msg = `Agent '${agentName}' not found.`;

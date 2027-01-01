@@ -69,6 +69,11 @@ export class RappterAgent extends BasicAgent {
   }
   /** Whether there is anybody to ask, and somebody who may. */
   get any(): boolean { return !forMember() && rappters().length > 0; }
+  /** Whose name this is, with or without "rappter" behind it. */
+  called(name: string): string | undefined {
+    const plain = (it: string) => it.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), asked = plain(name), all = rappters();
+    return all.find(one => [one.id, one.name].some(it => asked === plain(it) || asked === `${plain(it)}rappter`))?.id;
+  }
   /** For the person's own chat: who there is. The tool stays under the 1024 characters that some services allow, the prompt says more. */
   forPrompt(): string { return `${HOW}\n${about(rappters(), 3000)}`; }
   /** What goes along with a question that sounds like one of them, so that also a small model does not answer from what it happens to know. */

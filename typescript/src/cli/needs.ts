@@ -1,4 +1,6 @@
 import type { Command } from 'commander';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { answer, get, listOpen, notifyCommand, recordText } from '../needs/index.js';
 import { relaySetting } from '../lan/cards.js';
 import { peerStatus } from '../lan/client.js';
@@ -51,6 +53,8 @@ export function registerNeedsCommand(program: Command): void {
     const open = await listOpen();
     if (!open.length) return console.log('Nothing waits for your answer.');
     for (const c of open) {
+      const kept = c.source === 'done' && /^done-[\w-]+$/.test(c.id) ? join(homeDir(), 'done', `${c.id.slice(5)}.txt`) : '';
+      if (kept && existsSync(kept)) { console.log(`${c.id}  ${c.title}\n${readFileSync(kept, 'utf8').replace(/^/gm, '    ')}\n    1. ${c.opts[0]?.label}`); continue; }
       console.log(`${c.id}  ${c.title}${c.ctx ? `  (${c.ctx.replace(/\s+/g, ' ').slice(0, 80)})` : ''}`);
       c.opts.forEach((o, i) => console.log(`    ${i + 1}. ${o.label}`));
     }

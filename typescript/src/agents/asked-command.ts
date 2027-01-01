@@ -1,5 +1,5 @@
 /** Runs a command that a person said yes to, with everything it starts, so that all of it can be stopped. */
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 /** Where it begins, and more of where it ends: there stands what went wrong. */
 const HEAD = 2000, TAIL = 6000;
@@ -16,19 +16,12 @@ class Ends {
 /** A long text as an AI gets it, with a word about what is left out. */
 export const ends = (text: string) => { const it = new Ends(); it.add(text); return it.text; };
 
-/** The groups of commands that ended by themselves. What such a command put in the background is still in its group. */
-const groups = new Set<number>();
-/** Those of them in which something still runs. */
-export function stillRunning(): number[] {
-  for (const group of groups) try { process.kill(-group, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EPERM') groups.delete(group); }
-  return [...groups];
-}
-/** The same with the programs in them, as somebody would know them: without the folder they lie in. */
-export function leftRunning(): { group: number; programs: string[] }[] {
-  const there = stillRunning(); if (!there.length) return [];
-  let rows: (RegExpExecArray | null)[] = [];
-  try { rows = execFileSync('ps', ['-axo', 'pgid=,args='], { encoding: 'utf8', timeout: 5000, maxBuffer: 2 ** 26, windowsHide: true }).split('\n').map(row => /^\s*(\d+)\s+(?:\/\S*\/)?(.+)$/.exec(row)); } catch { /* Then by number only. */ }
-  return there.map(group => ({ group, programs: rows.filter(row => Number(row?.[1]) === group).map(row => row![2].trim()) }));
+/** Commands that ended by themselves, by their group. What such a command put in the background is still in its group. */
+const groups = new Map<number, string>();
+/** Those of them in which something still runs that can be stopped, with the command as it was asked: the system's own list would show what stood behind a `$NAME`. */
+export function stillRunning(): { group: number; command: string }[] {
+  for (const group of groups.keys()) try { process.kill(-group, 0); } catch { groups.delete(group); }
+  return [...groups].map(([group, command]) => ({ group, command }));
 }
 
 export interface Ended { output: string; code: number | null; stopped?: 'person' | 'time' }
@@ -49,7 +42,7 @@ export function runAsked(command: string, { cwd, signal, timeout, heard }: { cwd
       if (over) return; over = true;
       clearTimeout(late); clearTimeout(hard); signal.removeEventListener('abort', person); process.off('exit', gone); for (const [name, end] of ends) process.off(name, end);
       if (stopped) kill('SIGKILL'); // What did not listen to the first word.
-      else if (!windows && child.pid) groups.add(child.pid);
+      else if (!windows && child.pid) groups.set(child.pid, command);
       child.stdout.destroy(); child.stderr.destroy();
       if (error) fail(error); else done({ output: out.text, code, ...(stopped ? { stopped } : {}) });
     };

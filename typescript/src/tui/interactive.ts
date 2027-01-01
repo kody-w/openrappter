@@ -10,7 +10,7 @@ import type { Assistant, Hear } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { forSpeech, speakAloud } from '../channels/speak.js';
 import { modelHere, noAi, withoutAi } from '../chat.js';
-import { leftRunning, stillRunning } from '../agents/asked-command.js';
+import { stillRunning } from '../agents/asked-command.js';
 import { changing, takeBack, type Change } from '../agents/taken-back.js';
 import { steps, type Step } from '../agents/TodoAgent.js';
 import { PLAN, planOnly } from '../security/plan-only.js';
@@ -596,8 +596,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     clearInterval(clock); clearTimeout(alone); input.off('keypress', heard); output.off('resize', draw); Object.assign(console, { log, warn, error: err });
     process.off('exit', giveBack); process.off('SIGTERM', killed); process.off('SIGHUP', killed);
     mouse(false); screen.clear(); output.write('\x1b]0;\x07\x1b[?2004l'); input.setRawMode(false); input.pause();
-    const running = leftRunning(); // Nobody else would tell them: it goes on without raptr.
-    if (running.length) output.write(`Still running, started here:\n${running.map(({ group, programs }) => `  ${cut(clean(programs[0] ?? 'a program'), 60)}${programs.length > 1 ? ` and ${programs.length - 1} more` : ''}   to stop it: kill -- -${group}`).join('\n')}\n`);
+    const running = stillRunning(); // Nobody else would tell them: it goes on without raptr.
+    if (running.length) output.write(`Still running, started here:\n${running.map(({ group, command }) => `  ${secret.test(command) ? 'a command with a key in it' : cut(clean(command).trim().split('\n').join(' '), 60)}\n    to stop it: kill -- -${group}`).join('\n')}\n`);
     output.write(chat.messages.length ? `${emoji} See you. To go on with this conversation: ${name} -c\n` : `${emoji} See you.\n`);
   }
 }

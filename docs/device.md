@@ -92,6 +92,14 @@ A job must not stop because an account has nothing left. So OpenRappter does eac
 4. **It waits.** It counts as waiting, not as failed; it stays switched on, and is done once an AI answers (looked for every
    five minutes). Several missed times are made up for once. What an AI had begun and could not finish is not begun again by itself.
 
+**You hear what came of it where you asked for it:** on the screen when you asked in the window, in the chat when you asked there
+(on the screen too once that chat is deleted).
+A job that goes wrong each morning is not told each morning: the first time, the second, then every seventh, and when it works
+again. A job asked for in somebody else's chat, such as Telegram, tells nobody there, as it runs as a job of this computer.
+
+**One that came due while this computer slept or was off is done once it is back,** half a minute after, and only once however many
+times were missed. Jobs that come more than once an hour are not made up for after it was off.
+
 A step that needs your yes puts up its card, and the job goes on from there. When OpenRappter starts anew before you answered,
 that card no longer counts, and the job asks again at its next time. The steps lie in `~/.openrappter/cron-steps.json`,
 readable only by you. The self-builder follows the same rule: an account with nothing left is no failed try, and it uses the

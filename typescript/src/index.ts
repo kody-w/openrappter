@@ -642,6 +642,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const automation = new (await import('./cron/automation.js')).Automation(HOME_DIR, () => agents, assistant);
   setInterval(() => void automation.afterCards(cronService).catch(error => console.error('A job could not go on after its card:', error)), 2000).unref();
   cronService.onEvent(event => { if (event.type === 'job:removed') automation.forget(event.jobId); });
+  const tellJobs = new (await import('./cron/tell.js')).TellJobs(HOME_DIR, id => cronService.getJob(id), { ...(await import('./cron/tell.js')).ways, there: chat => server.hasChat(chat) });
+  cronService.onEvent(event => void tellJobs.hear(event));
   setInterval(() => void automation.catchUp(cronService).catch(error => console.error('What waited for an AI could not be done:', error)), 5 * 60_000).unref();
   try {
     await cronService.start({
@@ -659,7 +661,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
           throw err;
         }
       },
-    });
+    }, path.join(HOME_DIR, 'cron-seen.json'));
     // Send cron job results to Telegram when connected
     const CRON_TELEGRAM_CHAT_ID = process.env.CRON_TELEGRAM_CHAT_ID;
     cronService.onEvent(async (event) => {

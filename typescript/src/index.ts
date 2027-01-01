@@ -18,7 +18,7 @@ import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
 import { offering } from './agents/hands.js';
 import { chatReply, drainLater, goOnAfterCards, modelUnavailable, remind, saveForLater } from './gateway/later.js';
-import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
+import { BAR_OPEN_COMMAND, closedAppLine, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
 import { helpWords, readWords, refuseUnknownWords } from './words.js';
 import { registerHatchCommand } from './cli/hatch.js';
@@ -1218,6 +1218,8 @@ async function statusCommand(json?: (text: string) => void): Promise<void> {
   console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — raptr local')}`);
   console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Its key is set') : chalk.dim('⬚  Not configured')}`);
   console.log(`  Setup:    ${fault ? chalk.yellow(`Settings cannot be read: ${fault} (${CONFIG_FILE})`) : config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: raptr onboard')}`);
+  const app = await closedAppLine();
+  if (app) console.log(`  Mac app:  ${chalk.yellow(app)}`);
   console.log(`  Agents:   ${agents.length} loaded`);
   if (agents.length > 0) {
     console.log(`    ${agents.map((a: AgentInfo) => a.name).join(', ')}`);

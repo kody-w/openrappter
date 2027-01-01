@@ -439,7 +439,8 @@ fn shut_in(own: &Path, shop: &Path, programs: bool, also: &[String]) -> Result<s
         (deny file-write*)(allow file-write* (subpath \"{shop}\")(literal \"/dev/null\")(literal \"/dev/tty\")(literal \"/dev/dtracehelper\"){also}){exec}",
         shop = q(&shop.display().to_string()), also = also.concat(),
         // Each by its own direction: "network* (local ip localhost)" also fits a call that goes out, and the whole internet was open.
-        net = if programs { format!("(allow network-outbound (remote ip \"localhost:*\"))(allow network-bind (local ip \"localhost:*\"))(allow network-inbound (local ip \"localhost:*\"))(allow network* (local unix-socket (subpath \"{0}\")))(allow network* (remote unix-socket (subpath \"{0}\")))", q(&shop.display().to_string())) + &not_these_ports(&own).iter().map(|p| format!("(deny network* (remote ip \"localhost:{p}\"))")).collect::<String>() } else { String::new() },
+        // The ports that are kept away need the same word: a rule for one direction wins over a later one for all.
+        net = if programs { format!("(allow network-outbound (remote ip \"localhost:*\"))(allow network-bind (local ip \"localhost:*\"))(allow network-inbound (local ip \"localhost:*\"))(allow network* (local unix-socket (subpath \"{0}\")))(allow network* (remote unix-socket (subpath \"{0}\")))", q(&shop.display().to_string())) + &not_these_ports(&own).iter().map(|p| format!("(deny network-outbound (remote ip \"localhost:{p}\"))")).collect::<String>() } else { String::new() },
         exec = if programs { "" } else { "(deny process-exec*)(allow process-exec* (regex #\"/[Pp]ython[^/]*$\"))" });
     let mut c = std::process::Command::new("/usr/bin/sandbox-exec");
     c.arg("-p").arg(rules);
@@ -631,10 +632,14 @@ mod tests {
         if !Path::new("/usr/bin/sandbox-exec").is_file() { return; }
         let d = std::env::temp_dir().join(format!("or-grow-net-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap();
         let d = std::fs::canonicalize(d).unwrap();
+        // OpenRappter's own port, as it is written down in its home: a trial must not reach it.
+        let own = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let port = own.local_addr().unwrap().port();
+        std::fs::create_dir_all(d.join("mind")).unwrap(); std::fs::write(d.join("mind/port"), port.to_string()).unwrap();
         // 192.0.2.1 is nobody's (RFC 5737). Refused by the lock it says "not permitted", whether there is a line or not.
-        let says = "import socket as s\na = s.socket(); a.bind(('127.0.0.1', 0)); a.listen(1); s.create_connection(a.getsockname(), 3)\ndef out(kind):\n  c = s.socket(s.AF_INET, kind); c.settimeout(2)\n  try: c.connect(('192.0.2.1', 53)); c.send(b'x')\n  except OSError as e: return e.errno == 1\nprint(out(s.SOCK_DGRAM), out(s.SOCK_STREAM))";
-        let o = shut_in(&d, &d, true, &[]).unwrap().args(["/usr/bin/python3", "-c", says]).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "True True", "{}", String::from_utf8_lossy(&o.stderr));
+        let says = "import socket as s\na = s.socket(); a.bind(('127.0.0.1', 0)); a.listen(1); s.create_connection(a.getsockname(), 3)\ndef out(kind, to=('192.0.2.1', 53)):\n  c = s.socket(s.AF_INET, kind); c.settimeout(2)\n  try: c.connect(to); c.send(b'x')\n  except OSError as e: return e.errno == 1\nown = ('127.0.0.1', PORT)\nprint(out(s.SOCK_DGRAM), out(s.SOCK_STREAM), out(s.SOCK_DGRAM, own), out(s.SOCK_STREAM, own))".replace("PORT", &port.to_string());
+        let o = shut_in(&d, &d, true, &[]).unwrap().args(["/usr/bin/python3", "-c", &says]).output().unwrap();
+        if o.status.code() == Some(71) { return; } // Tried inside such a lock itself: a Mac puts none inside another.
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "True True True True", "{}", String::from_utf8_lossy(&o.stderr));
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]

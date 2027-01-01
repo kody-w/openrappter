@@ -127,7 +127,7 @@ Python changes. Only ready-made packages are taken, since one that is built here
 
 | | |
 |---|---|
-| Look now | `raptr estate mend` |
+| Look now | say "get what my agents need", or `raptr estate mend` |
 | Take back what came last | `raptr estate mend --undo` |
 
 A no holds for the packages on that card, and one that could not be had is not tried again by itself: `raptr estate mend` asks

@@ -128,7 +128,7 @@ async function mendAlone(home: string, { at = Date.now(), now = false, fetch = p
   let it = read(home);
   if (it.card) {
     const { id, packages, tries } = it.card, said = await readAnswer(id, home);
-    if (await waits(home, id)) return `I asked whether I may get ${tell(packages)}. Your answer: raptr needs`;
+    if (await waits(home, id)) return `I asked whether I may get ${tell(packages)}. Answer on its card (in a terminal: raptr needs).`;
     if (said && !said.standIn && said.choice === 1) {
       // The yes holds until it is done, also when the computer goes off on the way; but not for ever.
       write(home, { ...it, card: { id, packages, tries: tries + 1 } });
@@ -155,7 +155,7 @@ async function mendAlone(home: string, { at = Date.now(), now = false, fetch = p
     class: 'other', id, source: 'estate',
     ctx: `Packages: ${packages.join(', ')}. ${more ? 'They are well-known Python packages' : 'It is a well-known Python package'}, and I get ${more ? 'them' : 'it'} with pip from where your Python gets its packages, with what ${more ? 'they need themselves' : 'it needs itself'}. They go into a folder of my own, so nothing of yours is changed. Take it back: raptr estate mend --undo. Without ${more ? 'them' : 'it'} these cannot start: ${tell([...who.slice(0, 5), ...who.length > 5 ? [`${who.length - 5} more`] : []])}.`,
   }, home);
-  return `I asked whether I may get ${tell(packages)}. Your answer: raptr needs`;
+  return `I asked whether I may get ${tell(packages)}. Answer on its card (in a terminal: raptr needs).`;
 }
 const NOTHING = 'There is nothing that I can mend by myself. To see what cannot start and why, ask me: what waits for me?';
 /** What was got within that time, for the note of the week. */

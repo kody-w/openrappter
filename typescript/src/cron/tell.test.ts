@@ -84,6 +84,16 @@ it('hears of a good run with nothing to tell, so that a new fault weeks later is
   expect([gone.chat.length, gone.shown.length]).toEqual([0, 1]); // A deleted chat does not come back for it.
 });
 
+it('tells a fault that comes twice and goes, over and over, once in half a day', async () => {
+  const { shown, hear, restart } = teller(OWN.sessionId);
+  for (let n = 0; n < 60; n++) { now += 300_000; await hear(n % 3 === 2 ? 'job:quiet' : 'job:error', { error: `No line after ${1000 + n} ms.` }); if (n === 20) restart(); }
+  expect(shown.map(s => s[2].split('\n')[0])).toEqual(['No line after 1000 ms.', 'No line after 1001 ms.', 'It works again. There is nothing to tell just now.']);
+  await hear('job:error', { error: 'The password was refused.' }); // Another fault is news.
+  expect(shown.at(-1)![2]).toBe('The password was refused.');
+  for (let n = 0; n < 6; n++) { now += 300_000; await hear('job:error', { error: 'The password was refused.' }); } // And one that stays is told.
+  expect(shown.at(-1)![2]).toContain('has not worked 7 times in a row');
+});
+
 it.each(['0,30 8 * * *', '*/15 9-17 * * *', '*/30 9-17 * * 1-5', '0 8 * * *', '0 9-17 * * *'])('does not do %s again at each start', async schedule => {
   vi.useFakeTimers(); vi.setSystemTime(new Date(2027, 0, 4, 7, 50));
   let ran = 0;

@@ -433,6 +433,7 @@ let at = -1; // In this order; what is drawn anew stands between them.
     expect(doing('Shell', { command: 'a\nb' })).toBe('Run(a)'); expect(doing('Weather', { place: 'Oslo' })).toBe('Weather(place: Oslo)'); expect([doing('Helpers', { questions: ['a', 'b'] }), doing('Helpers', { questions: ['a'] })]).toEqual(['Helpers(2 questions)', 'Helpers(1 question)']);
     expect([doing('Shell', { action: 'read', path: join(process.cwd(), 'src', 'a.ts') }), doing('Shell', { action: 'read', path: `${process.cwd()}-old/a.ts` })]).toEqual([`Read(${join('src', 'a.ts')})`, `Read(${process.cwd()}-old/a.ts)`]);
     const cwd = process.cwd(); for (const [action, path] of [['write', `${cwd}//etc/hosts`], ['write', `${cwd}/~/.zshrc`], ['list', `${cwd}/`]]) expect(doing('Shell', { action, path })).toContain(`(${path})`); // The short name would be another file.
+    expect(['address', 'files', 'entries', 'status'].map(name => doing('X', { [name]: ['a'] }))).toEqual(['X(1 address)', 'X(1 file)', 'X(1 entry)', 'X(1 status)']);
     expect(doing('Shell', { command: `${cwd}/git push` })).toBe(`Run(${cwd}/git push)`);
     const { ExecSafety: Safety } = await import('../security/exec-safety.js'), why = (command: string) => plainly(new Safety().checkCommand(command).reason ?? '');
     expect(why('python3 -m pytest | tail -4')).toBe('What one command says goes into the next one (|), so read all of it.'); expect(why('cd x && ls')).toBe('It is more than one command, so read all of it.'); expect(why('echo $(whoami)')).toBe('A command inside it runs first, so read all of it.');

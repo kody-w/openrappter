@@ -13,6 +13,9 @@ function onlyNames(text: string): boolean {
   return true;
 }
 
+/** Stands in the line as one sign when it is pasted. */
+const isLong = (text: string) => text.length > 1000 || text.split('\n').length > 10;
+
 /** What one types, with the keys people know from other shells. It draws nothing: `view` says how it looks. */
 export class Line {
   /** One entry for each character as a person sees it. */
@@ -33,7 +36,7 @@ export class Line {
   }
 
   get value() { return this.text.join(''); }
-  set value(text: string) { this.text = [...this.asShown.get(text) ?? graphemes(text)]; this.at = this.text.length; this.pastes = this.heldBefore(text); }
+  set value(text: string) { this.text = [...this.asShown.get(text) ?? graphemes(text)]; this.at = this.text.length; this.pastes = this.heldBefore(text); if (!this.asShown.has(text)) for (const one of this.pastes) this.loose.add(one); }
   /** It begins with a long paste: so what that begins with was not typed, and cannot be seen. */
   get pastedFirst() { return this.folded.has(this.text.find(one => one.trim()) ?? ''); }
   /** Without what was pasted, unless that is nothing but names: only what is written here names a file. */
@@ -41,12 +44,15 @@ export class Line {
     let left = this.text.map(one => this.folded.has(one) ? ' ' : one).join('');
     const held = this.pastes.filter(one => /(?:^|\s)@/.test(one) && !this.unsure.has(one)).sort((a, b) => b.length - a.length), names = held.filter(onlyNames);
     for (const one of held) if (!names.includes(one) && !this.isFolded(one)) {
+      if (isLong(one) && !this.loose.has(one) && !left.includes(one)) continue; // One sign in the line: it is there whole, or gone whole.
       if (!left.includes(one)) return names.filter(name => left.includes(name.trim())).join(' '); // It was changed, and nobody can tell it from the rest any more.
       left = left.replaceAll(one, ' ');
     }
     return left;
   }
   private isFolded(text: string) { return this.text.some(one => this.folded.get(one) === text); }
+  /** Pastes that came back letter by letter with a line sent before: these can be changed in part. */
+  private readonly loose = new Set<string>();
   /** Sent in a session before: how much of it was pasted, nobody knows any more. */
   private readonly unsure = new Set<string>();
   /** What stands before the cursor. */
@@ -67,7 +73,7 @@ export class Line {
     return { typed: typed.replaceAll('\0', '[pasted text]'), pasted };
   }
   private paste(text: string) {
-    if (text.split('\n').length <= 10 && text.length <= 1000) this.insert(text); else this.put([this.fold(text)]);
+    if (!isLong(text)) this.insert(text); else this.put([this.fold(text)]);
     this.unsure.delete(text); this.pastes = [...this.pastes, text];
   }
   private fold(text: string): string {

@@ -1,8 +1,8 @@
 """Tidy offers to free space only when the disk is tight, only safe kinds, nothing without a yes, installers to the Trash."""
-import importlib.util, json, os, sys, tempfile, time
+import atexit, importlib.util, json, os, shutil, sys, tempfile, time
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-home = tempfile.mkdtemp(prefix="offers-home-"); os.environ["HOME"] = home; os.environ["USERPROFILE"] = home
+home = tempfile.mkdtemp(prefix="offers-home-"); atexit.register(shutil.rmtree, home, True); os.environ["HOME"] = home; os.environ["USERPROFILE"] = home
 s = importlib.util.spec_from_file_location("lo", os.path.join(HERE, "lungs.py")); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 m.OFFERS = os.path.join(home, "offers.json"); m.CHAIN = os.path.join(home, "chain.jsonl"); m._in_use = lambda p: False
 old = time.time() - 60 * 86400

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configDefaults, defineConfig } from 'vitest/config';
@@ -6,6 +6,7 @@ import { configDefaults, defineConfig } from 'vitest/config';
 // Every test run gets a throwaway home. A test once saved a fake 'github_token' into the developer's
 // real ~/.openrappter/credentials on every run; with HOME redirected, nothing a test writes can land there.
 const testHome = mkdtempSync(join(tmpdir(), 'openrappter-test-home-'));
+process.once('exit', () => { try { rmSync(testHome, { recursive: true, force: true, maxRetries: 3 }); } catch { /* Something still holds it: the system clears its temporary files. */ } });
 
 // Windows is a member like any other, but some test files still assume macOS or Linux. They are listed in
 // windows-pending.txt and left out there, so everything else is a gate on Windows too. A listed file that

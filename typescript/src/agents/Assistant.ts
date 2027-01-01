@@ -123,6 +123,7 @@ function sameTalk(mind: Pick<Message, 'role' | 'content'>[], history: Pick<Messa
 /** So often the same call with the same result, one after the other, and the model is going in circles. */
 const CIRCLES = 3;
 /** The Brainstem's own words when its steps are used up and nothing came of them. */
+const LAST_WORD = '(Not written by the person: no more tools can be used for this request. Give the answer now, in words, from what you have. If something was not done or not found, say so.)';
 const NO_END = "I couldn't finish that within the available tool steps. Try rephrasing, or breaking it into smaller steps.";
 const ranLine = (name: string, result: string) => `[${name}] ${truncate(result, 4000).replace(/\r?\n/g, '\n  ')}`;
 
@@ -414,7 +415,7 @@ const now = learn.getLoadedAgents();
     // Max rounds exceeded — return whatever we have
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
-      content: this.usedUp(withEarlier(earlier.slice(0, -1), lastAssistant?.content ?? ''), key),
+      content: this.usedUp(withEarlier(earlier.slice(0, -1), lastAssistant?.content ?? '') || await this.lastWord(history, add, signal, onDelta), key),
       agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
@@ -598,7 +599,7 @@ const now = learn.getLoadedAgents();
 
     const lastAssistant = history.filter(m => m.role === 'assistant').pop();
     return {
-      content: this.usedUp(withEarlier(earlier.slice(0, -1), lastAssistant?.content ?? ''), key),
+      content: this.usedUp(withEarlier(earlier.slice(0, -1), lastAssistant?.content ?? '') || await this.lastWord(history, add, signal, onDelta), key),
       agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
     };
   }
@@ -670,6 +671,16 @@ const now = learn.getLoadedAgents();
     const content = (await this.provider.chat(history, { model: this.config.model, ...this.turn(signal) })).content?.trim() || NO_END;
     add(history, { role: 'assistant', content }); onDelta?.(content);
     return { content, agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model };
+  }
+
+  /** Its steps are used up and it has told the person nothing: what it can say from what there is. A small model can look around ten times and never begin. */
+  private async lastWord(history: Message[], add: (history: Message[], message: Message) => void, signal?: AbortSignal, onDelta?: (text: string) => void): Promise<string> {
+    try {
+      const said = (await this.provider.chat([...history, { role: 'user', content: LAST_WORD }], { model: this.config.model, ...this.turn(signal) })).content?.trim() ?? '';
+      if (!said || /<tool_call>|<function=/.test(said)) return ''; // A call written out as words is no answer.
+      add(history, { role: 'assistant', content: said }); onDelta?.(said);
+      return said;
+    } catch (error) { if (signal?.aborted) throw error; return ''; } // What was done stays done, and that it stopped is still said.
   }
 
   /**

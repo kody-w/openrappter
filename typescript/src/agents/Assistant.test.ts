@@ -1012,9 +1012,17 @@ describe('Assistant (direct Copilot API)', () => {
     const assistant = new Assistant(makeAgents(shell), { maxToolRounds: 3 });
     const result = await assistant.getResponse('loop');
 
-    // Should have called chat exactly 3 times (the max)
-    expect(mockChat).toHaveBeenCalledTimes(3);
-    expect(result.content).toMatch(/I stopped here, after \d+ steps in a row\..*Say "go on"/);
+    // Exactly 3 times (the max) with tools, and as it had said nothing, once more without them.
+    expect(mockChat).toHaveBeenCalledTimes(4); expect(mockChat.mock.calls[3][1]).not.toHaveProperty('tools');
+    expect(result.content).toMatch(/^I stopped here, after \d+ steps in a row\..*Say "go on"/);
+    const looks = { content: null, tool_calls: [{ id: 'c', type: 'function' as const, function: { name: 'Shell', arguments: '{"query":"ls"}' } }] };
+    for (const [last, said] of [['Dear Ben, thank you.', /^Dear Ben, thank you\.\n\nI stopped here/], ['<tool_call>\n<function=Shell>', /^I stopped here/]] as const) {
+      const one = new Assistant(makeAgents(shell), { maxToolRounds: 2 }); for (const it of [looks, looks, { content: last }, { content: 'Next.' }]) mockChat.mockResolvedValueOnce(it);
+      expect((await one.getResponse('a note', undefined, undefined, 'n')).content).toMatch(said);
+      await one.getResponse('and now', undefined, undefined, 'n'); expect(JSON.stringify(mockChat.mock.calls.at(-1)![0])).not.toContain('no more tools can be used'); // Only for that one call.
+    }
+    for (const it of [looks, looks]) mockChat.mockResolvedValueOnce(it); mockChat.mockRejectedValueOnce(new Error('gone'));
+    expect((await new Assistant(makeAgents(shell), { maxToolRounds: 2 }).getResponse('a note')).content).toMatch(/^I stopped here/);
     for (let n = 0; n < 4; n++) mockChat.mockResolvedValueOnce({ content: 'Half of it.\n|||VOICE|||\nHalf.', tool_calls: [{ id: 'c', type: 'function', function: { name: 'Shell', arguments: '{"query":"ls"}' } }] });
     expect((await new Assistant(makeAgents(shell), { maxToolRounds: 2 }).getResponse('loop')).content).toBe('Half of it.\n\nI stopped here, after 2 steps in a row. It may not be finished. Say "go on", and I do.\n\n|||VOICE|||\nHalf.');
     expect((await new Assistant(makeAgents(shell), { maxToolRounds: 2 }).getResponse('loop', undefined, undefined, 'cron_x')).content).not.toContain('go on');

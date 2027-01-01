@@ -66,6 +66,15 @@ it('keeps different agents apart, prefers the one that is called so, and tidies 
   expect(p.tidy.map(f => f.path)).toEqual([copy]); expect(existsSync(script)).toBe(true);
 });
 
+it('takes the own file before one of another computer, also when only its name was made, and finds every way to write a name', async () => {
+  put('a/WeatherAgent.py', agent('WeatherAgent', 'mine')); put('b/SQLAgent.py', agent('SQLAgent', 'sql')); put('crm/Agent.py', agent('Agent', 'customers'));
+  put('Downloads/agent.py', agent('Agent', 'one')); put('Downloads/agent (1).py', agent('Agent', 'two'));
+  const s = await search(root, { skip: [home], home: root }), own = s.found.find(f => f.name === 'weather_agent')!;
+  expect(s.found.map(f => f.name).filter(n => !/^agent_[\da-f]{8}_agent$/.test(n)).sort()).toEqual(['crm_agent', 'sql_agent', 'weather_agent']); expect(new Set(s.found.map(f => f.name)).size).toBe(5);
+  const p = plan({ ...s, found: [{ ...own, derived: undefined, path: '/there/weather_agent.py', on: 'studio', sha256: 'f'.repeat(64), changed: 1 }, ...s.found] });
+  expect(p.rappters.flatMap(r => r.agents).find(f => f.name === 'weather_agent')!.path).toBe(own.path);
+});
+
 it('knows by its words which agent or skill a question is for, and lets small talk be', async () => {
   put('a/tip_agent.py', agent('TipAgent', 'Works out the tip for a restaurant bill')); put('b/agent.py', agent('PlantsAgent', 'Says how often a house plant needs water'));
   put('c/stock_agent.py', agent('StockAgent', 'Counts bolts')); put('d/report_agent.py', agent('ReportAgent', 'Reads a table'));

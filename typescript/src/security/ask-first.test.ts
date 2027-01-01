@@ -300,8 +300,8 @@ it('at a terminal only a number or an arrow and then Enter is an answer, never w
   ])).toEqual(Array(12).fill('open'));
   expect(await Promise.all([
     of([[700, '1'], [150, '\r']]), of([[700, '2'], [150, '\r']]), of([[700, '2'], [150, '\r']], 'Always'), of([[700, '3'], [150, '\r']], 'Always'),
-    of([[700, '\x1b[B'], [150, '\r']]), of([[700, '\x1b[A'], [150, '\r']], 'Always'), of([[700, 'x'], [50, '\x1b[B'], [150, '\r']]), of([[10, '\x1b']]), of([[10, '\x03']]),
-  ])).toEqual([1, 2, 3, 2, 1, 2, 1, 2, 2]);
+    of([[700, '\x1b[B'], [150, '\r']]), of([[700, '\x1b[A'], [150, '\r']], 'Always'), of([[700, 'x'], [50, '\x1b[B'], [150, '\r']]), of([[10, '\x1b']]), of([[10, '\x03']]), of([[700, '\x1b[200~ab\x1b['], [5, '\x1b[201~'], [100, '\x03']]),
+  ])).toEqual([1, 2, 3, 2, 1, 2, 1, 2, 2, 2]);
 }, 15_000);
 it('shows all of what it asks at a terminal, and hides no sign in it', async () => {
   const { out } = await card([], undefined, { title: `Post "${'long '.repeat(30)}" to Gardens?`, detail: `${'line\n'.repeat(60)}to\u202e\x1b[2Jend` });

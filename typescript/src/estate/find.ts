@@ -54,7 +54,7 @@ const copyMark = /(?: ?\(\d+\)| \d+| copy(?: \d+)?| - Copy(?: \(\d+\))?)$/;
 const proper = /^(?!test_|basic_agent|zz_raptr_)[A-Za-z]\w*_agent$/;
 const snake = (name: string) => `${name.replace(/_?Agent$/i, '').replace(/([a-z\d])([A-Z])|([A-Z])([A-Z][a-z])/g, '$1$3_$2$4').toLowerCase()}_agent`;
 /** Says nothing about what lies in it. */
-const plainFolder = /^(?:\W*|\d[\d\W_]*|src|source|code|main|app|lib|python|py|agents?|scripts?|files?|new|old|my_?stuff|stuff)$/i;
+const plainFolder = /^(?:\W*|\d[\d\W_]*|src|source|code|main|app|lib|python|py|agents?|scripts?|files?|new|old|my_?stuff|stuff|downloads|desktop|documents)$/i;
 const asName = (folder: string) => folder.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^A-Za-z\d]+/g, '_').replace(/^[\d_]+|_+$/g, '');
 /** What an agent is called in a rappter. A Brainstem loads only `<something>_agent.py`, and people also have `agent.py`, `WeatherAgent.py` and copies of copies.
  *  `derived`: its file is not called so, the name was made from what stands in it or from where it lies. */
@@ -62,8 +62,8 @@ function agentName(path: string, text?: string, home = userInfo().homedir): { na
   let stem = basename(path, '.py');
   while (copyMark.test(stem)) stem = stem.replace(copyMark, '');
   if (proper.test(stem)) return { name: stem };
-  const camel = /^[A-Z]\w*[a-z\d]Agent$/.test(stem);
-  if (camel && !proper.test(snake(stem)) || !camel && stem !== 'agent') return;
+  const camel = /^[A-Z]\w*[A-Za-z\d]Agent$/.test(stem);
+  if (camel && !proper.test(snake(stem)) || !camel && !/^agent$/i.test(stem)) return;
   if (text === undefined || camel) return { name: camel ? snake(stem) : 'nameless_agent', derived: true };
   const inIt = /^[ \t]*class\s+(\w+)\s*\(\s*(?:\w+\.)*BasicAgent\s*\)/m.exec(text)?.[1] ?? '';
   let name = /^_*(?:My)?_*Agent$/i.test(inIt) ? '' : snake(inIt);

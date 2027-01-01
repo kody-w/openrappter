@@ -57,9 +57,10 @@ export const askOnce = ({ title, detail, last }: Parameters<AskHere>[0], input: 
   const end = (said: 1 | 2 | 3) => { input.off('keypress', key); input.off('end', gone); output.write('\x1b[?2004l'); input.setRawMode?.(false); input.pause(); done(said); }, gone = () => end(2);
   const key = (text: string | undefined, k: { name?: string; ctrl?: boolean }) => {
     const now = Date.now(), quiet = now - before, read = now - since >= READ_MS, number = choices.map((_, at) => `${at + 1}`).indexOf(text || ' '); before = now;
+    if (k.ctrl && (k.name === 'c' || k.name === 'd')) return end(2);
     if (k.name === 'paste-start' || k.name === 'paste-end') { pasting = k.name === 'paste-start'; choice = -1; return draw(); }
     if (pasting) return;
-    if (k.name === 'escape' || k.ctrl && (k.name === 'c' || k.name === 'd')) return end(2);
+    if (k.name === 'escape') return end(2);
     if (k.name === 'return' || k.name === 'enter') { if (choice >= 0 && read && quiet >= 100) end(choices[choice].value); return; }
     if (!read) { writing = true; return draw(); }
     if (k.name === 'up' || k.name === 'down') choice = choice < 0 ? k.name === 'up' ? choices.length - 1 : 0 : Math.max(0, Math.min(choices.length - 1, choice + (k.name === 'up' ? -1 : 1)));

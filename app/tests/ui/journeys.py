@@ -557,10 +557,12 @@ def let_one_go_and_bring_it_back(ctx):
 def it_hatches_and_asks_what_it_is_for(ctx):
     pg = page(ctx, plan={"ok": True, "sentence": "The garden, then. What grows there now?"}, learned={"name": "Fern", "about": "Garden"}); pg.click("#newOne")
     egg = "button.nest"; pg.wait_for_selector(egg + ".whole .egg"); assert pg.inner_text(".meet.born") == "Tap the egg" and pg.get_attribute("#box", "placeholder") == "" and pg.locator("main form, nav form").count() == 0; shot(pg, "8-egg")
+    shape = "new Promise(function (d) { var a = [], e = document.querySelector('button.nest .egg'); (function f() { var m = new DOMMatrix(getComputedStyle(e).transform); a.push(Math.hypot(m.a, m.b)); a.length < 12 ? requestAnimationFrame(f) : d(Math.max.apply(0, a)); })(); })"
+    for wait in (900, 1300): pg.wait_for_timeout(wait); pg.press("#box", "Enter"); assert pg.evaluate(shape) > 1.01, "it is squashed and swings, also when it has stood there rocking for a while"
     pg.keyboard.type("hello"); pg.press("#box", "Enter"); assert pg.is_visible(egg + ".whole.hit") and pg.is_visible("text=Tap the egg") and pg.input_value("#box") == "hello" and not sent(pg, "desk"), "it stirs, and still says what it wants"; pg.fill("#box", "")
     pg.click(egg); pg.wait_for_timeout(450); pg.click(egg); pg.wait_for_timeout(450); shot(pg, "8a-two-taps"); assert pg.is_visible(egg + ".tap2") and "One more" in pg.get_attribute(egg, "aria-label")
     pg.click("#who"); pg.click("#others .other >> nth=0"); pg.click("#who"); pg.click("text=New dino"); pg.wait_for_selector(egg + ".whole"); assert not sent(pg, "hatch"), "who leaves before the third tap finds a whole egg, and nobody was made"
-    pg.evaluate("__f.slow = 500"); far = "parseFloat(getComputedStyle(document.querySelector('.nest .crack')).strokeDashoffset)"; seen = []
+    pg.evaluate("__f.slow = 500"); far = "(function () { var c = getComputedStyle(document.querySelector('.nest .crack')); return c.opacity === '0' ? 0 : parseFloat(c.strokeDashoffset); })()"; seen = []
     for _ in range(3): pg.click(egg); seen += pg.evaluate("new Promise(function (d) { var a = []; (function f() { a.push(" + far + "); a.length < 12 ? requestAnimationFrame(f) : d(a); })(); })")
     assert seen == sorted(seen, reverse=True) and seen[-1] < 46, "the crack only ever grows"
     pg.evaluate("document.querySelector('button.nest').click()"); assert pg.evaluate("document.activeElement.id") == "box"; pg.keyboard.type("half"); pg.press("#box", "Enter")

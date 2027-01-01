@@ -2747,15 +2747,35 @@ plan().catch(e => { console.error(e.message); process.exitCode = 1; });
 BODY_JS
 }
 
+# The Node.js that was fetched for the look goes where the installer keeps it, unless something lies there already.
+node_moves_in() {
+    [[ -n "$1" ]] || return 0
+    PATH="${PATH#"$1/node/bin:"}"
+    if [[ ! -e "$INSTALL_DIR/node" && ! -L "$INSTALL_DIR/node" ]]; then
+        mkdir -p "$INSTALL_DIR" && mv "$1/node" "$INSTALL_DIR/node" || return 0
+    fi
+    hash -r
+    use_node_dir "$INSTALL_DIR/node/bin" || true
+}
+
 prepare_body() {
     local plan result
     if [[ ! -e "$HOME/.openrappter" && ! -L "$HOME/.openrappter" && ! -e "$INSTALL_DIR" && ! -L "$INSTALL_DIR" ]]; then
         if [[ "$DRY_RUN" != 1 ]]; then echo "$INSTALL_DIR: fresh"; fi
         return
     fi
+    # A computer without Node.js whose home is there already, as the desktop app makes it at its first start. Node.js is
+    # needed to look at that home, so it waits outside of it until the look is done.
+    local outside=""
     if ! command -v node >/dev/null && ! find_node; then
-        ui_error "Node.js is required to inspect an existing home safely; no changes made."
-        return 1
+        if [[ "$DRY_RUN" != 1 ]]; then
+            outside="$(mktemp -d)" || return 1
+            TMPFILES+=("$outside")
+        fi
+        if [[ -z "$outside" ]] || ! INSTALL_DIR="$outside" install_node_tarball; then
+            ui_error "Node.js is required to inspect an existing home safely; no changes made."
+            return 1
+        fi
     fi
     if [[ "$DRY_RUN" != 1 && ( -d "$INSTALL_DIR/leases" || -d "${OPENRAPPTER_NEEDS_DIR:-$INSTALL_DIR/needs}" ) ]]; then
         update_install --check-leases || return $?
@@ -2763,8 +2783,13 @@ prepare_body() {
     plan="$(body_plan)" || { echo "$plan" >&2; return 1; }
     result="${plan##*$'\n'}"
     plan="${plan%$'\n'*}"
-    if [[ "$result" == normal ]]; then echo "$plan"; return; fi
+    if [[ "$result" == normal ]]; then
+        echo "$plan"
+        node_moves_in "$outside"
+        return
+    fi
     INSTALL_DIR="${plan##*$'\n'}"
+    node_moves_in "$outside"
     echo "${plan%$'\n'*}"
     PACK_PORT="${result%% *}"
     PACK_SUMMARY="${result#* }"

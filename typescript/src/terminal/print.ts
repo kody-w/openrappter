@@ -1,5 +1,6 @@
 import { atTerminal } from '../providers/claude-code.js';
 import { fstatSync } from 'node:fs';
+import { emitKeypressEvents } from 'node:readline';
 import chalk from 'chalk';
 import type { Assistant, Hear } from '../agents/Assistant.js';
 import type { BasicAgent } from '../agents/BasicAgent.js';
@@ -7,8 +8,8 @@ import type { Chat } from './chats.js';
 import { doing, outcome, shown, whenNoAnswer } from '../tui/interactive.js';
 import { withFiles } from './place.js';
 import { LOOK, planOnly } from '../security/plan-only.js';
-import { typed } from '../security/ask-first.js';
-import { clean, tame } from '../tui/screen.js';
+import { type cardHere, typed } from '../security/ask-first.js';
+import { clean, cut, tame, unseen, wrap } from '../tui/screen.js';
 import { didIt, withoutAi, WITHOUT } from '../chat.js';
 import { modelUnavailable } from '../gateway/later.js';
 
@@ -37,6 +38,39 @@ export async function answerOnce(assistant: Assistant, chat: Chat, task: string,
   if (!look) chat.add(all(task), answer, agentLogs, model);
   return { answer, steps, model };
 }
+type AskHere = NonNullable<ReturnType<typeof cardHere.getStore>>;
+/** Two cards at once would write over each other. */
+export function oneAtATime(ask: AskHere): AskHere {
+  let before: Promise<unknown> = Promise.resolve();
+  return it => { const mine = before.then(() => ask(it)); before = mine.catch(() => {}); return mine; };
+}
+type In = NodeJS.ReadableStream & { setRawMode?: (on: boolean) => unknown }; type Out = { write(text: string): unknown; columns?: number };
+/** So long nobody can have read a card, and so long one has written nothing when a number is meant as an answer. */
+const READ_MS = 600;
+/** A card for somebody who asked one thing at a terminal. As in the conversation an answer takes two steps, a number or an arrow and then Enter, and what was
+ *  typed for something else is none: it is thrown away, and takes back a choice. */
+export const askOnce = ({ title, detail, last }: Parameters<AskHere>[0], input: In = process.stdin, output: Out = process.stderr) => new Promise<1 | 2 | 3>(done => {
+  const choices = [{ value: 1 as const, label: 'Yes' }, ...(last ? [{ value: 3 as const, label: last === 'Always' ? 'Yes, always' : 'Yes, until this is done' }] : []), { value: 2 as const, label: 'No' }];
+  const all = Math.max(20, (output.columns || 80) - 1), since = Date.now(); let choice = -1, before = since, writing = false, pasting = false;
+  const draw = (again = true) => output.write(`${again ? `\x1b[${choices.length + 1}A` : ''}${[...choices.map(({ label }, at) => at === choice ? chalk.bold(`❯ ${at + 1}. ${label}`) : `  ${at + 1}. ${label}`),
+    chalk.dim(cut(`  ${writing ? 'Up and down, then Enter' : `${choices.map((_, at) => at + 1).join(', ')} or up and down, then Enter`} · Esc is no`, all))].map(row => `\r\x1b[2K${row}\n`).join('')}`);
+  const end = (said: 1 | 2 | 3) => { input.off('keypress', key); input.off('end', gone); output.write('\x1b[?2004l'); input.setRawMode?.(false); input.pause(); done(said); }, gone = () => end(2);
+  const key = (text: string | undefined, k: { name?: string; ctrl?: boolean }) => {
+    const now = Date.now(), quiet = now - before, read = now - since >= READ_MS, number = choices.map((_, at) => `${at + 1}`).indexOf(text || ' '); before = now;
+    if (k.ctrl && (k.name === 'c' || k.name === 'd')) return end(2);
+    if (k.name === 'paste-start' || k.name === 'paste-end') { pasting = k.name === 'paste-start'; choice = -1; return draw(); }
+    if (pasting) return;
+    if (k.name === 'escape') return end(2);
+    if (k.name === 'return' || k.name === 'enter') { if (choice >= 0 && read && quiet >= 100) end(choices[choice].value); return; }
+    if (!read) { writing = true; return draw(); }
+    if (k.name === 'up' || k.name === 'down') choice = choice < 0 ? k.name === 'up' ? choices.length - 1 : 0 : Math.max(0, Math.min(choices.length - 1, choice + (k.name === 'up' ? -1 : 1)));
+    else if (number >= 0 && !writing && quiet >= READ_MS) choice = number;
+    else { choice = -1; writing = true; }
+    draw();
+  };
+  output.write(`\n${chalk.bold(wrap(unseen(title), all).join('\n'))}\n${wrap(unseen(detail), all - 2).map(row => `  ${row}`).join('\n')}\n\n`); draw(false);
+  emitKeypressEvents(input, { escapeCodeTimeout: 50 } as never); input.setRawMode?.(true); output.write('\x1b[?2004h'); input.on('keypress', key); input.once('end', gone); input.resume();
+});
 /** Each step as it is done, for somebody who waits at a terminal. */
 export const tellSteps = (write: (line: string) => void): Hear => ({ tool, args, result, failed }) => {
   if (result === undefined) return write(chalk.dim(`● ${doing(tool, args)}`));

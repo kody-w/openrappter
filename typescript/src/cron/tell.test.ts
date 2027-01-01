@@ -68,7 +68,7 @@ it('knows where it was asked for, also after a restart, and never a guest\'s cha
   const add = (name: string) => cron.perform({ action: 'add', name, schedule: '0 8 * * *', message: 'Health look' });
   await askedIn.run(OWN, () => add('window'));
   await askedIn.run({ channel: 'telegram', conversationId: '7', sessionId: 's' }, () => add('guest'));
-  await add('terminal');
+  expect(JSON.parse(await add('terminal')).nextRun).not.toMatch(/Z$|UTC/); // The clock on the wall.
   await jobs.update((service.listJobs()[0]).id, { name: 'window now' });
   const again = new CronService(); await cronJobs(again, file);
   expect(again.listJobs().map(j => [j.name, j.tell])).toEqual([['window now', 'reminders'], ['guest', undefined], ['terminal', undefined]]);

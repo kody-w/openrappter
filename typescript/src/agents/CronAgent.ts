@@ -78,7 +78,9 @@ export class CronAgent extends BasicAgent {
         if (no) return no;
         const chat = askedIn.getStore();
         const job = await jobs.add({ name, schedule, message, enabled: kwargs.enabled ?? true, ...(chat?.channel === 'webchat' ? { tell: chat.sessionId } : {}), ...(kwargs.agentId ? { agentId: kwargs.agentId } : {}) }) as { id: string; nextRun?: string };
-        return say('success', { jobId: job.id, name, nextRun: job.nextRun, message: `Job ${name} added successfully` });
+        // As the clock on the wall says it: a time in UTC would be passed on as it is.
+        const next = job.nextRun ? new Date(job.nextRun).toLocaleString([], { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }) : undefined;
+        return say('success', { jobId: job.id, name, nextRun: next, message: `Job ${name} added successfully` });
       }
       if (!jobId) return say('error', { message: `jobId required for ${action} action` });
       const found = all.find(j => j.id === jobId) ?? all.find(j => j.name.toLowerCase() === jobId.toLowerCase());

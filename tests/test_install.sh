@@ -917,6 +917,29 @@ app_home="$living/app"
 mkdir -p "$app_home/.openrappter/mind" "$app_home/.openrappter/controllers"
 app_plan() ( export HOME="$app_home" USERPROFILE="$app_home" PATH="$bin:$PATH"; INSTALL_DIR="$app_home/.openrappter"; OPT_JOIN=false DRY_RUN=0; body_plan 2>&1 )
 assert_contains "$(app_plan)" "your files stay" "OpenRappter goes beside the desktop app"
+# The app was there first, on a computer without Node.js: one is fetched to look with, and moves in only after the look.
+no_node() (
+  export HOME="$app_home" USERPROFILE="$app_home" PATH="/usr/bin:/bin:/usr/sbin:/sbin"; INSTALL_DIR="$app_home/.openrappter"; OPT_JOIN=false DRY_RUN="${1:-0}"
+  find_node() { return 1; }; command() { if [[ "$*" == "-v node" && ! -e "$app_home/fetched" ]]; then return 1; fi; builtin command "$@"; }
+  install_node_tarball() {
+    [[ "${no_net:-0}" == 1 ]] && return 1
+    [[ "$INSTALL_DIR" == "$app_home"* ]] && echo "fetched into the home before the look"
+    mkdir -p "$INSTALL_DIR/node/bin"; ln -s "$real_node" "$INSTALL_DIR/node/bin/node"; printf '#!/bin/sh\necho 10\n' > "$INSTALL_DIR/node/bin/npm"; chmod +x "$INSTALL_DIR/node/bin/npm"
+    export PATH="$INSTALL_DIR/node/bin:$PATH"; : > "$app_home/fetched"
+  }
+  prepare_body 2>&1 && echo "node: $(builtin command -v node)"
+)
+real_node="$(command -v node)"
+if [[ "$(uname -s)" == Darwin || "$(uname -s)" == Linux ]]; then
+said="$(no_node || true)"
+assert_contains "$said" "your files stay" "a home that the app made is looked at without a Node.js of its own"
+assert_contains "$said" "node: $app_home/.openrappter/node/bin/node" "and that Node.js is kept for the rest"
+assert_eq "$(echo "$said" | grep -c 'before the look' || true)" 0 "nothing goes into the home before the look"
+rm -rf "$app_home/fetched" "$app_home/.openrappter/node"
+assert_contains "$(no_net=1 no_node || true)" "no changes made" "without a connection it says so"
+assert_contains "$(no_node 1 || true)" "no changes made" "a dry run fetches nothing"
+assert_eq "$(ls "$app_home/.openrappter" | tr '\n' ' ')" "controllers mind " "and the home is as it was"
+fi
 (cd "$app_home/.openrappter/mind" && exec sleep 20) & app_job=$!
 assert_contains "$(app_plan)" "your files stay" "also while the app is running"
 kill "$app_job" 2>/dev/null || true

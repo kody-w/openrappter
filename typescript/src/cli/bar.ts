@@ -11,6 +11,7 @@ import os from 'os';
 import { exec, execFile, spawnSync } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
+import { appEnv } from '../env.js';
 import { gatewayRunning } from './lan.js';
 
 const execAsync = promisify(exec);
@@ -185,7 +186,7 @@ async function launchMacBar(port: number, autoStartGateway: boolean): Promise<vo
 
   console.log(`${EMOJI} Launching OpenRappter…`);
   try {
-    await execAsync(BAR_OPEN_COMMAND);
+    await execAsync(BAR_OPEN_COMMAND, { env: appEnv() });
     console.log(`${EMOJI} OpenRappter is running in your menu bar.`);
   } catch (err) {
     console.error(`${EMOJI} Failed to launch: ${(err as Error).message}`);

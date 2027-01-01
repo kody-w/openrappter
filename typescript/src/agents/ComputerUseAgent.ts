@@ -1,3 +1,4 @@
+import { appEnv } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import { ApprovalSession, askFirst, blocked } from '../security/ask-first.js';
 import type { ApprovalPolicy } from '../security/approvals.js';
@@ -205,7 +206,7 @@ export class ComputerUseAgent extends BasicAgent {
   }
 
   protected async runFile(file: string, args: string[]): Promise<{ stdout: string; stderr: string }> {
-    return execFileAsync(file, args, { encoding: 'utf8' });
+    return execFileAsync(file, args, { encoding: 'utf8', env: appEnv() });
   }
 
   protected async takeScreenshot(): Promise<string> {

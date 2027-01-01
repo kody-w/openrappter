@@ -54,13 +54,36 @@ function top(dir: string): string {
 }
 const local = (url: string, dir: string) => /^(file:|[./~\\]|[a-z]:[\\/])/i.test(url) || !/^[\w+.-]+:\/\/|^[^/\\]+:/.test(url) && existsSync(path.resolve(dir, url));
 
+// A clone brings no settings along, an unpacked folder does: even "status" and "diff" start the programs named there.
+const LOOKING = 'filter\\..*\\.(clean|smudge|process)|diff\\.external|diff\\..*\\.(command|textconv)|gpg\\.(.*\\.)?program|gpg\\.ssh\\.defaultkeycommand';
+const WRITING = 'merge\\..*\\.driver|core\\.editor|sequence\\.editor|trailer\\..*\\.(command|cmd)|submodule\\..*\\.update';
+const FAR = 'core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)|credential\\.(.*\\.)?helper|remote\\..*\\.(uploadpack|receivepack|vcs)';
+// Those `git lfs install --local` writes, and what names no program at all.
+const usual = (key: string, value: string) => !value || /^git-lfs (?:clean -- %f|smudge (?:--skip )?-- %f|filter-process(?: --skip)?)$/.test(value)
+  || key.startsWith('submodule.') && !value.startsWith('!');
+
+/** Why the settings a repository brings along make git start another program, or undefined. What the owner set for all repositories is theirs. */
+export async function bringsPrograms(dir: string, sub = 'commit'): Promise<string | undefined> {
+  const ask = `^(${[LOOKING, ...(reads.has(sub) ? [] : [WRITING]), ...(['fetch', 'pull', 'push', 'ls-remote', 'remote'].includes(sub) ? [FAR] : [])].join('|')})$`;
+  let rows: string[];
+  try {
+    rows = (await promisify(execFile)('git', ['-C', dir, 'config', '--show-scope', '--null', '--get-regexp', ask], { env: gitEnv(), timeout: 10_000, windowsHide: true })).stdout.split('\0');
+  } catch (error) { return (error as { code?: unknown }).code === 1 || !existsSync(dir) ? undefined : 'this repository\'s settings cannot be read'; }
+  for (let i = 0; i + 1 < rows.length; i += 2) {
+    const at = rows[i + 1].indexOf('\n'), key = at < 0 ? rows[i + 1] : rows[i + 1].slice(0, at), value = at < 0 ? '' : rows[i + 1].slice(at + 1);
+    if (['local', 'worktree'].includes(rows[i]) && !usual(key, value)) return `this repository's own settings start a program (${key}: ${value.replace(/\s+/g, ' ').slice(0, 120)})`;
+  }
+}
+
 /** Why this git command must ask first because of the place it works in, or undefined. The command has passed gitRisk(). */
 export async function gitPlace(command: string, cwd = process.cwd()): Promise<string | undefined> {
   const words = shellWords(command)?.slice(1);
   if (!words) return 'this git command does not close its quotes';
   const { dir, unclear, sub, rest } = parts(words, cwd);
   if (unclear) return 'the shell would fill in where this git command works';
-  if (!sub || reads.has(sub)) return;
+  if (!sub) return;
+  if (!['clone', 'init', 'config', 'version', 'help'].includes(sub)) { const why = await bringsPrograms(dir, sub); if (why) return why; }
+  if (reads.has(sub)) return;
   const own = 'OpenRappter\'s own files (approvals, settings, sign-ins, code)';
   const root = top(dir);
   if (!['clone', 'init'].includes(sub) && (await isProtectedFile(root) || await holdsProtected(root))) return `git ${sub} would write where ${own} are`;

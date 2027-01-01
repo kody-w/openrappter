@@ -12,7 +12,7 @@ AGENT = Path(__file__).resolve().parents[2] / "organs/helpers/helpers_agent.py"
 STAND_IN = """#!%s
 import json, os, sys, time
 open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "asked"), "a").write(json.dumps([os.getcwd()] + sys.argv[1:]) + "\\n")
-q = sys.argv[-1]
+q = sys.stdin.read()
 if "slow" in q: time.sleep(30)
 if "broken" in q: print("no sign-in", file=sys.stderr); sys.exit(1)
 time.sleep(0.5)
@@ -52,15 +52,15 @@ def ask(space, *questions):
 def test_they_look_at_the_same_time_and_each_answer_stands_by_its_question(helpers):
     space, home = helpers
     began = time.monotonic()
-    said = ask(space, "one", "--yes two", "three", "broken four")
+    said = ask(space, "one", "connect", "three", "broken four")
     assert time.monotonic() - began < 1.9  # One after the other it would be two seconds and more.
     assert said["status"] == "success" and said["message"] == "3 of 4 helpers answered."
-    assert [a["answer"] for a in said["answers"]] == ["about one", "about --yes two", "about three", "no sign-in"]
+    assert [a["answer"] for a in said["answers"]] == ["about one", "about connect", "about three", "no sign-in"]
     asked = [json.loads(line) for line in (home / "asked").read_text().splitlines()]
     assert len(asked) == 4
     for folder, *args in asked:
         assert os.path.realpath(folder) == os.path.realpath(home / "project")
-        assert args[:-1] == ["-p", "--look", "--json", "-m", "claude:opus", "--"]  # Never one that could change something.
+        assert args == ["-p", "--look", "--json", "-m", "claude:opus"]  # Never one that could change something, and no word of a question among them.
 
 
 def test_one_that_takes_too_long_is_stopped_and_the_others_still_count(helpers):

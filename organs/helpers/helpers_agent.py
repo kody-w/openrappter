@@ -6,6 +6,7 @@ Lead does the same with the person's other computers. Standard library only.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -90,15 +91,15 @@ class HelpersAgent(BasicAgent):
             return dict(told, answer="There was no time left for it.")
         args = [program, "-p", "--look", "--json"]
         model = os.environ.get("OPENRAPPTER_THINKER")
-        if model:
+        if model and re.fullmatch(r"[\w.:/-]+", model):
             args += ["-m", model]
         try:
-            # After -- nothing in a question can be taken for an option.
-            helper = subprocess.Popen(args + ["--", question], cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            # The question goes in as text. As an argument, one word of it could be a command of raptr, or of a shell on Windows.
+            helper = subprocess.Popen(args, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as error:
             return dict(told, answer="It could not be started: %s" % error)
         try:
-            out, wrong = helper.communicate(timeout=left)
+            out, wrong = helper.communicate(question.encode("utf-8"), timeout=left)
         except subprocess.TimeoutExpired:
             helper.terminate()  # It ends the AI it thinks with, too.
             try:

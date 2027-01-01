@@ -16,7 +16,7 @@ export const speakAloud = (text: string, voice?: string) => (voice ? say(text, [
 /** What of an answer can be heard: no code, no addresses, no marks. */
 export const forSpeech = (text: string) => text
   // Somebody else may be in the room: no key, and nothing that could be one.
-  .replace(/\b(?:sk-|gsk_|hf_|[sr]k_live_|gh[pousr]_|github_pat_|xox[abeprs]-|AIza|A[KS]IA|glpat-|npm_|eyJ)(?:[\w-]|\.(?=\w)){6,}/g, 'a key').replace(/(?<!\S)(?=\S*\d)(?=\S*[a-z])[\w+=-]{24,}/gi, 'a long code')
+  .replace(/\b(?:sk-|gsk_|hf_|[sr]k_live_|gh[pousr]_|github_pat_|xox[abeprs]-|AIza|A[KS]IA|glpat-|npm_|eyJ)(?:[\w-]|\.(?=\w)){6,}/g, 'a key').replace(/(?<![\w+=-])(?=[\w+=-]*\d)(?=[\w+=-]*[a-z])[\w+=-]{24,}/gi, 'a long code')
   .replace(/```[\s\S]*?```/g, '').replace(/`[^`]+`/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/(?<=\w)_(?=\w)/g, ' ').replace(/[#*_~>]/g, '')
   .replace(/https?:\/\/\S+/g, '').trim().replace(/\n+/g, '. ').slice(0, 500);
 

@@ -157,6 +157,18 @@ describe('the conversation in the terminal', () => {
     expect(existsSync(heard)).toBe(false); expect(out).not.toContain('Listening…');
   }, 15_000);
 
+  it('on a call says each answer once, also when commands follow, and Esc closes the menu first and then hangs up', async () => {
+    const heard = join(home, 'heard.txt'), said = join(home, 'said.txt'); writeFileSync(said, '');
+    const ears = { command: process.execPath, args: ['-e', `console.log('{"state":"ready"}'); require('readline').createInterface({ input: process.stdin }).on('line', line => require('fs').appendFileSync(${JSON.stringify(heard)}, line + '|')).on('close', () => process.exit())`] };
+    const voice = { command: process.execPath, args: ['-e', `process.stdin.on('data', text => require('fs').appendFileSync(${JSON.stringify(said)}, text + '|'))`] };
+    await talk(async (type, seen) => {
+      await type('before\r'); await type('/call\r'); await vi.waitFor(() => { expect(readFileSync(heard, 'utf8')).toBe('listen|'); }, 5000);
+      await type('/tools\r'); await vi.waitFor(() => { expect(readFileSync(heard, 'utf8')).toBe('listen|stop|listen|'); }, 5000); expect(readFileSync(said, 'utf8')).toBe('');
+      await type('typed\r'); await vi.waitFor(() => { expect(readFileSync(heard, 'utf8')).toMatch(/(?:stop\|listen\|){2}$/); }, 5000); await type('/tools\r'); await new Promise(done => { setTimeout(done, 300); }); expect(readFileSync(said, 'utf8')).toBe('The answer.|');
+      await type('/mo'); await type('\x1b'); expect(seen()).not.toContain('The call is over.'); await type('\x1b'); expect(seen()).toContain('The call is over.'); await type('\x15');
+    }, { getResponseStreaming: async () => answer('The answer.') }, { call: { ears, voice } });
+  }, 20_000);
+
   it('in auto mode what was heard on a call allows nothing', async () => {
     const ears = { command: process.execPath, args: ['-e', `let first = true; console.log('{"state":"ready"}'); require('readline').createInterface({ input: process.stdin }).on('line', line => { if (line === 'listen' && first) { first = false; console.log('{"said":"delete notes.txt"}'); } }).on('close', () => process.exit())`] };
     const asked: string[] = [], askAside = vi.fn(async (messages: { content: string }[]) => { asked.push(messages.at(-1)!.content); return 'ASK it deletes'; });

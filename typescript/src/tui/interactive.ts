@@ -347,13 +347,14 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
         if (call || calling) { hangUp(); return false; }
         say(chalk.dim('Talk with it, hands-free: it listens, works, says the answer and listens again. What you say becomes words on this Mac. Hang up with Esc, or say goodbye.'));
         const mine: { off?: boolean } = calling = {};
-        void Promise.resolve(opts.call?.ears ?? earsHere(home)).catch((error: Error) => clean(error.message)).then(ears => {
+        void Promise.resolve(opts.call?.ears ?? earsHere(home)).catch((error: Error) => clean(error.message)).then(async ears => {
+          await new Promise(done => { setImmediate(done); }); // So that the line `/call` itself is no work any more.
           if (mine.off) return; // Hung up, or left, before it began.
           calling = undefined;
           if (typeof ears === 'string') { say(chalk.yellow(ears)); draw(); return; }
           assistant.setCharacter({ voice: true });
           call = new VoiceCall(ears, { said: text => { void send(text, true, '', true); }, changed: draw, over: why => { call = undefined; assistant.setCharacter({ voice }); say(chalk.dim(`The call is over.${why ? ` ${why}` : ''}`)); draw(); } }, opts.call?.voice);
-          if (busy) call.work(); draw();
+          if (working) call.work(); draw();
         });
         return false;
       }
@@ -514,7 +515,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   /** `plain`: these are words for the AI, whatever they begin with. */
   const send = async (typed: string, plain = false, written = typed, aloud = false) => {
     if (working) { waiting.push({ said: typed, plain, written, aloud }); draw(); return; }
-    working = true;
+    working = true; toSay = '';
     for (let now: typeof waiting[number] | undefined = { said: typed, plain, written, aloud }; now; now = waiting.shift()) {
       call?.work();
       const next = now.said;
@@ -586,7 +587,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (!into && (call || calling) && !busy && ((key.name === 'escape' && !menu.length) || (key.ctrl && key.name === 'c' && !line.value))) { hint = ''; hangUp(); return; }
     const again = hint === LEAVE; // Only while it stands there.
     hint = '';
-    if (menu.length && !into && !key.ctrl && !key.meta) {
+    if (menu.length && !into && !key.ctrl && (!key.meta || key.name === 'escape')) { // Esc alone comes with `meta`.
       if (key.name === 'up' || key.name === 'down') { chosen = (chosen + (key.name === 'up' ? menu.length - 1 : 1)) % menu.length; draw(); return; }
       if (key.name === 'tab') { pick(); chosen = 0; draw(); return; }
       if (key.name === 'escape') { hidden = line.value; draw(); return; }

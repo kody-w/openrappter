@@ -206,6 +206,12 @@ let at = -1; // In this order; what is drawn anew stands between them.
       expect(looked[1]).toMatchObject({ person: ['other'], done: [] }); expect(looked[1].pasted).toBeUndefined();
     }, 30_000);
 
+    it('draws a paste once, when all of it is there', async () => {
+      const getResponseStreaming = vi.fn(async () => answer('ok')), text = 'some ordinary words in here '.repeat(700); let more = 0;
+      await talk(async (type, seen) => { await type('sum up: '); const before = seen().length; await type(`\x1b[200~${text}\x1b[201~`); await vi.waitFor(() => { expect(seen()).toContain('[Pasted text #1'); }, { timeout: 5000 }); more = seen().length - before; await type('\r'); await wait(100); }, { getResponseStreaming });
+      expect(more).toBeLessThan(20_000); expect((getResponseStreaming.mock.calls as unknown[][])[0][0]).toContain(text.trim());
+    }, 30_000);
+
     it('gets ready with the first letter of a question, and not for a command', async () => {
       const getReady = vi.fn(async () => { throw new Error('not here'); });
       await talk(async type => { await type('/auto'); await type('\r'); expect(getReady).not.toHaveBeenCalled(); await type('mend it'); await type('\r'); await wait(100); }, { getReady, getResponseStreaming: vi.fn(async () => answer('ok')) });

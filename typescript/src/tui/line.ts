@@ -39,7 +39,7 @@ export class Line {
   /** Without what was pasted, unless that is nothing but names: only what is written here names a file. */
   get written() {
     let left = this.text.map(one => this.folded.has(one) ? ' ' : one).join('');
-    const held = this.pastes.filter(one => one.includes('@') && !this.unsure.has(one)).sort((a, b) => b.length - a.length), names = held.filter(onlyNames);
+    const held = this.pastes.filter(one => /(?:^|\s)@/.test(one) && !this.unsure.has(one)).sort((a, b) => b.length - a.length), names = held.filter(onlyNames);
     for (const one of held) if (!names.includes(one) && !this.isFolded(one)) {
       if (!left.includes(one)) return names.filter(name => left.includes(name.trim())).join(' '); // It was changed, and nobody can tell it from the rest any more.
       left = left.replaceAll(one, ' ');
@@ -59,7 +59,7 @@ export class Line {
   private pastes: string[] = [];
   private killedPastes: string[] = [];
   private readonly sentPastes = new Map<string, string[]>();
-  private heldBefore(text: string): string[] { return /^\s*(?:\/\S*)?\s*$/.test(text) ? [] : this.sentPastes.get(text.trim()) ?? (this.unsure.add(text), [text]); } // Of a session before nobody knows any more.
+  private heldBefore(text: string): string[] { return /^(?:\/\S*)?$/.test(text.trim()) ? [] : this.sentPastes.get(text.trim()) ?? (this.unsure.add(text), [text]); } // Of a session before nobody knows any more.
   /** What of a line that was sent the person typed, and what was pasted. A line whose paste was changed is all pasted: nobody can tell any more. */
   typedIn(said: string): { typed: string; pasted: string[] } {
     let typed = said.trim(); const held = this.sentPastes.get(typed) ?? [], pasted = [...new Set(held)].map(one => one.trim()).filter(Boolean).sort((a, b) => b.length - a.length);

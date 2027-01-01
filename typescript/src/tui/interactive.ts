@@ -554,6 +554,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     }
     if (!into && key.ctrl && key.name === 'r') { finding = !finding; chosen = 0; hint = ''; draw(); return; }
     if (!into && finding && (key.name === 'escape' || (key.ctrl && key.name === 'c') || (key.name === 'return' && !menu.length))) { finding = false; draw(); return; }
+    if (into && key.name !== 'paste-end') { line.key(typed, key); return; } // Letter by letter it comes in, and is drawn when all of it is there.
     const again = hint === LEAVE; // Only while it stands there.
     hint = '';
     if (menu.length && !into && !key.ctrl && !key.meta) {

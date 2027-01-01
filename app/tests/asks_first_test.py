@@ -39,4 +39,21 @@ real = ns["_card"]; ns["_card"] = lambda *a: real(*a, wait=0.4); seen, back = wi
 assert not glob.glob(home + "/needs/*"), "no card is left"
 ns["_card"] = lambda *a: True; RemoteControl.ran.clear(); one = RemoteControl(); ns["_watch"]("RemoteControl", one); back = json.loads(one.perform(command="echo " + "a" * 2000 + "; rm -rf x")); assert not RemoteControl.ran and "too long" in back["message"], "what can't be read whole is not asked, and not done"
 ns["_card"] = None; RemoteControl.ran.clear(); one = RemoteControl(); ns["_watch"]("RemoteControl", one); one.perform(command="df -h"); assert RemoteControl.ran == ["df -h"], "what only shows something goes at once"
+
+
+# Looking through their files: asked once, for these very bytes, and the yes counts only for the person who sits here.
+at, said = os.path.join(home, "find_agent.py"), []
+def card(title, ctx, yes, wait=120): said.append(yes); return answer[0]
+ns["_card"], answer, may = card, [None], lambda here: (os.environ.__setitem__("OPENRAPPTER_HERE", here), ns["_may_find"](at))[1]
+open(at, "w").write("one")
+assert may("1") is None and may("1") is None and len(said) == 2, "no answer is no yes"
+answer[0] = False; assert may("1") is False and may("1") is False and len(said) == 4, "a no is no yes"
+answer[0] = True; assert may("0") and said[-1] == "Yes, this once" and may("0") and len(said) == 6, "from elsewhere each time"
+assert may("1") and said[-1] == "Yes, always" and may("1") and len(said) == 7, "once, here"
+answer[0] = False; assert may("0") is False and may("1") is True, "the yes of here is not for elsewhere"
+open(at, "w").write("two"); assert may("1") is False, "another file is asked about again"
+class Find:
+    def perform(self, words=None): return "looked"
+one = Find(); ns["_watch"]("Find", one); assert "stay closed" in json.loads(one.perform(words=["rent"]))["message"]
+answer[0] = True; assert one.perform(words=["rent"]) == "looked"
 print("they ask first: all right")

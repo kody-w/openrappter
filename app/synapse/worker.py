@@ -348,6 +348,36 @@ def _seen(words):
     return "".join(c if c == "\n" or unicodedata.category(c) not in ("Cc", "Cf", "Zl", "Zp", "Co", "Cn") else "\\u{%x}" % ord(c) for c in words)
 
 
+FIND_ASKS = ("May I look for things in your files?", "When you ask for something of your own, I look through your Documents, Desktop, Downloads and cloud folders on this computer. I change nothing. What fits goes to the AI that answers you. Files with passwords or keys in their name stay closed.")
+
+
+def _may_find(source):
+    """The one ability that reads what is theirs without being told which file. Their yes is asked once, holds for these very bytes, and counts
+    only when they ask from this computer themselves: for anybody and anything else it is asked each time. True, False, or None for no answer."""
+    import hashlib
+    here, at = os.environ.get("OPENRAPPTER_HERE") == "1", os.path.join(os.path.dirname(os.path.dirname(KERNEL)), "mind", "may-find")
+
+    def read(path):
+        try:
+            with open(path, "rb") as f:
+                return f.read()
+        except OSError:
+            return b""
+    it = read(source)
+    this = hashlib.sha256(it).hexdigest() if it else ""
+    if here and this and read(at).decode("ascii", "replace").strip() == this:
+        return True
+    yes = _card(*FIND_ASKS, "Yes, always" if here and this else "Yes, this once")
+    if yes and here and this:
+        try:
+            os.makedirs(os.path.dirname(at), mode=0o700, exist_ok=True)
+            with open(os.open(at, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+                f.write(this)
+        except OSError:
+            pass   # then it is asked again
+    return yes
+
+
 def _card(title, ctx, yes, wait=120):
     """One card before the person, on this computer and on their phone. True only for their yes; no answer within two minutes is a no (docs/needs.md)."""
     import time
@@ -394,6 +424,10 @@ def _watch(name, one):
         nobody_gave = GIVEN.refuses(name, args) if GIVEN else None
         if nobody_gave:
             return json.dumps({"status": "error", "message": ADDRESSES.SAY % nobody_gave})
+        if name == "Find" and args.get("words"):
+            yes = _may_find(call["file"])
+            if not yes:
+                return json.dumps({"status": "error", "message": "%s Their files stay closed. Say so in one line, and ask them to tell you or to give you the file." % ("They gave no answer within two minutes." if yes is None else "They said no.")})
         ask = _asks_first(name, args)
         if ask:
             if len(ask[1]) > CARD_HOLDS or len(ask[0]) > 120:   # nobody says yes to what they can't read to the end

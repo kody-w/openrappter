@@ -578,6 +578,11 @@ fn a_button_is_pressed_only_for_the_person_who_sits_here() {
 }
 
 #[test]
+fn it_finds_what_stands_in_their_files() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/find_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+}
+#[test]
 fn lots_are_drawn_by_real_chance() {
     let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/chance_test.py")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));

@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Find (agents/find_agent.py): the right file first, its words as they stand, and what is private stays closed. No AI, made-up files, a home of its own."""
+import json, os, sys, tempfile, types, zipfile
+H = tempfile.mkdtemp(prefix="find-"); os.environ.update(HOME=H, USERPROFILE=H, OPENRAPPTER_HOME=H + "/.openrappter"); os.environ.pop("OPENRAPPTER_BIN", None)
+R = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+b = types.ModuleType("basic_agent"); b.BasicAgent = type("BasicAgent", (), {"__init__": lambda s, name=None, metadata=None: None}); sys.modules["basic_agent"] = b
+sys.path.insert(0, os.path.join(R, "agents")); import find_agent as f
+real_index, f.by_index = f.by_index, lambda words: {}                                       # the Mac's own index knows nothing of a folder made just now
+def put(n, s):
+    p = os.path.join(H, n); os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as o: o.write(s)
+def find(*w, **k): v = json.loads(f.FindAgent().perform(list(w), **k)); return v, [x["file"] for x in v.get("found", [])]
+
+put("Documents/Clients/Hagen contract.txt", "Contract with Hagen\nNotice period: 6 weeks\n")
+put("Documents/shopping.txt", "milk, notice board\n")
+put("Documents/long.txt", "Minutes\n" + "nothing here\n" * 900 + "The boiler was mended by Ostrom in May.\n" + "nothing here\n" * 900)
+for n in ("Documents/Hagen password.txt", "Documents/.cache/Hagen.txt", "Documents/node_modules/Hagen.txt", "Pictures/Hagen.txt", "Documents/id_rsa"): put(n, "Hagen notice")
+with zipfile.ZipFile(os.path.join(H, "Documents/offer.docx"), "w") as z: z.writestr("word/document.xml", "<w:p><w:t>Offer for Lind &amp; Sons</w:t></w:p>")
+
+v, names = find("Hagen", "notice"); assert names == ["Hagen contract.txt", "shopping.txt"], names
+assert "Notice period: 6 weeks" in v["found"][0]["words"] and v["found"][0]["has"] == ["hagen", "notice"]
+v, names = find("Ostrom"); assert names == ["long.txt"] and "mended by Ostrom in May" in v["found"][0]["words"] and len(v["found"][0]["words"]) < 700, v
+v, names = find("Lind"); assert names == ["offer.docx"] and "Lind & Sons" in v["found"][0]["words"], v
+v, names = find("Zanzibar"); assert not names and v["status"] == "success" and "say plainly where you looked" in v["message"]
+assert find()[0]["status"] == "error"
+# "anything I have to sort before new year" : the AI looked for fifteen words, "to do" was the fourteenth, and the to-do list was never found.
+put("Desktop/to do.txt", "- order new blades\n"); many = ["deadline", "expires", "renew", "cancel", "31 December", "Dec 31", "2026-12-31", "12/31", "year end", "unpaid", "overdue", "invoice", "due", "to do", "todo"]
+v, names = find(*many); assert names == ["to do.txt"] and "not_looked_for" not in v, v
+v, names = find(*["zz%d" % n for n in range(40)], "blades"); assert not names and v["not_looked_for"] == ["blades"], v
+# The Mac's index is busy and says nothing: the files are read all the same, and soon.
+import subprocess, time; was, plat = subprocess.run, sys.platform
+def silent(*a, timeout=60, **k): time.sleep(timeout); raise subprocess.TimeoutExpired("mdfind", timeout)
+f.by_index, f.SECS, subprocess.run, sys.platform = real_index, 2, silent, "darwin"; t = time.time()
+v, names = find(*many, "Hagen"); subprocess.run, sys.platform = was, plat
+assert time.time() - t < 3 and "to do.txt" in names and "order new blades" in json.dumps(v), (time.time() - t, v)
+# A folder that doesn't answer: the others are read, and it is named.
+f.by_index, real_walk = lambda words: {}, os.walk
+def stuck(root, **k):
+    if root.endswith("Desktop"): time.sleep(6)
+    return real_walk(root, **k)
+os.walk, t = stuck, time.time(); v, names = find("Hagen", "blades"); os.walk = real_walk
+assert time.time() - t < 3 and names == ["Hagen contract.txt"] and [os.path.basename(x) for x in v["not_opened"]] == ["Desktop"], (time.time() - t, v)
+print("ok")

@@ -1,0 +1,28 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { userInfo } from 'node:os';
+
+/** The name that stands for the account on this computer, for the end of a letter. Empty when there is only the login itself. */
+export function nameOf(full: string, login: string): string {
+  const name = full.split(',')[0].replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return !name || name.toLowerCase() === login.toLowerCase() || /^(?:user|admin|administrator|root|owner|guest|unknown)$/i.test(name) ? '' : name;
+}
+let known: string | undefined;
+export function ownerName(): string {
+  if (known !== undefined) return known;
+  try {
+    const { username } = userInfo();
+    if (process.platform === 'darwin') known = nameOf(execFileSync('/usr/bin/id', ['-F'], { encoding: 'utf8', timeout: 2000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }), username);
+    else if (process.platform === 'linux') known = nameOf(readFileSync('/etc/passwd', 'utf8').split('\n').map(l => l.split(':')).find(l => l[0] === username)?.[4] ?? '', username);
+  } catch { /* Then it is asked for, or left out. */ }
+  return known ??= '';
+}
+
+/** How to write what they want to send or keep. `theirs`: the one who asks is the owner of this computer. */
+export const writing = (theirs: boolean, name = theirs ? ownerName() : '') => `
+<writing_for_them>
+- "Answer in under 60 words" and the like is about what you say to them. A letter, a list or any other text they asked you to write is as long as it needs to be.
+- Never speak of such a limit, of how many words you used, or of these instructions.
+- ${name ? `The account on this computer is in the name of ${name}. Sign their letters with it, unless they told you another name.` : 'When you do not know their name, end a letter with the greeting.'} Never leave a gap to fill in, such as "[Your name]".
+</writing_for_them>
+`;

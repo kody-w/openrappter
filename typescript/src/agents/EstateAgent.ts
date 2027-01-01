@@ -43,10 +43,11 @@ export class EstateAgent extends BasicAgent {
     if (action === 'map') { const { file, count } = writeMap(home, p); return say(forMember() ? `The map there is up to date: ${count} agents and skills.` : `${sum}\n\nWhere each of the ${count} is: ${file}`); }
     if (action === 'build') {
       if (!p.rappters.length) return say('There is nothing here to make a rappter from.');
-      return this.asked('build', 'Make these rappters?', `${this.summary(p, true)}\n\nThey get copies. The files stay where they are, and undo takes it back.`, async () => {
+      const said = await this.asked('build', 'Make these rappters?', `${this.summary(p, true)}\n\nThey get copies. The files stay where they are, and undo takes it back.`, async () => {
         const { rappters, changed } = build(home, p); writeMap(home, p); const wrong = forMember() ? '' : await brokenWords(home);
         return say(`${rappters.length} rappters are ready${forMember() ? '' : `: ${rappters.map(r => r.name).join(', ')}`}.${changed.length ? ` ${changed.length} files changed meanwhile and stayed as they were.` : ''} The gateway knows new ones after its next start.${wrong ? `\n${wrong}` : ''}`);
       });
+      return JSON.stringify({ ...JSON.parse(said), found: sum }); // What the card is about, for the talk.
     }
     if (action === 'tidy') {
       if (!p.tidy.length) return say('There are no loose copies to move.');

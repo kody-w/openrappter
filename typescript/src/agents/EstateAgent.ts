@@ -2,6 +2,7 @@
  * EstateAgent - the agents and skills that pile up on a computer: find them, tell which are copies, and make rappters from them.
  * It needs no model: the search, the sorting and the map are plain code (src/estate). What changes something asks the owner first.
  */
+import { mend } from '../estate/mend.js';
 import { homedir } from 'node:os';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
@@ -24,8 +25,8 @@ export class EstateAgent extends BasicAgent {
     const metadata: AgentMetadata = {
       name: 'Estate',
       description: 'The agent.py and SKILL.md files all over this computer: how many there are, which are copies, and what they would be good for (look); a page that says where each one is (map); '
-        + 'make specialised rappters from them (build); move loose copies aside (tidy); take the last of these back (undo). Nothing is ever deleted.',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['look', 'map', 'build', 'tidy', 'undo'], description: 'look and map change nothing of theirs' } }, required: ['action'] },
+        + 'make specialised rappters from them (build); move loose copies aside (tidy); take the last of these back (undo); get the Python packages that some of them need to start (mend, asks first). Nothing is ever deleted.',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['look', 'map', 'build', 'tidy', 'undo', 'mend'], description: 'look and map change nothing of theirs' } }, required: ['action'] },
     };
     super('Estate', metadata);
   }
@@ -37,6 +38,7 @@ export class EstateAgent extends BasicAgent {
       if (off) choose(home, { keep: false }); // Or it would do the same again.
       return say(what ? `Took back the last ${what}: ${back} files.${kept.length ? ` ${kept.length} changed since and were left alone.` : ''}${rooms ? ` ${rooms.length} rooms that were used are kept for the next build.` : ''}${off ? ' It no longer keeps itself in order.' : ''}` : 'There is nothing to take back.');
     });
+    if (action === 'mend') return forMember() ? JSON.stringify({ status: 'error', message: 'Only the owner of this computer can have that done there.' }) : say(await mend(home, { now: true }));
     const s = await search(this.root, { home: this.root, stop: AbortSignal.timeout(LONGEST_MS), skip: [home], waiting: unchosen(home) });
     const p = plan(s.whole ? everywhere(home, s) : s); // With what the other computers gave before. It asks them for nothing now.
     const sum = this.summary(p);
@@ -57,7 +59,7 @@ export class EstateAgent extends BasicAgent {
         return say(`${moved.length} moved aside.${left.length ? ` ${left.length} stayed: changed since, or in no rappter yet (build first).` : ''}`);
       });
     }
-    return JSON.stringify({ status: 'error', message: 'Use look, map, build, tidy or undo.' });
+    return JSON.stringify({ status: 'error', message: 'Use look, map, build, tidy, undo or mend.' });
   }
 
   /** Another member hears how many, never names or places. */

@@ -242,12 +242,13 @@ const now = learn.getLoadedAgents();
 
   /** What can be done for this message without a model, if anything (gateway/plain.ts). */
   plain(message: string): Promise<string | undefined> {
+    if (message.includes('\n<window>\n')) return Promise.resolve(undefined); // What stood in their front window is no wish, and nothing to remember.
     return plainChat(asTheySaid(message), forChat(this.agents));
   }
 
   /** What its memory holds about this question, if it is all in there. */
   recollect(message: string): Promise<string | undefined> {
-    return recollect(message, forChat(this.agents));
+    return recollect(asTheySaid(message), forChat(this.agents));
   }
 
   /** Who it is from now on, in a conversation that goes on. */

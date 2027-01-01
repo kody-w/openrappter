@@ -199,7 +199,7 @@ function Get-NodeVersion {
 function Install-NodeJs {
     Write-Info "Node.js >= $MIN_NODE required but not found."
 
-    if ($Join) {
+    if ($Join -or $NoPrompt) {
         # The machine-wide MSI can stop on UAC. Use the official per-user zip instead.
         $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
         $version = 'v22.14.0'
@@ -1208,6 +1208,12 @@ function Install-AndJoin {
 }
 
 function Main {
+    # Node.js looks at a home that is there already, as the desktop app makes it at its first start. It goes beside that
+    # home, never into it, so it can come first.
+    if (-not $DryRun -and (Get-NodeVersion) -lt $MIN_NODE -and
+        ((Test-Path -LiteralPath $RequestedHome) -or (Test-Path -LiteralPath $HOME_DIR))) {
+        if ($Join) { Install-NodeJs *> $null } else { Install-NodeJs }
+    }
     if (-not $DryRun -and ((Test-Path -LiteralPath (Join-Path $RequestedHome 'leases')) -or
         (Test-Path -LiteralPath (Join-Path $RequestedHome 'needs')) -or $env:OPENRAPPTER_NEEDS_DIR)) {
         Invoke-InstallUpdate $RequestedHome '--check-leases'

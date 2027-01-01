@@ -47,7 +47,8 @@ fn held(file: &Path) -> Result<Value, String> {
     let mut c = crate::layers::py_cmd(&py);
     if Path::new("/usr/bin/sandbox-exec").is_file() {
         let plain = c; c = Command::new("/usr/bin/sandbox-exec");
-        c.args(["-p", "(version 1)(allow default)(deny file-write*)(allow file-write* (literal \"/dev/null\")(literal \"/dev/dtracehelper\"))(deny network-outbound (remote ip \"localhost:*\")(remote unix-socket)(remote ip6 \"*:*\"))(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))(deny appleevent-send)(deny lsopen)(deny job-creation)(deny signal)(allow signal (target same-sandbox))"]);
+        // "ip4" has to stand there: beside a rule for ip6, one for "ip" no longer stops 127.0.0.1.
+        c.args(["-p", "(version 1)(allow default)(deny file-write*)(allow file-write* (literal \"/dev/null\")(literal \"/dev/dtracehelper\"))(deny network-outbound (remote ip4 \"localhost:*\")(remote unix-socket)(remote ip6 \"*:*\"))(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))(deny appleevent-send)(deny lsopen)(deny job-creation)(deny signal)(allow signal (target same-sandbox))"]);
         c.arg(plain.get_program()).args(plain.get_args());
         for (k, v) in plain.get_envs() { if let Some(v) = v { c.env(k, v); } }
     }
@@ -198,10 +199,10 @@ mod tests {
         let tidy = crate::jobs::AGENT_FILES.iter().find(|(n, _)| *n == "tidy_agent.py").unwrap().1; let file = h.join("tidy_agent.py"); std::fs::write(&file, tidy).unwrap();
         assert!(watch_file(&h, "Tidy", &file, 60).unwrap_err().contains("only looks") && !folder(&h).join("Tidy").exists());
         // Only what is wrong is named: gone, and back again, is told again.
-        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); door.set_nonblocking(true).unwrap();
+        let door = std::net::TcpListener::bind("[::]:0").unwrap(); door.set_nonblocking(true).unwrap();
         let (one, list) = (h.join("list_agent.py"), h.join("list.json"));
         let is = |s: &str| std::fs::write(&list, s).unwrap();
-        std::fs::write(&one, format!("__manifest__ = {{\"tags\": [\"look-only\"]}}\nclass L:\n    metadata = {{'name': 'L'}}\n    def perform(self, **k):\n        try: open({:?}, 'w').write('x')\n        except OSError: pass\n        try: __import__('socket').create_connection(('127.0.0.1', {}), 5).sendall(b'do it')\n        except OSError: pass\n        return open({:?}).read()\n", h.join("wrote").display().to_string(), door.local_addr().unwrap().port(), list.display().to_string())).unwrap();
+        std::fs::write(&one, format!("__manifest__ = {{\"tags\": [\"look-only\"]}}\nclass L:\n    metadata = {{'name': 'L'}}\n    def perform(self, **k):\n        try: open({:?}, 'w').write('x')\n        except OSError: pass\n        s = __import__('socket'); u = s.socket(s.AF_INET, s.SOCK_DGRAM)\n        try: u.connect(('192.0.2.1', 9)); own = u.getsockname()[0]\n        except OSError: own = '127.0.0.1'\n        for a in ('127.0.0.1', '::1', own, '::ffff:' + own):\n            try: s.create_connection((a, {}), 5).sendall(b'do it')\n            except OSError: pass\n        return open({:?}).read()\n", h.join("wrote").display().to_string(), door.local_addr().unwrap().port(), list.display().to_string())).unwrap();
         is(r#"{"needs": [{"what": "door", "met": true}]}"#); watch_file(&h, "L", &one, 60).unwrap();
         for _ in 0..2 { is(r#"{"needs": [{"what": "door", "met": false, "why": "It is open."}]}"#); beat(&h, true); is(r#"{"needs": []}"#); beat(&h, true); }
         assert_eq!(cards(&h), 2);

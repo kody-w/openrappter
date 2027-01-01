@@ -46,11 +46,14 @@ pub fn card(stems: &[crate::estate::Stem], readers: &[String], organizes: bool) 
     Need::new("feed-me", &words, opts).source("openrappter-feed").created(crate::jobs::now())
 }
 
+/// The gateway does it, so it has to be there, and the person has to let their questions go to it.
+fn can_organize(home: &Path) -> bool { !crate::gateway::careful(home) && crate::gateway::in_use(home) }
+
 /// Put the card up, once. Returns whether it did.
 pub fn offer(home: &Path, stems: &[crate::estate::Stem], readers: &[String]) -> bool {
     if crate::settings::get(home, "fed").is_some() { return false; }
     let _ = crate::settings::set(home, "fed", Some(json!(crate::jobs::now())));
-    crate::needs::NeedsQueue::new(Some(home.join("needs"))).add(&card(stems, readers, crate::gateway::on(home)));
+    crate::needs::NeedsQueue::new(Some(home.join("needs"))).add(&card(stems, readers, can_organize(home)));
     true
 }
 
@@ -59,7 +62,11 @@ pub fn offer_when_ready(home: std::path::PathBuf, ready: impl Fn() -> bool + Sen
     std::thread::spawn(move || {
         if crate::settings::get(&home, "fed").is_some() { return; }
         while !ready() { std::thread::sleep(std::time::Duration::from_secs(3)); }
-        offer(&home, &crate::estate::look(&home), &skill_readers(&crate::needs::home()));
+        let (stems, readers) = (crate::estate::look(&home), skill_readers(&crate::needs::home()));
+        // On a new computer the gateway is still on its way: the card waits for it a little, not for ever.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(180);
+        while !(stems.is_empty() && readers.is_empty()) && crate::gateway::on(&home) && !crate::gateway::careful(&home) && !can_organize(&home) && std::time::Instant::now() < until { std::thread::sleep(std::time::Duration::from_secs(3)); }
+        offer(&home, &stems, &readers);
     });
 }
 

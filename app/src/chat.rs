@@ -134,6 +134,8 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
     // The mind keeps nothing between two asks, like any Brainstem: the talk so far goes along.
     let before = crate::transcript::turns_before(talks.as_deref().unwrap_or(home), WINDOW, 20);
     let client = crate::mind::MindClient::with_timeout(mind, crate::synapse::LONGEST + std::time::Duration::from_secs(150)).here();
+    // Without what came with it (a file, the end of an answer read aloud) it could not be answered later.
+    let keep = || to.is_none() && note.is_none() && crate::later::keep(home, words);
     match client.chat_to(to, words.trim(), Some(WINDOW), &before, note) {
         Ok(r) => {
             if to.is_none() { crate::later::answered(home, words); }
@@ -162,10 +164,12 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
             json!({"ok": false, "fix": "signin", "sentence": if crate::brainstem::turned_down(home) { format!("{TURNED_DOWN} Nothing was done.") } else { "I'm not signed in yet, so I can't think. Nothing was done.".into() }}),
         // It has the question, but its answer did not come: some of the work may be done.
         Err(crate::mind::MindError::Unreachable(w)) if w.contains("timed out") => json!({"ok": false, "sentence": "This is taking very long, and I may still be working on it. Look before you ask for it again."}),
+        Err(crate::mind::MindError::BadStatus(503)) if keep() => json!({"ok": false, "sentence": crate::later::KEPT}),
+        Err(crate::mind::MindError::BadStatus(500..)) if keep() => json!({"ok": false, "sentence": format!("Something went wrong while I worked on it. {}", crate::later::TOO)}),
         Err(crate::mind::MindError::BadStatus(500..)) => json!({"ok": false, "sentence": "Something went wrong while I worked on it. Look what is done before you ask again."}),
         Err(crate::mind::MindError::Unreachable(_)) if crate::own_brainstem::words().is_some() => json!({"ok": false, "sentence": crate::own_brainstem::words()}),
         // It waits for the next AI that can (later.rs), and nobody has to ask again.
-        Err(_) if to.is_none() && crate::later::keep(home, words) => json!({"ok": false, "sentence": crate::later::KEPT}),
+        Err(_) if keep() => json!({"ok": false, "sentence": crate::later::KEPT}),
         Err(_) => json!({"ok": false, "fix": "again", "sentence": "I couldn't think just now, so nothing was done."}),
     }
 }

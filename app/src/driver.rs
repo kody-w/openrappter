@@ -229,8 +229,9 @@ impl Brainstems {
     fn ask_mind(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>], turn: bool, window: Option<&str>) -> Result<MindReply, CreatureFailure> {
         // Layers, if any are on, may add to the words, change the reply, or answer while the mind is not signed in.
         let home = crate::needs::home().join(".openrappter");
+        let late = std::cell::Cell::new(false);   // it has the question and may still be at it: then it is not asked twice
         // No mind reachable: answer without a model (still.rs), never a "find my mind" stop.
-        let still = |signed_in: bool| { let mut t = crate::still::answer_as(&home, message, clock_words(), signed_in); if turn && crate::still::unknown(&t) && crate::later::keep(&home, message) { t = crate::later::KEPT.into(); } Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t, agent_logs: String::new() }) };
+        let still = |signed_in: bool| { let mut t = crate::still::answer_as(&home, message, clock_words(), signed_in); if turn && !late.get() && crate::still::unknown(&t) && crate::later::theirs(&home, message).is_some_and(|m| crate::later::keep(&home, m)) { t = crate::later::KEPT.into(); } Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t, agent_logs: String::new() }) };
         // Private words never go to an outside helper: the door keeps them here (gate.py).
         let kept = self.helper().is_some() && crate::one_mind::private(message, &crate::brainstem::python()) && crate::one_mind::wake();
         if kept { *self.found.lock().unwrap() = Some(crate::mind::own_mind_url()); }
@@ -282,7 +283,8 @@ impl Brainstems {
             if let Some(b) = back { a = b; r = ask(&a); }
         }
         let r = r.map(|mut reply| { reply.text = crate::layers::after_reply(&home, message, &reply.text); reply });
-        if turn && r.is_ok() { crate::later::answered(&home, message); }
+        if turn && r.is_ok() { if let Some(m) = crate::later::theirs(&home, message) { crate::later::answered(&home, m); } }
+        late.set(matches!(&r, Err(MindError::Unreachable(w)) if w.contains("timed out")));
         // Practice: ask the offline path the same question, off to the side, changing nothing (shadow.rs).
         if let Ok(reply) = &r { let (h, m, t) = (home.clone(), message.to_string(), reply.text.clone()); std::thread::spawn(move || crate::shadow::record(&h, &m, &t)); }
         // Not signed in: answer with no model (downloaded layers first, then the saved-chat engine and the basics).
@@ -486,7 +488,7 @@ impl Driver {
                                             reply
                                         });
                                         // The saved talk keeps the person's own words, without the note to the mind about answer length.
-                                        let asked = message.split("\n\nAnswer in under").next().unwrap_or(&message).split(crate::creature::SCREEN_NOTE).next().unwrap_or(&message);
+                                        let asked = message.split(crate::creature::HOW_LONG).next().unwrap_or(&message).split(crate::creature::SCREEN_NOTE).next().unwrap_or(&message);
                                         if let Ok(reply) = &r { save_turn_from(&dir, reply.session_id.as_deref().or(session.as_deref()), asked, &reply.text, false, &reply.agent_logs); }
                                         let _ = b.send(CreatureEvent::Replied(id, r));
                                     });

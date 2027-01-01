@@ -118,3 +118,26 @@ pub fn run_known(cmd: &mut Command, limit: Duration, known: impl FnOnce(u32)) ->
         }
     }
 }
+
+/// Answer on a connection, and then end it for whoever asked. Closing it is not enough: a program that was started in the very moment the connection came in
+/// can hold it too (macOS opens a connection and keeps it from others in two steps), and the one who asked would wait for the end as long as that program runs.
+pub fn and_hang_up(s: std::net::TcpStream, answer: impl FnOnce(std::net::TcpStream)) {
+    let end = s.try_clone();
+    answer(s);
+    if let Ok(e) = end { let _ = e.shutdown(std::net::Shutdown::Write); }
+}
+
+#[cfg(test)]
+mod hang_up_tests {
+    use super::*;
+    #[test]
+    fn an_answer_ends_also_when_another_program_holds_the_connection() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut asks = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (s, _) = l.accept().unwrap(); let held = s.try_clone().unwrap();
+        and_hang_up(s, |mut s| s.write_all(b"here it is").unwrap());
+        asks.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut said = String::new(); asks.read_to_string(&mut said).expect("it ends"); assert_eq!(said, "here it is"); drop(held);
+    }
+}

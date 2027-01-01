@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 /// Our own, in the words by which a question finds them. `""`: the gateway has its own for it.
-const OURS: [(&str, &str); 25] = [
+const OURS: [(&str, &str); 26] = [
     ("calendar_agent.py", "What is on in their own calendar, whether they are free, and putting dates into it."),
     ("chance_agent.py", "Draw lots, teams, an order, dice, a coin or a number by real chance."),
     ("change_file_agent.py", "Change a Word, Excel, PowerPoint or text file they gave or that was made for them."),
@@ -13,6 +13,7 @@ const OURS: [(&str, &str); 25] = [
     ("file_away_agent.py", "Rename their files or move them into folders. They see the list first and say yes."),
     ("files_agent.py", ""),
     ("find_agent.py", "Find a fact, a figure or a thing of their own life or work in their own files: contracts, bills, letters, lists, notes, tables."),
+    ("this_computer_agent.py", "How much room there is on this computer's disk, and how full its battery is."),
     ("keep_an_eye_agent.py", "Keep an eye on something: an ability looks again and again by itself and tells them when something is wrong; what is being watched, and stopping it."),
     ("fill_form_agent.py", "Fill in a form of theirs, a PDF or a scan."),
     ("lead_agent.py", "Give a job to their other computers and bring the answers back."),

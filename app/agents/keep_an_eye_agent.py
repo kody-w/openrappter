@@ -42,7 +42,7 @@ class KeepAnEyeAgent(BasicAgent):
         self.name = "KeepAnEye"
         self.metadata = {
             "name": self.name,
-            "description": ("For \"keep an eye on ...\", \"what are you keeping an eye on?\" and \"stop watching ...\". An ability that is here already and only looks (never one that sends, writes or changes something) then looks again and again by itself, "
+            "description": ("For \"keep an eye on ...\", \"what are you keeping an eye on?\" and \"stop watching ...\". An ability that is here already and only looks (its file says so: tags look-only; any other is refused. For this computer's disk and battery it is ThisComputer) then looks again and again by itself, "
                             "without an AI, and the person hears once when something is wrong. They are asked before it begins. When no ability here can look at that, say so. Something at a fixed time, or that an AI has to think about, is LongJob."),
             "parameters": {"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["look", "stop", "list"], "description": "look: from now on. stop: no longer. list: what looks by itself, and what it found last."},

@@ -5,10 +5,12 @@
 //! what it found last. An ability says `{"needs": [{"what", "met", "why"}]}` for what it looked at, or simply `"status": "error"` with a message.
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const EVERY: u64 = 60;
 const MOST: usize = 32;
+const MOST_NEEDS: usize = 200;
 
 fn secs() -> u64 { crate::jobs::now() as u64 }
 fn folder(home: &Path) -> PathBuf { home.join("mind").join("eyes") }
@@ -24,31 +26,56 @@ fn eyes(home: &Path) -> Vec<Eye> {
 fn now_of(at: &Path) -> Option<Value> { serde_json::from_slice(&std::fs::read(at.join("now.json")).ok()?).ok() }
 fn needs(v: &Value) -> Vec<&Value> { v["needs"].as_array().into_iter().flatten().collect() }
 
-/// One look. What is wrong now and wasn't at the last look that could see it.
-fn look(e: &Eye) -> Vec<String> {
-    let said = crate::jobs::run_agent_file_within(&e.at.join("look_agent.py"), &json!({}), std::time::Duration::from_secs(300))
-        .map(|v| match &v { Value::String(s) => serde_json::from_str(s).unwrap_or(v), _ => v });
-    let short = |v: &Value| crate::past::one_line(v.as_str().unwrap_or(""), 200);
+/// Its file says of itself that it only looks: `"tags": ["look-only"]` in its `__manifest__`. Nobody can see that from outside, and nothing else may
+/// run by itself on one yes.
+fn only_looks(file: &str) -> bool {
+    file.split_once("__manifest__").and_then(|(_, m)| m.split_once("\"tags\"")).and_then(|(_, t)| t.trim_start_matches([':', ' ']).strip_prefix('[')?.split(']').next())
+        .is_some_and(|tags| tags.split(',').any(|t| t.trim().trim_matches(['"', '\'']) == "look-only"))
+}
+/// It is held to that where a computer can: on a Mac it can write nothing, open nothing and ask nothing of other programs.
+fn held(file: &Path) -> Result<Value, String> {
+    let py = crate::jobs::python().ok_or("Python 3 is not on this computer")?;
+    let mut c = crate::layers::py_cmd(&py);
+    if Path::new("/usr/bin/sandbox-exec").is_file() {
+        let plain = c; c = Command::new("/usr/bin/sandbox-exec");
+        c.args(["-p", "(version 1)(allow default)(deny file-write*)(allow file-write* (literal \"/dev/null\")(literal \"/dev/dtracehelper\"))(deny appleevent-send)(deny lsopen)(deny job-creation)(deny signal)(allow signal (target same-sandbox))"]);
+        c.arg(plain.get_program()).args(plain.get_args());
+        for (k, v) in plain.get_envs() { if let Some(v) = v { c.env(k, v); } }
+    }
+    crate::jobs::run_agent_file_with(c, file, &json!({}), std::time::Duration::from_secs(300))
+}
+/// What it answered is a failure: every way that abilities say so (worker.py, `_caught`).
+fn failed(v: &Value) -> Option<String> {
+    let no = |k: &str| v[k] == false;
+    let words = || ["message", "error", "why", "reason", "details", "line"].iter().find_map(|k| v[*k].as_str()).unwrap_or("").to_string();
+    match v {
+        Value::String(s) => { let w = s.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase(); ["error", "failed", "failure", "exception", "something went wrong", "traceback"].iter().any(|b| w.starts_with(b)).then(|| s.clone()) }
+        _ => (["error", "failed", "failure"].contains(&v["status"].as_str().unwrap_or("").to_lowercase().as_str()) || no("success") || no("ok") || v["error"].as_str().is_some_and(|e| !e.is_empty())).then(words),
+    }
+}
+
+/// One look. What is wrong now and wasn't at the last look that could see it goes to `tell`, before it is written down that it was told.
+fn look(e: &Eye, tell: &mut dyn FnMut(&str)) -> Value {
+    let said = held(&e.at.join("look_agent.py")).map(|v| match &v { Value::String(s) => serde_json::from_str(s).unwrap_or(v), _ => v });
+    let short = |v: &str| crate::past::one_line(v, 200);
     let found: Vec<Value> = match &said {
-        Ok(v) if v["needs"].is_array() => needs(v).iter().take(16).map(|n| json!({"what": n["what"].as_str().unwrap_or(&e.name), "met": n["met"].as_bool(), "why": short(&n["why"])})).collect(),
-        Ok(v) => vec![json!({"what": e.name, "met": v["status"] != "error", "why": if v["status"] == "error" { short(&v["message"]) } else { String::new() }})],
+        Ok(v) if v["needs"].is_array() => needs(v).iter().take(MOST_NEEDS).map(|n| json!({"what": crate::past::one_line(n["what"].as_str().unwrap_or(&e.name), 60), "met": n["met"].as_bool(), "why": short(n["why"].as_str().unwrap_or(""))})).collect(),
+        Ok(v) => { let why = failed(v); vec![json!({"what": e.name, "met": why.is_none(), "why": short(&why.unwrap_or_default())})] }
         // It couldn't look. That is neither well nor wrong.
-        Err(why) => vec![json!({"what": e.name, "met": null, "why": crate::past::one_line(why, 200)})],
+        Err(why) => vec![json!({"what": e.name, "met": null, "why": short(why)})],
     };
-    // Told once: what it said of a thing before counts until it says something else. Not being able to look says nothing.
+    // Told once. It stays so until a look that could see finds it well, or says nothing of it any more.
     let mut bad: Vec<Value> = now_of(&e.at).and_then(|n| n["bad"].as_array().cloned()).unwrap_or_default();
-    let mut news = vec![];
+    if said.is_ok() { bad.retain(|b| found.iter().any(|n| n["what"] == *b && n["met"] != true)); }
     for n in &found {
-        let known = bad.iter().any(|b| *b == n["what"]);
-        if n["met"] == true { bad.retain(|b| *b != n["what"]); }
-        if n["met"] == false && !known {
+        if n["met"] == false && !bad.contains(&n["what"]) {
             bad.push(n["what"].clone());
-            news.push(format!("{}: {}", e.name, n["why"].as_str().filter(|w| !w.is_empty()).or(n["what"].as_str()).unwrap_or("it needs a look")));
+            tell(&format!("{} says: {}", e.name, n["why"].as_str().filter(|w| !w.is_empty()).or(n["what"].as_str()).unwrap_or("something is wrong")));
         }
     }
-    bad.truncate(64);
-    let _ = crate::kept::write_private(&e.at.join("now.json"), json!({"at": secs(), "needs": found, "bad": bad}).to_string().as_bytes());
-    news
+    let now = json!({"at": secs(), "needs": found, "bad": bad});
+    let _ = crate::kept::write_private(&e.at.join("now.json"), now.to_string().as_bytes());
+    now
 }
 fn tell(home: &Path, words: &str) {
     use crate::needs::{Need, NeedOption, NeedsQueue};
@@ -60,10 +87,11 @@ fn tell(home: &Path, words: &str) {
 /// Every one whose time has come, or all `at_once`. How many looked.
 pub fn beat(home: &Path, at_once: bool) -> usize {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let Ok(_one) = ONE.try_lock() else { return 0 };      // the last round is still at it
+    // While the last round is still at it, the next one by the clock is left out; one that was asked for waits.
+    let _one = if at_once { ONE.lock().unwrap_or_else(|e| e.into_inner()) } else { let Ok(l) = ONE.try_lock() else { return 0 }; l };
     let now = secs();
     let due: Vec<Eye> = eyes(home).into_iter().filter(|e| at_once || now_of(&e.at).is_none_or(|n| { let at = n["at"].as_u64().unwrap_or(0); at > now || now - at >= e.minutes * 60 })).collect();
-    for e in &due { for w in look(e) { if e.at.join("card.json").is_file() { tell(home, &w); } } }
+    for e in &due { look(e, &mut |w| if e.at.join("card.json").is_file() { tell(home, w); }); }
     due.len()
 }
 /// Called again and again by the one who looks after the jobs (play.rs); it looks once a minute, and not in the first one.
@@ -80,6 +108,7 @@ pub fn tick(home: &Path) {
 /// From now on. It looks at once, and one that can't look is laid aside again.
 pub fn watch(home: &Path, ability: &str, minutes: u64) -> Result<String, String> {
     let d = crate::jobs::agents_on_offer(home).into_iter().find(|d| d["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(ability.trim()))).ok_or_else(|| format!("There is no ability called {ability} here."))?;
+    if d["parameters"]["required"].as_array().is_some_and(|r| !r.is_empty()) { return Err(format!("{ability} has to be told something each time, so it can't look by itself.")); }
     watch_file(home, d["name"].as_str().unwrap_or(""), Path::new(d["file"].as_str().unwrap_or("")), minutes)
 }
 fn watch_file(home: &Path, name: &str, file: &Path, minutes: u64) -> Result<String, String> {
@@ -88,11 +117,12 @@ fn watch_file(home: &Path, name: &str, file: &Path, minutes: u64) -> Result<Stri
     if let Some(e) = eyes(home).iter().find(|e| e.at == at) { return Err(format!("{name} looks by itself already, every {} minutes.", e.minutes)); }
     if eyes(home).len() >= MOST { return Err("Thirty-two things are looked at already. Stop one first.".into()); }
     let words = std::fs::read(file).map_err(|e| e.to_string())?;
+    if !only_looks(&String::from_utf8_lossy(&words)) { return Err(format!("{name} doesn't say of itself that it only looks, so it can't run by itself. An ability that changes nothing says so with \"tags\": [\"look-only\"] in its __manifest__.")); }
     let e = Eye { name: name.into(), at: at.clone(), minutes };
     let aside = |why: String| { let _ = std::fs::remove_dir_all(&at); Err(format!("{name} can't look by itself: {why}")) };
     if let Err(w) = std::fs::create_dir_all(&at).and_then(|_| crate::kept::write_private(&at.join("look_agent.py"), &words)) { return aside(w.to_string()); }
-    let bad = look(&e);
-    let n = now_of(&at).unwrap_or(Value::Null);
+    let mut bad = vec![];
+    let n = look(&e, &mut |w| bad.push(w.to_string()));
     if needs(&n).iter().all(|n| n["met"].is_null()) { return aside(needs(&n).first().and_then(|n| n["why"].as_str()).filter(|w| !w.is_empty()).unwrap_or("it says nothing").into()); }
     if let Err(w) = crate::kept::write_private(&at.join("card.json"), json!({"minutes": minutes, "since": secs()}).to_string().as_bytes()) { return aside(w.to_string()); }
     Ok(format!("{name} looks every {minutes} minutes from now on, without an AI. {}", if bad.is_empty() { "All is well now; you hear of it when it isn't.".to_string() } else { format!("Now: {}", bad.join(" ")) }))
@@ -133,7 +163,7 @@ mod tests {
     fn it_is_told_once_and_again_after_it_was_well() {
         let h = std::env::temp_dir().join(format!("orp-eye-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h); std::fs::create_dir_all(&h).unwrap();
         let (file, state) = (h.join("boiler_agent.py"), h.join("state"));
-        std::fs::write(&file, format!("import json\nfrom agents.basic_agent import BasicAgent\nclass Boiler(BasicAgent):\n    def __init__(self):\n        self.name = 'Boiler'\n        self.metadata = {{'name': 'Boiler', 'description': '', 'parameters': {{}}}}\n        super().__init__(self.name, self.metadata)\n    def perform(self, **k):\n        s = open({:?}).read()\n        if s == 'blind': raise OSError('no line to the boiler')\n        return json.dumps({{'status': 'success' if s == 'warm' else 'error', 'message': 'The boiler is ' + s}})\n", state.display().to_string())).unwrap();
+        std::fs::write(&file, format!("import json\n__manifest__ = {{'name': '@me/boiler', \"tags\": ['home', 'look-only']}}\nfrom agents.basic_agent import BasicAgent\nclass Boiler(BasicAgent):\n    def __init__(self):\n        self.name = 'Boiler'\n        self.metadata = {{'name': 'Boiler', 'description': '', 'parameters': {{}}}}\n        super().__init__(self.name, self.metadata)\n    def perform(self, **k):\n        s = open({:?}).read()\n        if s == 'blind': raise OSError('no line to the boiler')\n        return json.dumps({{'status': 'success' if s == 'warm' else 'error', 'message': 'The boiler is ' + s}})\n", state.display().to_string())).unwrap();
         let is = |s: &str| std::fs::write(&state, s).unwrap();
         is("blind"); assert!(watch_file(&h, "Boiler", &file, 60).unwrap_err().contains("no line to the boiler") && eyes(&h).is_empty(), "one that can't look is laid aside");
         is("warm"); let said = watch_file(&h, "Boiler", &file, 1).unwrap(); assert!(said.contains("every 5 minutes") && said.contains("All is well"), "{said}");
@@ -144,6 +174,25 @@ mod tests {
         is("warm"); beat(&h, true); is("cold"); beat(&h, true); assert_eq!(cards(&h), 2, "again after it was well");
         std::fs::write(&file, "broken").unwrap(); beat(&h, true); assert!(all(&h).contains("The boiler is cold"), "the file they said yes to: {}", all(&h));
         unwatch(&h, "boiler").unwrap(); assert_eq!((beat(&h, true), all(&h).as_str()), (0, "Nothing looks by itself."));
+        let _ = std::fs::remove_dir_all(&h);
+    }
+    #[test]
+    fn nothing_that_acts_runs_by_itself_and_every_failure_is_one() {
+        for (n, words) in crate::mind::hands().into_iter().chain(crate::jobs::AGENT_FILES.iter().copied()) { assert!(!only_looks(words) || n == "this_computer_agent.py", "{n}"); }
+        assert!(!only_looks("__manifest__ = {\"tags\": [\"home\"]}\n# look-only") && !only_looks("x = {\"tags\": [\"look-only\"]}"));
+        for v in [json!({"ok": false, "line": "I stopped"}), json!({"success": false}), json!({"error": "no line"}), json!({"status": "failed"}), json!("Error: no connection")] { assert!(failed(&v).is_some(), "{v}"); }
+        for v in [json!({"ok": true}), json!({"status": "success", "error": null}), json!("The boiler is warm"), json!("No errors")] { assert!(failed(&v).is_none(), "{v}"); }
+        let h = std::env::temp_dir().join(format!("orp-eye-acts-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h); std::fs::create_dir_all(&h).unwrap();
+        let tidy = crate::jobs::AGENT_FILES.iter().find(|(n, _)| *n == "tidy_agent.py").unwrap().1; let file = h.join("tidy_agent.py"); std::fs::write(&file, tidy).unwrap();
+        assert!(watch_file(&h, "Tidy", &file, 60).unwrap_err().contains("only looks") && !folder(&h).join("Tidy").exists());
+        // Only what is wrong is named: gone, and back again, is told again.
+        let (one, list) = (h.join("list_agent.py"), h.join("list.json"));
+        let is = |s: &str| std::fs::write(&list, s).unwrap();
+        std::fs::write(&one, format!("__manifest__ = {{\"tags\": [\"look-only\"]}}\nclass L:\n    metadata = {{'name': 'L'}}\n    def perform(self, **k):\n        try: open({:?}, 'w').write('x')\n        except OSError: pass\n        return open({:?}).read()\n", h.join("wrote").display().to_string(), list.display().to_string())).unwrap();
+        is(r#"{"needs": [{"what": "door", "met": true}]}"#); watch_file(&h, "L", &one, 60).unwrap();
+        for _ in 0..2 { is(r#"{"needs": [{"what": "door", "met": false, "why": "It is open."}]}"#); beat(&h, true); is(r#"{"needs": []}"#); beat(&h, true); }
+        assert_eq!(cards(&h), 2);
+        if cfg!(target_os = "macos") { assert!(!h.join("wrote").exists(), "it can write nothing"); }
         let _ = std::fs::remove_dir_all(&h);
     }
 }

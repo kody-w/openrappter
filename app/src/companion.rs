@@ -14,7 +14,7 @@ pub enum Turn {
 /// `message` is what the creature would send; the person's own words are the part before the note on answer length.
 pub fn before_ask(home: &Path, message: &str) -> Turn {
     // Which line is spoken of here, for the "it" of the next words: only its mark, never its words. A thank you changes nothing.
-    let asked = message.split("\n\nAnswer in under").next().unwrap_or(message);
+    let asked = message.split(crate::creature::HOW_LONG).next().unwrap_or(message);
     let (book, mut line) = (FactBook::for_this_mind(home), None);
     let file = book.path.with_extension("it");
     let it = std::fs::read_to_string(&file).ok().and_then(|m| book.facts().into_iter().rfind(|f| crate::bring::mark(f) == m));
@@ -45,7 +45,7 @@ fn only_polite(asked: &str) -> bool {
     low.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).all(|w| ["thanks", "thank", "you", "ok", "okay", "great", "good", "nice", "cool", "perfect", "hm", "hmm", "wait", "oh", "sorry"].contains(&w))
 }
 fn turn(home: &Path, message: &str, it: Option<&str>, line: &mut Option<String>) -> Turn {
-    let asked = message.split("\n\nAnswer in under").next().unwrap_or(message);
+    let asked = message.split(crate::creature::HOW_LONG).next().unwrap_or(message);
     if let Some(key) = asked.strip_prefix("continue saved chat: ") {
         return match crate::onboard::take_handoff(home, key) {
             Some((note, provider)) => {

@@ -101,6 +101,9 @@ pub fn answer_as(home: &Path, asked: &str, now: (&str, &str), signed_in: bool) -
     answer_offline(home, asked, now, signed_in)
 }
 
+/// Nothing was known: the question may be kept for when somebody can think again (later.rs).
+pub fn unknown(said: &str) -> bool { said.starts_with("I can't think right now, and I haven't answered this before") }
+
 /// The basics, past answers and reflexes: everything the offline path has except running a saved app.
 /// `skip_said`: a reply never to replay (the shadow run passes the model's fresh answer, so it can't copy it).
 pub fn answer_without_engine(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>) -> String {

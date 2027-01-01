@@ -11,7 +11,7 @@ import type { BasicAgent } from '../agents/BasicAgent.js';
 import { bodyDir, layBody } from '../agents/body.js';
 import { takeInPython } from '../agents/python.js';
 import { answer, listOpen, prune } from '../needs/index.js';
-import { switchAuto } from '../needs/stand-in.js';
+import { permitted, switchAuto } from '../needs/stand-in.js';
 import { renew } from './renew.js';
 
 let home: string, rapp: string, server: Server, repo: Record<string, string>, sent: Record<string, string>, asked: string[], agents: Map<string, BasicAgent>, down: boolean, built: string, green: string | undefined, meanwhile: (() => void) | undefined;
@@ -191,8 +191,9 @@ it('nothing is looked for where the owner keeps new things out, or in a copy run
 
 it('no stand-in says yes, auto-approve neither, and no other program that runs the file', async () => {
   publish({ 'greet_agent.py': agent('Greet', 'two') });
-  await switchAuto('on', { always: true }); await look(START);
-  const [card] = await listOpen(); expect(card.source).toBe('renew');
+  if (process.platform !== 'win32') await switchAuto('on', { always: true }); // On Windows it stays off where nobody can tell that only the owner reaches it, as on the test machines.
+  await look(START);
+  const [card] = await listOpen(); expect(card.source).toBe('renew'); expect(permitted(card, 1, true, undefined, { until: null, tasks: true })).toBe(false); expect(permitted({ ...card, class: 'update' }, 1, true, undefined, { until: null, tasks: true })).toBe(true);
   await answer(card.id, 1, 'somebody', undefined, true); await look(START + 60_000); expect(await next('Greet')).toBe('one');
   expect((await listOpen()).map(c => c.id)).toEqual([`${card.id}-yours`]); // It is asked again, of the owner.
   const other = async (args: string) => (await promisify(execFile)(process.platform === 'win32' ? 'python' : 'python3', ['-c', `import sys; sys.path.insert(0, sys.argv[1]); from renew_agent import RenewAgent as R; print(R().perform(${args}))`, bodyDir(rapp)],

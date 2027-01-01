@@ -52,3 +52,4 @@ cmd /c 'openrappter gateway stop 2>&1' | Out-Host
 $said = (cmd /c 'openrappter gateway status 2>&1') -join "`n"
 Check ($said -match 'does not run') 'it stops when told'
 Write-Host 'PASS: installed on a fresh Windows machine and used from a new window'
+exit 0 # Otherwise the last program's code counts: status says with its own that nothing runs.

@@ -1053,3 +1053,10 @@ fn its_own_hands_are_those_of_this_version() {
     assert_eq!(std::fs::read_to_string(r.from.join("agents/shelf_agent.py")).unwrap(), "old = 1\n", "theirs is only read");
     again.stop();
 }
+#[test]
+fn what_acts_for_good_asks_first_and_the_ai_they_chose_goes_on() {
+    for t in ["asks_first_test.py", "same_ai_test.py"] {
+        let o = std::process::Command::new(PY).arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(t)).output().unwrap();
+        assert!(o.status.success(), "{t}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    }
+}

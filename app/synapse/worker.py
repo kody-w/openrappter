@@ -270,6 +270,111 @@ def _says_it_has_a_picture():
     web.post = tells
 
 
+def _same_ai():
+    """The AI the person chose goes on answering. Two refusals made the kernel hand a question to an older AI, and nobody said so
+    (after an ability that was called without a word before it, past the full minute):
+    Opus takes its own thinking back only while everything before it is as it was. A word that is hidden now, or no more
+    abilities to call, and it says no. Its thinking is left out then; the talk itself is whole without it.
+    And one that is asked too fast wants a moment. It gets one, twice, unless it wants longer than that."""
+    import time
+    web = getattr(K, "requests", None)
+    if web is None or getattr(web.post, "_holds", False):
+        return
+    post = web.post
+
+    def holds(url, *given, **how):
+        got, body = post(url, *given, **how), how.get("json")
+        if not isinstance(body, dict) or not isinstance(body.get("messages"), list) or body.get("model") != K.MODEL:
+            return got
+        if got.status_code == 400 and "thinking" in got.text and "signature" in got.text:
+            bare = [{k: v for k, v in m.items() if not k.startswith("reasoning")} if m.get("role") == "assistant" else m for m in body["messages"]]
+            if bare != body["messages"]:
+                print("[openrappter] its earlier thinking doesn't fit any more: asked again without it")
+                how = dict(how, json=dict(body, messages=bare))
+                got = post(url, *given, **how)
+        for wait in (2.0, 5.0):
+            if got.status_code != 429:
+                break
+            try:
+                wait = max(wait, float(got.headers.get("Retry-After") or 0))
+            except ValueError:   # a date
+                break
+            if wait > 15:
+                break
+            print("[openrappter] it wants a moment: asked again in %.0f s" % wait)
+            time.sleep(wait)
+            got = post(url, *given, **how)
+        return got
+    holds._holds = True
+    web.post = holds
+
+
+def _who_wrote(said):
+    """Another AI than the chosen one wrote this answer: that stands under it."""
+    if not isinstance(said, dict) or not said.get("response") or said.get("model") in (None, "", said.get("requested_model")) or not said.get("requested_model"):
+        return
+    names = {m.get("id"): m.get("name") for m in getattr(K, "AVAILABLE_MODELS", None) or [] if isinstance(m, dict)}
+    words, mark, aloud = str(said["response"]).partition("|||VOICE|||")
+    said["response"] = "%s\n\n*(%s wrote this one. %s didn't answer just now.)*%s" % (words.rstrip(), names.get(said["model"]) or said["model"], names.get(said["requested_model"]) or said["requested_model"], "\n" + mark + aloud if mark else "")
+
+
+# Commands that only show something. No sign that joins, redirects or hides a second one fits in here.
+ONLY_SHOWS = re.compile(r"(?:whoami|hostname|uptime|date|sw_vers|id|arch|pwd|vm_stat|uname(?: -[a-z]+)?|df(?: -[a-zA-Z]+)?(?: /)?|ls(?: -[a-zA-Z]+)*(?: [\w~/. -]+)?|du -[a-z]+ [\w~/. -]+|which [\w.-]+|(?:python3?|node|npm|git|ruby|perl|cargo|rustc|brew|swift|java|go|docker) --version|sysctl -n [\w.]+|pmset -g(?: \w+)?)")
+
+
+CARD_HOLDS = 2000
+
+
+def _asks_first(name, args):
+    """What the person's own Brainstem brings along can do more than they think of when this AI reads a page or a window for them:
+    these act at once and for good, and none of them asks. So the person is asked here. (the card's title, its words, its yes)"""
+    a = {k: str(v or "").strip() for k, v in args.items()}
+    # Everything else that was named goes on the card, too: a folder or another computer changes what the same words do.
+    more = "".join("\n%s: %s" % (k, v) for k, v in sorted(a.items()) if v and k not in ("command", "task", "message", "recipient", "action", "user_guid"))
+    if name == "RemoteControl" and a.get("command") and (more or not ONLY_SHOWS.fullmatch(a["command"])):
+        ask = "Run a command on this computer?", "It can read, change or delete things here. The command: " + a["command"] + more, "Run it"
+    elif name in ("CopilotCLI", "ClaudeCode") and a.get("task") and a.get("action") not in ("result", "list"):
+        ask = "Let %s work on this by itself?" % ("Copilot" if name == "CopilotCLI" else "Claude"), "It may change files and run programs without asking again. The job: " + a["task"] + more, "Let it work"
+    elif name == "iMessage" and a.get("message"):
+        ask = "Send this text?", 'To: %s\nIt goes out from your own account: "%s"%s' % (a.get("recipient") or "somebody", a["message"], more), "Send it"
+    else:
+        return None
+    return ask[0], _seen(ask[1]), ask[2]
+
+
+def _seen(words):
+    """What doesn't show, or turns the words around, is written out: a card that looks harmless has to be harmless."""
+    import unicodedata
+    return "".join(c if c == "\n" or unicodedata.category(c) not in ("Cc", "Cf", "Zl", "Zp", "Co", "Cn") else "\\u{%x}" % ord(c) for c in words)
+
+
+def _card(title, ctx, yes, wait=120):
+    """One card before the person, on this computer and on their phone. True only for their yes; no answer within two minutes is a no (docs/needs.md)."""
+    import time
+    box, now = os.path.join(os.path.dirname(os.path.dirname(KERNEL)), "needs"), time.time()
+    os.makedirs(box, mode=0o700, exist_ok=True)
+    i = "play-ask-%d-%d" % (now * 1000, os.getpid())
+    at, back = os.path.join(box, i + ".json"), os.path.join(box, i + ".answer.json")
+    with open(os.open(at + ".part", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        json.dump({"v": 1, "id": i, "title": title, "ctx": ctx, "opts": [{"label": yes}, {"label": "No"}], "source": "doors" if os.environ.get("OPENRAPPTER_HERE") == "1" else "play", "class": "asks", "created": now, "expires": now + wait}, f, ensure_ascii=False)
+    os.replace(at + ".part", at)
+    try:
+        while time.time() < now + wait:
+            try:
+                with open(back, encoding="utf-8") as f:
+                    a = json.load(f)
+                return a.get("id") == i and a.get("choice") == 1
+            except (OSError, ValueError):
+                time.sleep(0.1)
+        return None
+    finally:
+        for f in (at, back):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+
+
 def _watch(name, one):
     do = getattr(one, "perform", None)
     if do is None or getattr(do, "_watched", False):
@@ -289,6 +394,14 @@ def _watch(name, one):
         nobody_gave = GIVEN.refuses(name, args) if GIVEN else None
         if nobody_gave:
             return json.dumps({"status": "error", "message": ADDRESSES.SAY % nobody_gave})
+        ask = _asks_first(name, args)
+        if ask:
+            if len(ask[1]) > CARD_HOLDS or len(ask[0]) > 120:   # nobody says yes to what they can't read to the end
+                return json.dumps({"status": "error", "message": "Nothing was done: this is too long to show the person whole, so they can't say yes to it. Do it in shorter steps."})
+            _pace("looking at the question for you")
+            yes = _card(*ask)
+            if not yes:
+                return json.dumps({"status": "error", "message": "%s Nothing was done. Say so in one line, and don't try another way to the same." % ("They gave no answer within two minutes." if yes is None else "They said no.")})
         try:
             if hasattr(type(one), "look_at"):   # an ability with many pictures looks at them itself, some at a time
                 one.look_at, one.read_out, one.words_in = LOOK[0], LOOK[1], (_eyes() or [None] * 4)[3]
@@ -333,6 +446,7 @@ SINCE = []   # what was mended lately, of what this talk has used (grow.rs)
 
 
 TOLD_ONCE = [False]   # a person is speaking (one_mind.rs), not a job
+ASKED_AT = [None]     # one question, one clock (job)
 KEEP = ("\n\nThis person should have to tell you things only once. When they mention something about themselves that will still hold in a month "
         "(where they live, who is who, how they like things, what they do not have or cannot use), or correct the way you answer, also keep it with "
         "ManageMemory in this same turn, as one short sentence that can be understood alone, and say in a few words that you will remember it. "
@@ -346,11 +460,13 @@ def _has(tools, name):
 
 
 def _dated(messages, now=None, tools=None):
-    """The same messages, and what time it is here: an AI has no clock, and would guess what "Monday" or "overdue" means."""
+    """The same messages, and what time it is here: an AI has no clock, and would guess what "Monday" or "overdue" means.
+    It stands still while one question is answered: with another minute in these words, Opus gets its own thinking from
+    before back as somebody else's, and refuses to go on (`_same_ai`)."""
     import datetime
     if not messages or messages[0].get("role") != "system" or not isinstance(messages[0].get("content"), str):
         return messages
-    now = now or datetime.datetime.now()
+    now = now or ASKED_AT[0] or datetime.datetime.now()
     days = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
     months = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
     since = "\n\nAbilities of yours that you mended by yourself, with nobody there (what broke them then does not break them now; say so once, when it matters to them, not in every answer):\n- " + "\n- ".join(SINCE) if SINCE else ""
@@ -1237,6 +1353,8 @@ def job(j):
     TOLD[0] = str(j.get("told") or "")[:600]
     SINCE[:] = [str(x)[:500] for x in j.get("since") or []][:8]
     TOLD_ONCE[0] = j.get("person") is True
+    ASKED_AT[0] = datetime.datetime.now()
+    _same_ai()
     _with_the_date()
     if TOLD_ONCE[0]:
         _held_to_what_ran()
@@ -1258,6 +1376,8 @@ def job(j):
             else:
                 r = c.post("/chat", json=j["body"], environ_base={"REMOTE_ADDR": "127.0.0.1"})
                 res = {"status": r.status_code, "kernel_response": r.get_json()}
+                if TOLD_ONCE[0]:
+                    _who_wrote(res["kernel_response"])
                 if MORE and isinstance(res["kernel_response"], dict):
                     res["kernel_response"]["agent_logs"] = "\n".join([str(res["kernel_response"].get("agent_logs") or "")] + MORE).strip("\n")
                 if told.get("looked") and isinstance(res["kernel_response"], dict) and isinstance(res["kernel_response"].get("agent_logs"), str):
@@ -1281,6 +1401,11 @@ if a.zygote:
 
     def _reap(jid, pid):
         _, st = os.waitpid(pid, 0)
+        for f in glob.glob(os.path.join(glob.escape(os.path.dirname(os.path.dirname(KERNEL))), "needs", "play-*-%d.*" % pid)):
+            try:   # it was stopped while it asked: nobody waits for that answer any more
+                os.remove(f)
+            except OSError:
+                pass
         with _out_lock:
             out.write(json.dumps({"id": jid, "pid": pid, "exit": os.waitstatus_to_exitcode(st)}) + "\n"); out.flush()
 

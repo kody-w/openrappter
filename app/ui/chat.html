@@ -159,6 +159,7 @@ button.nest:focus-visible { outline: 2px solid var(--focus); outline-offset: 10p
 .box.letter p { white-space: pre-wrap; }
 .box.letter { margin-top: 10px; align-self: stretch; } .box.letter p { font-size: 15px; overflow-wrap: anywhere; }
 .box .preview { color: var(--muted); font-size: 14px; }
+.asks .whole-why { max-height: 34vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .box.asks { border-color: var(--asks); box-shadow: inset 4px 0 0 var(--asks); }
 #askMore { display: block; margin-top: 8px; color: var(--muted); font-size: 12.5px; } #askMore:empty { display: none; }
 .box.wrong { box-shadow: inset 4px 0 0 var(--asks); }
@@ -1408,7 +1409,7 @@ body.dragging #drop { display: grid; }
     var more = n.more ? (n.more === 1 ? "One more question" : n.more + " more questions") + " after this one." : "", same = JSON.stringify([n.id, n.line, n.why, n.options]);
     if (same === drawnAsk) { $("askMore").textContent = more; return; }
     drawnAsk = same;
-    var b = el("div", { cls: "box asks", style: "margin-bottom:10px" }, [el("h3", { text: hidePaths(n.line) }), n.why ? el("p", { cls: "preview", text: clip(hidePaths(n.why), 5, 420) }) : null,
+    var b = el("div", { cls: "box asks", style: "margin-bottom:10px" }, [el("h3", { text: n.line }), n.why ? el("p", { cls: "preview whole-why", tabindex: "0", text: n.why }) : null,   // whole, and with its places: they say yes to what stands here
       el("div", { cls: "row" }, (n.options || []).map(function (o, i) { return btn(o, function () {
         if (performance.now() - cardCame.at < 500) return;
         // One press, one answer. A card that stays after it, as while they sign in on GitHub, can be pressed again.

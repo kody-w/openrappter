@@ -433,6 +433,7 @@ pub fn tend(door: &Arc<Door>) {
             let Some(d) = door.upgrade().filter(|d| !d.is_stopped()) else { return };
             // Jobs whose time has come (clock.rs).
             if looked.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) { looked = Some(std::time::Instant::now()); if !crate::clock::all(d.home()).is_empty() { crate::clock::tick(d.home(), &crate::clock::now()); } }
+            crate::eye::tick(d.home());   // what looks by itself, without an AI
             at_work.retain(|_, t| !t.is_finished());
             for p in all(d.home()).into_iter().filter(Play::live) {
                 let (d, id) = (Arc::clone(&d), p.id.clone());

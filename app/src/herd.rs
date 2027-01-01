@@ -147,8 +147,9 @@ pub fn place_of(home: &Path, id: &str, file: &str) -> Option<PathBuf> {
     places(home, id).iter().find_map(|d| crate::shelves::list(d).into_iter().find(|a| a.file == file).map(|a| match a.shelf { Some(s) => d.join(s).join(&a.file), None => d.join(&a.file) }))
 }
 /// What comes with every dino, in the words of somebody who never saw a program from inside, the most wanted first.
-const SAID: [(&str, &str, &str); 27] = [
+const SAID: [(&str, &str, &str); 28] = [
     ("find", "Find It in Your Files", "Looks for what you ask in your own files, and says what stands there. Asks you once."),
+    ("keep_an_eye", "Keep an Eye on It", "Something I can look at, I look at again and again by myself. You hear when it is wrong."),
     ("read_file", "Read a File", "A PDF, a photo, a Word or Excel file, a mail or a recording."), ("make_file", "Make a File", "Word, Excel, PDF or slides, from what we wrote."),
     ("change_file", "Change a File", "Corrects or fills in a file of yours. You say whether it takes the place of the old one."), ("draft_mail", "Write a Mail", "You read it here and send it yourself."),
     ("fill_form", "Fill In a Form", "From what I know about you. You look at it first."), ("calendar", "Your Week", "What is on it, and dates from a letter into your calendar."),

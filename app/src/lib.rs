@@ -14,6 +14,7 @@ pub mod minds;
 pub mod own_brainstem;
 pub mod transcript;
 pub mod needs;
+pub mod eye;
 pub mod frame;
 pub mod ui_page;
 pub mod chat;

@@ -30,6 +30,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
     // The signed-in Brainstem is one optional mind: used only when asked for. Otherwise jobs wait for any mind.
     let use_brainstem = args.iter().any(|a| a == "--brainstem") || std::env::var("OPENRAPPTER_MIND").map(|s| !s.is_empty()).unwrap_or(false);
     let brain = mind();
+    if let Some(code) = crate::eye::cli(&home, args) { return Some(code); }
     if let Some(code) = crate::call::cli(&home, args) { return Some(code); }
     if let Some(code) = crate::record::cli(&home, args) { return Some(code); }
     if let Some(code) = crate::kept::cli(&home, args) { return Some(code); }

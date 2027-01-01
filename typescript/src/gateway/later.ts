@@ -115,15 +115,22 @@ const wait = (one: Asked) => {
  * here, and whoever draws the card on this screen puts them on it (`told_here` in app/src/needs.rs, `raptr needs`).
  */
 async function noteOnce(id: string, asked: string, said: string, came: 'Done' | 'That did not work' | 'One more step') {
-  const dir = join(process.env.OPENRAPPTER_HOME || HOME_DIR, 'done'), note = `done-${id}`;
+  const file = join(doneFolder(), `${id}.txt`), before = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  if (`\n\n${before}\n\n`.includes(`\n\n${said}\n\n`)) return; // Two that waited for the same card: one note.
+  await showHere(id, `${came}: ${asked.replace(/\?$/, '')}`, `${before ? `${before}\n\n` : ''}${said}`, id); // The last word counts.
+}
+const doneFolder = () => join(process.env.OPENRAPPTER_HOME || HOME_DIR, 'done');
+/** A note on the screen of this computer. `instead`: the one before it, which it takes the place of. */
+export async function showHere(id: string, title: string, said: string, instead?: string) {
+  const dir = doneFolder();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   for (const name of readdirSync(dir)) try { if (Date.now() - statSync(join(dir, name)).mtimeMs > 7 * 86_400_000) rmSync(join(dir, name)); } catch { /* Gone already. */ }
-  const file = join(dir, `${id}.txt`), before = existsSync(file) ? readFileSync(file, 'utf8') : '';
-  if (`\n\n${before}\n\n`.includes(`\n\n${said}\n\n`)) return; // Two that waited for the same card: one note.
-  writeFileSync(file, `${before ? `${before}\n\n` : ''}${said}`.slice(0, 4000), { mode: 0o600 });
-  await withdraw(note).catch(() => {}); // The last word counts.
-  await create(`${came}: ${asked.replace(/\?$/, '').slice(0, 160)}`, ['Got it'], { id: note, class: 'other', source: 'done', gateway: false, ttl: 86_400 });
+  writeFileSync(join(dir, `${id}.txt`), said.slice(0, 4000), { mode: 0o600 });
+  if (instead) await withdraw(`done-${instead}`).catch(() => {});
+  await create(title.slice(0, 180), ['Got it'], { id: `done-${id}`, class: 'other', source: 'done', gateway: false, ttl: 86_400 });
 }
+/** Said in a chat of this computer, by the way of every later answer. */
+export const putInChat = (sessionId: string, text: string, answer: string) => append({ id: randomUUID(), at: new Date().toISOString(), channel: 'webchat', conversationId: sessionId, sessionId, text, answer, reminder: true });
 
 /**
  * Once a card is approved, do what it names and say so where it was asked for. Nothing more: what was learned is not used until

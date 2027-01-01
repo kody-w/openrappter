@@ -49,7 +49,8 @@ describe('a scheduled job without a model', () => {
     let quiet = true; agents.set('Network', new Does('Network', () => ({ status: 'success', message: quiet ? 'All is well.' : 'It was gone.', quiet })));
     const { id } = await job('Network look'), told: string[] = []; service.onEvent(event => { if (event.type !== 'job:added') told.push(event.type); });
     expect(await service.executeJob(id, 'force', true)).toBe('All is well.');
-    expect(service.getRunLogs(id)).toEqual([]); expect(told).toEqual([]); expect(service.getJob(id)!.lastRun).toBeTruthy();
+    expect(service.getRunLogs(id)).toEqual([]); expect(told.splice(0)).toEqual(['job:quiet']); // Only so that a count of faults begins anew.
+    expect(told).toEqual([]); expect(service.getJob(id)!.lastRun).toBeTruthy();
     expect(await go(id)).toMatchObject({ status: 'success', result: 'All is well.' });
     const own = await job('look', 'Network'); await service.executeJob(own.id, 'force', true); expect(service.getRunLogs(own.id)).toEqual([]); // Made for the agent itself.
     told.length = 1;

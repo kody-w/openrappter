@@ -73,7 +73,7 @@ function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: s
   const python = agentPython();
   if (!python) return Promise.resolve({ error: 'Python 3 is not on this computer' });
   const { OPENRAPPTER_TOKEN: _own, OPENRAPPTER_FOLDER: _folder, OPENRAPPTER_THINKER: thinker, ...env } = process.env; // The key to this gateway is not the agent's, and where somebody works is told only for them.
-  const atHand = asksHere.getStore()?.signal;
+  const atHand = ask.op === 'perform' ? asksHere.getStore()?.signal : undefined; // To be read takes a moment, and one that is stopped in it would count as broken.
   if (atHand?.aborted) return Promise.resolve({ error: 'the person stopped it' });
   const agents = join(homeDir(), 'agents'), room = inRoom.getStore();
   return new Promise(done => {
@@ -92,14 +92,14 @@ function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: s
     // Esc ends it and all it started: first they may tidy up after themselves.
     const byPerson = () => {
       if (windows) stop(); else try { process.kill(-child.pid!, 'SIGTERM'); } catch { /* it is gone */ }
-      if (!windows) setTimeout(stop, 1500).unref();
-      end({ error: 'the person stopped it' });
+      end({ error: 'the person stopped it' }, !windows);
+      if (!windows) setTimeout(() => { stop(); gone(); }, 1500).unref(); // Until then the end of this program ends it, too.
     };
-    const end = (reply: Reply) => {
+    const gone = () => { running.delete(stop); if (!running.size) for (const signal of signals) process.off(signal, terminated); };
+    const end = (reply: Reply, still = false) => {
       if (settled) return;
       settled = true;
-      running.delete(stop);
-      if (!running.size) for (const signal of signals) process.off(signal, terminated);
+      if (!still) gone();
       clearTimeout(timer); atHand?.removeEventListener('abort', byPerson);
       done(reply);
     };

@@ -296,15 +296,16 @@ return json.dumps(s.update_json(lambda d: {**d, kwargs["who"]: 1}))`, 'import js
   }, 25_000);
 
   it('is stopped by the person at the terminal, with what it started, and only they are told the folder', async () => {
-    const mark = join(home, 'mark'), began = join(home, 'began'), stop = new AbortController();
-    put('slow_agent.py', agent('Slow', `subprocess.Popen([sys.executable, "-c", "import time; open(" + repr(${JSON.stringify(began)}) + ", 'w').close(); time.sleep(3); open(" + repr(${JSON.stringify(mark)}) + ", 'w').close()"]).wait()\nreturn ""`, 'import subprocess, sys'));
+    const mark = join(home, 'mark'), began = join(home, 'began'), tidy = join(home, 'tidy'), stop = new AbortController();
+    put('slow_agent.py', agent('Slow', `try: subprocess.Popen([sys.executable, "-c", "import time; open(" + repr(${JSON.stringify(began)}) + ", 'w').close(); time.sleep(3); open(" + repr(${JSON.stringify(mark)}) + ", 'w').close()"]).wait()\nfinally: open(${JSON.stringify(tidy)}, "w").close()\nreturn ""`, 'import subprocess, sys'));
     put('where_agent.py', agent('Where', 'return json.dumps([os.environ.get("OPENRAPPTER_FOLDER"), os.environ.get("OPENRAPPTER_THINKER")])', 'import json, os'));
     await takeInPython(agents); const from = Date.now(), here = { ask: async () => false, signal: stop.signal };
     const said = asksHere.run(here, () => ask('Slow')).catch((error: Error) => error.message); await vi.waitFor(() => expect(existsSync(began)).toBe(true), { timeout: 15_000, interval: 50 }); stop.abort();
-    expect(await said).toContain('the person stopped it'); expect(await asksHere.run(here, () => ask('Where')).catch((error: Error) => error.message)).toContain('the person stopped it');
+    expect(await said).toContain('the person stopped it'); put('new_agent.py', agent('New', 'return "read"')); await asksHere.run(here, () => takeInPython(agents)); expect(await ask('New')).toBe('read'); // Esc while one is read makes none seem broken.
+    expect(await asksHere.run(here, () => ask('Where')).catch((error: Error) => error.message)).toContain('the person stopped it');
     vi.stubEnv('OPENRAPPTER_FOLDER', '/left/behind'); vi.stubEnv('OPENRAPPTER_THINKER', 'm');
     try { expect(JSON.parse(await ask('Where'))).toEqual([null, null]); expect(JSON.parse(await atTerminal.run(true, () => ask('Where')))).toEqual([process.cwd(), 'm']); } finally { vi.unstubAllEnvs(); }
-    await new Promise(done => setTimeout(done, Math.max(0, 4500 - (Date.now() - from)))); expect(existsSync(mark)).toBe(false);
+    await new Promise(done => setTimeout(done, Math.max(0, 4500 - (Date.now() - from)))); expect(existsSync(mark)).toBe(false); if (process.platform !== 'win32') expect(existsSync(tidy)).toBe(true);
   }, 30_000);
 
   it.skipIf(process.platform === 'win32')('uses the Python that was named, and says so when there is none', async () => {

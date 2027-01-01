@@ -52,10 +52,10 @@ def ask(space, *questions):
 def test_they_look_at_the_same_time_and_each_answer_stands_by_its_question(helpers):
     space, home = helpers
     began = time.monotonic()
-    said = ask(space, "one", "connect", "three", "broken four")
+    said = ask(space, "one", "connect", "three \ud800", "broken four")
     assert time.monotonic() - began < 1.9  # One after the other it would be two seconds and more.
     assert said["status"] == "success" and said["message"] == "3 of 4 helpers answered."
-    assert [a["answer"] for a in said["answers"]] == ["about one", "about connect", "about three", "no sign-in"]
+    assert [a["answer"] for a in said["answers"]] == ["about one", "about connect", "about three ?", "no sign-in"]
     asked = [json.loads(line) for line in (home / "asked").read_text().splitlines()]
     assert len(asked) == 4
     for folder, *args in asked:

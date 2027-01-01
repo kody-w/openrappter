@@ -99,7 +99,7 @@ class HelpersAgent(BasicAgent):
         except OSError as error:
             return dict(told, answer="It could not be started: %s" % error)
         try:
-            out, wrong = helper.communicate(question.encode("utf-8"), timeout=left)
+            out, wrong = helper.communicate(question.encode("utf-8", "replace"), timeout=left)
         except subprocess.TimeoutExpired:
             helper.terminate()  # It ends the AI it thinks with, too.
             try:

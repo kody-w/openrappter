@@ -32,7 +32,7 @@ import {
   truncateHistory,
   truncateTextToBytes,
 } from '../providers/messages.js';
-import type { Message, Tool, ToolCall } from '../providers/types.js';
+import type { Picture, Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
 import { typed } from '../security/ask-first.js';
 import { asking } from '../gateway/limits.js';
@@ -420,8 +420,9 @@ const now = learn.getLoadedAgents();
     conversationKey?: string,
     signal?: AbortSignal,
     hear?: Hear,
+    pictures: Picture[] = [],
   ): Promise<AssistantResponse> {
-    return this.noting(() => this.streamResponse(message, onDelta, conversationKey, signal), hear);
+    return this.noting(() => this.streamResponse(message, onDelta, conversationKey, signal, pictures), hear);
   }
 
   /** What it is told before all else, as it is now. */
@@ -449,7 +450,7 @@ const now = learn.getLoadedAgents();
   }
 
   private async streamResponse(
-    message: string, onDelta: (text: string) => void, conversationKey?: string, signal?: AbortSignal,
+    message: string, onDelta: (text: string) => void, conversationKey?: string, signal?: AbortSignal, pictures: Picture[] = [],
   ): Promise<AssistantResponse> {
     // Fall back to non-streaming if provider doesn't support chatStream
     if (!this.hasStreamSupport()) {
@@ -468,7 +469,7 @@ const now = learn.getLoadedAgents();
       history[0] = { role: 'system', content: systemContent };
     }
 
-    let userMessage: Message = { role: 'user', content: message };
+    let userMessage: Message = { role: 'user', content: message, ...(pictures.length ? { images: pictures } : {}) };
     add(history, userMessage);
 
     let rounds = 0;

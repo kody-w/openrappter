@@ -114,14 +114,15 @@ const wait = (one: Asked) => {
  * A card can go to a phone, another computer or a stand-in, and what came of it can be private. So the card says only that it is done; the words stay in a file
  * here, and whoever draws the card on this screen puts them on it (`told_here` in app/src/needs.rs, `raptr needs`).
  */
-async function noteOnce(id: string, asked: string, said: string, well: boolean) {
+async function noteOnce(id: string, asked: string, said: string, came: 'Done' | 'That did not work' | 'One more step') {
   const dir = join(process.env.OPENRAPPTER_HOME || HOME_DIR, 'done'), note = `done-${id}`;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   for (const name of readdirSync(dir)) try { if (Date.now() - statSync(join(dir, name)).mtimeMs > 7 * 86_400_000) rmSync(join(dir, name)); } catch { /* Gone already. */ }
   const file = join(dir, `${id}.txt`), before = existsSync(file) ? readFileSync(file, 'utf8') : '';
-  if (before.split('\n\n').includes(said)) return; // Two that waited for the same card: one note.
+  if (`\n\n${before}\n\n`.includes(`\n\n${said}\n\n`)) return; // Two that waited for the same card: one note.
   writeFileSync(file, `${before ? `${before}\n\n` : ''}${said}`.slice(0, 4000), { mode: 0o600 });
-  if (!await get(note)) await create(`${well ? 'Done' : 'That did not work'}: ${asked.replace(/\?$/, '').slice(0, 160)}`, ['Got it'], { id: note, class: 'other', source: 'done', gateway: false, ttl: 86_400 });
+  await withdraw(note).catch(() => {}); // The last word counts.
+  await create(`${came}: ${asked.replace(/\?$/, '').slice(0, 160)}`, ['Got it'], { id: note, class: 'other', source: 'done', gateway: false, ttl: 86_400 });
 }
 
 /**
@@ -149,11 +150,11 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
       // Only a new ability has a name; anything else says itself what came of it.
       const isThere = (it: { agent_name?: string; untried?: string; message?: string }) => !it.agent_name && it.message ? it.message : `Done: ${it.agent_name ?? 'it'} is there now.${it.untried ? ` ${it.untried}` : ''} Ask me and I use it.`;
       const result = await act();
-      let told = 0, anew = false;
+      let told = 0, anew = false, well = result.status === 'success';
       const tell = async (said: string) => {
-        told++;
+        told++; const came = next.length ? 'One more step' : well ? 'Done' : 'That did not work';
         for (const { question, once } of asked()) try { // As they are now: one can have been deleted.
-          if (once) await noteOnce(id, card?.title ?? '', said, result.status === 'success');
+          if (once) await noteOnce(id, card?.title ?? '', said, came);
           else if (question.channel === 'webchat') server.deliverChat(question.sessionId, `card_${id}_${told}`, said);
           else await channels.sendMessage({ channelId: question.channel, conversationId: question.conversationId, content: said });
           news.set(place(question), [...news.get(place(question)) ?? [], `OpenRappter told the person here: ${said}`].slice(-5));
@@ -167,7 +168,8 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
         if (again && asked().length) {
           anew = true;
           const second = await act(); // With "Allow for this session" it needs no card.
-          if (second.status === 'success') await tell(isThere(second));
+          well = second.status === 'success';
+          if (well) await tell(isThere(second));
           else if (!next.length) await tell(`I tried to write it anew at once. ${second.message ?? 'That did not work.'}`); // Never silent.
         }
       }
@@ -191,11 +193,7 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   const told = heard ? { ...question, text: `[Since your last answer. ${heard.join(' ')}]\n\n${question.text}` } : question;
   try {
     const go = () => typed.run(once ? '' : question.text, () => askedIn.run(once ? OWN : from(question), () => answer(assistant, told, relay, signal, ran)));
-    return await waitsForCard.run(waiting => {
-      // Called off while it was still looking: nobody would act on that card any more.
-      if (signal?.aborted && !waitingForCards.some(({ card }) => card === waiting.card)) void withdraw(waiting.card).catch(() => {});
-      noted.push(waiting);
-    }, go);
+    return await waitsForCard.run(waiting => { noted.push(waiting); }, go);
   } catch (error) {
     if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;

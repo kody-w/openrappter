@@ -140,7 +140,8 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
     }
     if has(&["sign me in", "sign in to copilot", "sign in with github", "log me in"]) { return Some(("switch", "sign_in", json!({}))); }
     if matches!(l.trim().trim_end_matches('.'), "done" | "i'm done" | "i signed in" | "am i signed in") { return Some(("switch", "signed_in", json!({}))); }
-    if has(&["watch my disk", "guard my disk", "protect my disk"]) { return Some(("tidy", "guard", json!({}))); }
+    // To look from now on is more than to look once. Nothing here comes back by itself, so none of these may answer as if it did.
+    if has(&["keep an eye", "keep watching", "watch my ", "watch the ", "guard my ", "tell me when", "tell me if", "let me know when", "let me know if", "warn me", "alert me", "remind me"]) { return None; }
     if has(&["fit yourself", "how i use this"]) { return Some(("teach", "first_look", json!({}))); }
     if l.starts_with("teach me") || l.contains("teach yourself") || l.contains("learn this job") {
         let src = ["teach me a new job", "teach me", "teach yourself", "learn this job"].iter().map(|k| after(k)).find(|s| !s.is_empty()).unwrap_or_default();

@@ -45,6 +45,18 @@ jobs:
         working-directory: typescript
         run: npm test
 
+      # On a build machine `npm run build` leaves the control panel out (scripts/build-page.mjs). People get it with the package.
+      - name: The package has the page
+        working-directory: typescript
+        run: |
+          npm run build:page
+          npm pack --dry-run --json --ignore-scripts > "$RUNNER_TEMP/pack.json"
+          node -e '
+            const files = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[0].files.map(one => one.path);
+            for (const needs of ["dist/ui/index.html", "dist/index.js", "bin/openrappter.mjs"]) if (!files.includes(needs)) throw new Error(`The package lacks ${needs}`);
+            console.log(`${files.length} files, ${files.filter(one => one.startsWith("dist/ui/")).length} of them the page`);
+          ' "$RUNNER_TEMP/pack.json"
+
       - name: Publish (dry run)
         if: inputs.dry_run == true
         working-directory: typescript

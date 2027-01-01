@@ -54,25 +54,55 @@ function top(dir: string): string {
 }
 const local = (url: string, dir: string) => /^(file:|[./~\\]|[a-z]:[\\/])/i.test(url) || !/^[\w+.-]+:\/\/|^[^/\\]+:/.test(url) && existsSync(path.resolve(dir, url));
 
-// A clone brings no settings along, an unpacked folder does: even "status" and "diff" start the programs named there.
-const LOOKING = 'filter\\..*\\.(clean|smudge|process)|diff\\.external|diff\\..*\\.(command|textconv)|gpg\\.(.*\\.)?program|gpg\\.ssh\\.defaultkeycommand';
-const WRITING = 'merge\\..*\\.driver|core\\.editor|sequence\\.editor|trailer\\..*\\.(command|cmd)|submodule\\..*\\.update';
-const FAR = 'core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)|credential\\.(.*\\.)?helper|remote\\..*\\.(uploadpack|receivepack|vcs)';
-// Those `git lfs install --local` writes, and what names no program at all.
-const usual = (key: string, value: string) => !value || /^git-lfs (?:clean -- %f|smudge (?:--skip )?-- %f|filter-process(?: --skip)?)$/.test(value)
-  || key.startsWith('submodule.') && !value.startsWith('!');
+// A clone brings no settings along, an unpacked folder does: even "status" and "diff" start programs named there. git keeps getting new ways to name
+// one, so this knows what is harmless, and everything else asks.
+const HARMLESS = new RegExp(`^(?:${[
+  'core\\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf|quotepath|whitespace|longpaths|abbrev|compression|untrackedcache|splitindex|preloadindex|commitgraph|multipackindex|sparsecheckout|sparsecheckoutcone|excludesfile|attributesfile|hookspath|fsmonitor|protecthfs|protectntfs|trustctime|checkstat|sharedrepository|commentchar|pager|hidedotfiles|fscache)',
+  'extensions\\.(?:worktreeconfig|objectformat|refstorage|relativeworktrees|noop|preciousobjects|partialclone)',
+  'remote\\.(?:.*\\.)?(?:url|pushurl|fetch|push|mirror|prune|prunetags|tagopt|skipdefaultupdate|skipfetchall|promisor|partialclonefilter|followremotehead|gh-resolved|pushdefault)',
+  'url\\..*\\.(?:insteadof|pushinsteadof)', 'branch\\..*', 'submodule\\.(?:active|recurse|fetchjobs|.*\\.(?:url|active|ignore|branch|fetchrecursesubmodules))',
+  'user\\..*', 'author\\..*', 'committer\\..*', 'credential\\.(?:.*\\.)?(?:username|usehttppath)', 'http\\..*', 'lfs\\.(?:repositoryformatversion|.*\\.(?:access|locksverify))',
+  'filter\\..*\\.required', 'diff\\.(?:algorithm|renames|renamelimit|context|interhunkcontext|mnemonicprefix|noprefix|colormoved|colormovedws|submodule|ignoresubmodules|wserrorhighlight|suppressblankempty|.*\\.(?:binary|xfuncname|funcname|wordregex|cachetextconv))',
+  'merge\\.(?:conflictstyle|ff|log|renames|renamelimit|stat|autostash|tool|.*\\.name)', 'commit\\.(?:gpgsign|cleanup|status|template|verbose)', 'tag\\.(?:gpgsign|sort|forcesignannotated)', 'gpg\\.format',
+  'log\\..*', 'status\\..*', 'color\\..*', 'column\\..*', 'advice\\..*', 'push\\..*', 'pull\\..*', 'fetch\\..*', 'rebase\\.(?:autosquash|autostash|stat|updaterefs)', 'rerere\\..*', 'init\\.defaultbranch',
+  'pack\\..*', 'index\\..*', 'feature\\..*', 'gc\\.(?:auto|autodetach|autopacklimit|pruneexpire|worktreepruneexpire|reflogexpire|reflogexpireunreachable)', 'maintenance\\.(?:auto|strategy)', 'receive\\.denycurrentbranch',
+  'include\\.path', 'includeif\\..*\\.path', 'pager\\..*', 'alias\\..*',
+].join('|')})$`, 's');
+// An alias is an unknown subcommand, which asks by itself, and a pager starts only at a screen. These go online with what is theirs, and count only then.
+const FAR = /^(?:core\.(?:sshcommand|askpass|gitproxy)|credential\.(?:.*\.)?helper|remote\..*\.(?:uploadpack|receivepack|vcs)|ssh\.variant)$/s;
+const WRITING = /^(?:core\.editor|sequence\.editor|merge\..*\.driver)$/s;
+const PROGRAMS_OF_THEIRS = /^(?:git-lfs (?:clean|smudge(?: --skip)?) (?:-- )?%f|git-lfs filter-process(?: --skip)?|"?git-crypt"? (?:clean|smudge|diff))$/;
+const harmless = (key: string, value: string) => /^[\w-]+::/.test(value) || key.includes('::') ? false : HARMLESS.test(key) || /^(?:filter|diff)\./.test(key) && (!value || PROGRAMS_OF_THEIRS.test(value))
+  || key.startsWith('merge.') && value === 'true' || /^submodule\..*\.update$/s.test(key) && !value.startsWith('!');
+const ask = async (dir: string, ...args: string[]) => (await promisify(execFile)('git', ['-C', dir, ...args], { env: { ...gitEnv('git status'), LC_ALL: 'C' }, timeout: 15_000, maxBuffer: 2 ** 27, windowsHide: true })).stdout;
 
-/** Why the settings a repository brings along make git start another program, or undefined. What the owner set for all repositories is theirs. */
-export async function bringsPrograms(dir: string, sub = 'commit'): Promise<string | undefined> {
-  const ask = `^(${[LOOKING, ...(reads.has(sub) ? [] : [WRITING]), ...(['fetch', 'pull', 'push', 'ls-remote', 'remote'].includes(sub) ? [FAR] : [])].join('|')})$`;
-  let rows: string[];
-  try {
-    rows = (await promisify(execFile)('git', ['-C', dir, 'config', '--show-scope', '--null', '--get-regexp', ask], { env: gitEnv(), timeout: 10_000, windowsHide: true })).stdout.split('\0');
-  } catch (error) { return (error as { code?: unknown }).code === 1 || !existsSync(dir) ? undefined : 'this repository\'s settings cannot be read'; }
+/** Why the settings a repository brings along can make git start another program, or undefined. What the owner set for all repositories is theirs. */
+export async function bringsPrograms(dir: string, sub = 'commit', depth = 0): Promise<string | undefined> {
+  if (!existsSync(dir)) return;
+  const unread = (error: unknown) => (error as { code?: unknown }).code === 129 ? 'this git is too old to say which settings a repository brings along (2.26 can)' : 'this repository\'s settings cannot be read';
+  let inside: string, root: string, rows: string[];
+  try { [inside, root] = (await ask(dir, 'rev-parse', '--absolute-git-dir', '--show-toplevel')).split('\n'); }
+  // No repository, or one without files of its own. git says both with 128.
+  catch (error) { if (existsSync(path.join(top(dir), '.git'))) return unread(error); return; }
+  try { rows = (await ask(dir, 'config', '--show-scope', '--null', '--list')).split('\0'); } catch (error) { return unread(error); }
+  const own: [string, string][] = [];
   for (let i = 0; i + 1 < rows.length; i += 2) {
-    const at = rows[i + 1].indexOf('\n'), key = at < 0 ? rows[i + 1] : rows[i + 1].slice(0, at), value = at < 0 ? '' : rows[i + 1].slice(at + 1);
-    if (['local', 'worktree'].includes(rows[i]) && !usual(key, value)) return `this repository's own settings start a program (${key}: ${value.replace(/\s+/g, ' ').slice(0, 120)})`;
+    const at = rows[i + 1].indexOf('\n');
+    if (['local', 'worktree'].includes(rows[i])) own.push(at < 0 ? [rows[i + 1], ''] : [rows[i + 1].slice(0, at), rows[i + 1].slice(at + 1)]);
   }
+  // A repository that lacks objects fetches them whenever one is looked at.
+  const far = ['fetch', 'pull', 'push', 'ls-remote', 'remote', 'submodule'].includes(sub) || own.some(([key]) => /\.(?:promisor|partialclone)$/.test(key));
+  for (const [key, value] of own) {
+    if (harmless(key, value) || FAR.test(key) && (!far || !value) || WRITING.test(key) && reads.has(sub)) continue;
+    // That of a submodule lies with the outer one and names its folder. Any other says that git works somewhere else than here.
+    if (key === 'core.worktree' && path.resolve(inside, value) === path.resolve(top(dir))) continue;
+    return `this repository's own settings can start a program (${`${key}: ${value}`.replace(/\s+/g, ' ').slice(0, 160)})`;
+  }
+  // A repository inside this one has settings of its own, and git looks into it on the way.
+  let nested: string[];
+  try { nested = (await ask(root, 'ls-files', '-s', '-z')).split('\0').filter(line => line.startsWith('160000 ')).map(line => path.join(root, line.slice(line.indexOf('\t') + 1))).filter(at => existsSync(path.join(at, '.git'))); } catch (error) { return unread(error); }
+  if (nested.length && (depth > 4 || nested.length > 200)) return 'there are too many repositories inside this one to look through';
+  for (const at of nested) { const why = await bringsPrograms(at, sub, depth + 1); if (why) return `${path.relative(root, at)}: ${why}`; }
 }
 
 /** Why this git command must ask first because of the place it works in, or undefined. The command has passed gitRisk(). */
@@ -82,7 +112,7 @@ export async function gitPlace(command: string, cwd = process.cwd()): Promise<st
   const { dir, unclear, sub, rest } = parts(words, cwd);
   if (unclear) return 'the shell would fill in where this git command works';
   if (!sub) return;
-  if (!['clone', 'init', 'config', 'version', 'help'].includes(sub)) { const why = await bringsPrograms(dir, sub); if (why) return why; }
+  if (!['clone', 'init', 'config', 'version'].includes(sub)) { const why = await bringsPrograms(dir, sub); if (why) return why; }
   if (reads.has(sub)) return;
   const own = 'OpenRappter\'s own files (approvals, settings, sign-ins, code)';
   const root = top(dir);

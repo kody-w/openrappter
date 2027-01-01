@@ -19,6 +19,7 @@ import { activeVersion, activeHash, ownerPick } from '../lan/holdings.js';
 import { homeDir } from '../lan/peers.js';
 import { atTerminal } from '../providers/claude-code.js';
 import { ApprovalSession, askFirst, asksHere, blocked, forMember, waitsForCard } from '../security/ask-first.js';
+import { BUILD, VERSION } from '../version.js';
 import { BasicAgent, unfit } from './BasicAgent.js';
 import { bodyDir } from './body.js';
 import { pythonHost } from './python-host.js';
@@ -79,7 +80,7 @@ function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: s
   return new Promise(done => {
     const child = spawn(python[0], [...python.slice(1), '-u', '-c', pythonHost], {
       cwd: room?.data ?? homeDir(), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_PACKAGES: join(homeDir(), 'python'), OPENRAPPTER_ASKS: '1', ...(atTerminal.getStore() ? { OPENRAPPTER_FOLDER: process.cwd(), ...(thinker ? { OPENRAPPTER_THINKER: thinker } : {}) } : {}), ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), ...(computer ? { OPENRAPPTER_FOR_COMPUTER: computer } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
+      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_PACKAGES: join(homeDir(), 'python'), OPENRAPPTER_ASKS: '1', OPENRAPPTER_BUILD: BUILD ?? `v${VERSION}`, ...(atTerminal.getStore() ? { OPENRAPPTER_FOLDER: process.cwd(), ...(thinker ? { OPENRAPPTER_THINKER: thinker } : {}) } : {}), ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), ...(computer ? { OPENRAPPTER_FOR_COMPUTER: computer } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
         ...(room ? { BRAINSTEM_HOME: room.data, BRAINSTEM_MEMORY_PATH: join(room.data, 'memory.json') } : {}) },
     });
     const out: Buffer[] = [];
@@ -206,6 +207,13 @@ async function withOthers(file: string, { action = 'find', query, skill }: Recor
 /** Run an agent file for another computer of the person's. It hears which one, and says itself what that one may know. */
 export async function forComputer(agent: PythonAgent, args: Record<string, unknown>, computer: string): Promise<string> {
   const { error, result } = await run({ op: 'perform', file: agent.file, sha256: agent.sha256, name: agent.name, args }, 25_000, false, computer);
+  if (error || !result) throw new Error(error ?? 'it gave no answer');
+  return result;
+}
+
+/** What the owner's own setting or their answer on a card already allowed, for exactly what `approved` stands for. Never for a model's call. */
+export async function allowedByOwner(agent: PythonAgent, args: Record<string, unknown>): Promise<string> {
+  const { error, result } = await run({ op: 'perform', file: agent.file, sha256: agent.sha256, name: agent.name, args }, 300_000);
   if (error || !result) throw new Error(error ?? 'it gave no answer');
   return result;
 }

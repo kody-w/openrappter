@@ -238,7 +238,9 @@ pub fn own_signed_in(home: &Path) -> bool { [own_folder(home), crate::own_brains
 
 /// Write `{"access_token": ...}` into the own Brainstem's folder, private to its owner, whole or not at all.
 pub(crate) fn write_access(own: &Path, token: &str) -> Result<(), String> {
-    let tmp = own.join(format!(".copilot_token.{}.tmp", std::process::id()));
+    // Its own name for each write: two at once would take each other's file away, and the good sign-in would stay unwritten.
+    static NTH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = own.join(format!(".copilot_token.{}.{}.tmp", std::process::id(), NTH.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let _ = std::fs::remove_file(&tmp);
     {
         use std::io::Write;
@@ -248,7 +250,18 @@ pub(crate) fn write_access(own: &Path, token: &str) -> Result<(), String> {
         let mut f = o.open(&tmp).map_err(|e| e.to_string())?;
         f.write_all(json!({"access_token": token}).to_string().as_bytes()).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
     }
-    std::fs::rename(&tmp, own.join(".copilot_token")).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })
+    // Windows lets nobody take the place of a file while another program reads it. That takes a moment only.
+    let mut left = if cfg!(windows) { 50 } else { 0 };
+    loop {
+        match std::fs::rename(&tmp, own.join(".copilot_token")) {
+            Ok(()) => return Ok(()),
+            Err(e) if left > 0 && matches!(e.raw_os_error(), Some(5 | 32)) => { // not allowed now, or in use
+                left -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => { let _ = std::fs::remove_file(&tmp); return Err(e.to_string()); }
+        }
+    }
 }
 
 /// No second sign-in: let the creature's own Brainstem use the GitHub sign-in this person already made in another

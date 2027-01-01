@@ -101,7 +101,7 @@ export const trials = (part: 'whole' | 'doors' | 'updaters' | 'rest') => describ
     expect(['new.txt', 'scratch.txt'].map(file => existsSync(join(dir, 'install', file)))).toEqual([true, false]);
     expect([git('status', '--porcelain'), git('rev-parse', 'HEAD')]).toEqual([before, base]);
     expect(askedFor(dir)).toContain('launchctl kickstart the-owners'); // It asked, and got the stand-in.
-    expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
+    expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8', maxBuffer: 2 ** 26 })).not.toContain(`${dir}/`);
   });
 
   it('works on a clone that borrows its objects', async () => {
@@ -124,7 +124,7 @@ export const trials = (part: 'whole' | 'doors' | 'updaters' | 'rest') => describ
       expect(done.failed).toBeUndefined();
       expect(existsSync(join(others, 'precious'))).toBe(true);
       expect(watcher.exitCode ?? watcher.signalCode).toBeNull();
-      expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/install`);
+      expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8', maxBuffer: 2 ** 26 })).not.toContain(`${dir}/install`);
     } finally { watcher.kill(); rmSync(`${root}-link`); }
   });
   }
@@ -133,7 +133,7 @@ export const trials = (part: 'whole' | 'doors' | 'updaters' | 'rest') => describ
     if (what) change(what, into); else writeFileSync(join(tree, 'typescript', 'src', 'lan', 'discovery.ts'), '');
     const done = await liveTrial(tree, base, dir, 60_000); // 45 seconds were too few once, on a busy machine.
     expect(says.source.startsWith('^setting') ? done.unsure : done.failed).toMatch(says);
-    expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
+    expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8', maxBuffer: 2 ** 26 })).not.toContain(`${dir}/`);
   });
 
   if (part === 'doors') fail([
@@ -199,7 +199,7 @@ export const trials = (part: 'whole' | 'doors' | 'updaters' | 'rest') => describ
     const stop = new AbortController();
     const done = await liveTrial(tree, base, dir, 60_000, () => stop.abort(), stop.signal);
     expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers'], unsure: 'stopped by hand' });
-    expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
+    expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8', maxBuffer: 2 ** 26 })).not.toContain(`${dir}/`);
   });
 
   it.each([['--daemon'], ['gateway', '--port', '0', '--token', 'x']])('leaves no gateway for good when these tests are killed: %s ends by itself', async (...args) => {

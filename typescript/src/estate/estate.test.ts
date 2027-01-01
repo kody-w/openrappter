@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build, MOST_TOOLS, plan, tidy, undo } from './build.js';
 import { search } from './find.js';
+import { fitting, rappters } from '../agents/RappterAgent.js';
 import { places, writeMap } from './map.js';
 import { EstateAgent } from '../agents/EstateAgent.js';
 import { answer, listOpen } from '../needs/index.js';
@@ -52,6 +53,17 @@ it('finds an agent whatever its file is called, and gives its copy a name that a
   build(home, p);
   const has = p.rappters.flatMap(r => readdirSync(join(home, 'rappters', r.id, 'agents'))).sort();
   expect(has).toEqual(['birthday_agent.py', 'house_plants_agent.py', 'rss_news_agent.py', 'tides_agent.py', 'tip_agent.py']);
+});
+
+it('knows by its words which agent or skill a question is for, and lets small talk be', async () => {
+  put('a/tip_agent.py', agent('TipAgent', 'Works out the tip for a restaurant bill')); put('b/agent.py', agent('PlantsAgent', 'Says how often a house plant needs water'));
+  put('c/stock_agent.py', agent('StockAgent', 'Counts bolts')); put('d/report_agent.py', agent('ReportAgent', 'Reads a table'));
+  put('.claude/skills/thank-you-note/SKILL.md', '---\nname: thank-you-note\ndescription: Write a short note after a gift\n---\nx');
+  build(home, await look());
+  const first = (question: string) => fitting(question, rappters(home)).map(it => it.name);
+  expect(first('What is the tip for a bill of 50?')).toEqual(['tip']); expect(first('how often does my cactus need watering')).toEqual(['plants']);
+  expect(first('a thank-you note to Ada')).toEqual(['thank-you-note']); expect(first('two reports please')).toEqual(['report']);
+  for (const other of ['hello', 'thanks', 'fix the failing test', 'what can you do for me?', 'house', '', '___']) expect(first(other)).toEqual([]);
 });
 
 it('takes the newest version, and touches none of them', async () => {

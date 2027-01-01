@@ -10,7 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { byItself, elsewhere } from '../gateway/elsewhere.js';
 import { choices } from '../lan/choices.js';
 import { log } from '../lan/fold.js';
@@ -227,7 +227,9 @@ const under = new WeakMap<Map<string, BasicAgent>, Map<string, BasicAgent>>();
 /** Files that are not used, and why. */
 export const setAside = new Map<string, string>();
 function aside(file: string, why: string) {
-  if (setAside.get(file) !== why) console.warn(`${basename(file)} is not used: ${why}.`);
+  // What a rappter brought along is told when it is made and once a week, not beside every answer.
+  const told = process.stderr.isTTY && file.startsWith(join(homeDir(), 'rappters') + sep);
+  if (setAside.get(file) !== why && !told) console.warn(`${basename(file)} is not used: ${why}.`);
   setAside.set(file, why);
 }
 

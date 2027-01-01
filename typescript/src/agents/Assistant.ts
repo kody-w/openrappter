@@ -323,7 +323,7 @@ const now = learn.getLoadedAgents();
     }
 
     // Add user message
-    let userMessage: Message = { role: 'user', content: message };
+    let userMessage: Message = { role: 'user', content: message + this.hint(message) };
     add(history, userMessage);
 
     // Tool-call loop
@@ -469,7 +469,7 @@ const now = learn.getLoadedAgents();
       history[0] = { role: 'system', content: systemContent };
     }
 
-    let userMessage: Message = { role: 'user', content: message, ...(pictures.length ? { images: pictures } : {}) };
+    let userMessage: Message = { role: 'user', content: message + this.hint(message), ...(pictures.length ? { images: pictures } : {}) };
     add(history, userMessage);
 
     let rounds = 0;
@@ -821,6 +821,13 @@ const now = learn.getLoadedAgents();
       this.hears.get(this.agentLogs)?.({ tool: agentName, args: {}, result: errMsg, failed: true });
       return toolResult(errMsg, 'error');
     }
+  }
+
+  /** Which rappter the question sounds like. Only for the person: what theirs are called is nobody else's business. */
+  private hint(message: string): string {
+    if (somebodyElse()) return '';
+    for (const agent of this.agents.values()) if (agent instanceof RappterAgent && offered(agent)) return agent.hint(typed.getStore() ?? message);
+    return '';
   }
 
   /** Convert agent metadata into OpenAI-compatible tool definitions */

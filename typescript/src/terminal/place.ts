@@ -53,10 +53,12 @@ function beginning(path: string): string {
 }
 
 /** The files somebody names with an @. */
+/** Without the stops a sentence ends with. */
+function withoutStops(name: string): string { let end = name.length; while (end && '.,;:?!)'.includes(name[end - 1])) end--; return name.slice(0, end); }
 export function named(text: string, cwd = process.cwd()): string[] {
   const all = new Set<string>();
   for (const [, quoted, plain] of text.matchAll(/(?:^|\s)@(?:"([^"]+)"|(\S+))/g)) {
-    const name = (quoted ?? plain).replace(/^~(?=\/|$)/, homedir()), path = [name, name.replace(/[.,;:?!)]+$/, '')].map(one => resolve(cwd, one)).find(one => existsSync(one));
+    const name = (quoted ?? plain).replace(/^~(?=\/|$)/, homedir()), path = [name, withoutStops(name)].map(one => resolve(cwd, one)).find(one => existsSync(one));
     if (path) all.add(path);
   }
   return [...all];

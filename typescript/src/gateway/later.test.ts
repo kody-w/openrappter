@@ -152,6 +152,15 @@ describe('going on after a card', () => {
     expect(assistant.getResponse).toHaveBeenCalledTimes(1);
   });
 
+  it('does it also for somebody who asked once and reads nothing later, and says so on a card', async () => {
+    result = { status: 'success', message: '3 rappters are ready.' };
+    await chatReply(assistant, { channel: 'webchat', conversationId: '42', sessionId: 'webchat_42', text: 'learn it' }, undefined, true);
+    await turn(); expect(did).toEqual(['pending']);
+    await yes(); await turn(); await turn();
+    expect(did).toEqual(['pending', 'allowed']); expect(said()).toEqual([]);
+    expect((await listOpen()).map(c => [c.title, c.opts.map(o => o.label)])).toEqual([['3 rappters are ready.', ['Got it']]]);
+  });
+
   it('passes on what came of it when that is no new ability', async () => {
     result = { status: 'success', message: 'Posted "Egg": https://youtu.be/x' };
     await ask();

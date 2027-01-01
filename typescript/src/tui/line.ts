@@ -13,6 +13,9 @@ function onlyNames(text: string): boolean {
   return true;
 }
 
+/** Stands in the line as one sign when it is pasted. */
+const isLong = (text: string) => text.length > 1000 || text.split('\n').length > 10;
+
 /** What one types, with the keys people know from other shells. It draws nothing: `view` says how it looks. */
 export class Line {
   /** One entry for each character as a person sees it. */
@@ -41,6 +44,7 @@ export class Line {
     let left = this.text.map(one => this.folded.has(one) ? ' ' : one).join('');
     const held = this.pastes.filter(one => /(?:^|\s)@/.test(one) && !this.unsure.has(one)).sort((a, b) => b.length - a.length), names = held.filter(onlyNames);
     for (const one of held) if (!names.includes(one) && !this.isFolded(one)) {
+      if (isLong(one) && !left.includes(one)) continue; // One sign in the line: it is there whole, or gone whole.
       if (!left.includes(one)) return names.filter(name => left.includes(name.trim())).join(' '); // It was changed, and nobody can tell it from the rest any more.
       left = left.replaceAll(one, ' ');
     }
@@ -67,7 +71,7 @@ export class Line {
     return { typed: typed.replaceAll('\0', '[pasted text]'), pasted };
   }
   private paste(text: string) {
-    if (text.split('\n').length <= 10 && text.length <= 1000) this.insert(text); else this.put([this.fold(text)]);
+    if (!isLong(text)) this.insert(text); else this.put([this.fold(text)]);
     this.unsure.delete(text); this.pastes = [...this.pastes, text];
   }
   private fold(text: string): string {

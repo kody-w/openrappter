@@ -1,5 +1,5 @@
 import fs from 'fs/promises';
-import { statSync } from 'fs';
+import { existsSync, statSync } from 'fs';
 import path from 'path';
 import os from 'os';
 import { randomUUID } from 'crypto';
@@ -7,6 +7,14 @@ import { randomUUID } from 'crypto';
 export const HOME_DIR = process.env.OPENRAPPTER_HOME || path.join(os.homedir(), '.openrappter');
 export const CONFIG_FILE = path.join(HOME_DIR, 'config.json');
 export const ENV_FILE = path.join(HOME_DIR, '.env');
+
+const appleTools = '/Library/Developer/CommandLineTools';
+/** A new Mac has only stand-ins for git and python3: the first one that is started opens a window that wants to install Apple's
+ *  developer tools, and `raptr` asks git where it is at once. Told where the tools will lie, they say no quietly, and work as soon as they are there. */
+export function withoutAppleWindow(env: NodeJS.ProcessEnv = process.env, there = existsSync, platform: string = process.platform): void {
+  if (platform === 'darwin' && !env.DEVELOPER_DIR && ![appleTools, '/var/db/xcode_select_link', '/Applications/Xcode.app'].some(path => there(path))) env.DEVELOPER_DIR = appleTools;
+}
+withoutAppleWindow();
 
 export async function ensureHomeDir(): Promise<void> {
   await fs.mkdir(HOME_DIR, { recursive: true });

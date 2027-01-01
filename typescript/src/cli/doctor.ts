@@ -39,7 +39,7 @@ import { closedAppLine } from './bar.js';
 import { olderBody } from '../lan/holdings.js';
 import { packChecks } from '../lan/pack-health.js';
 import { databaseState, REBUILD } from '../storage/native.js';
-import { dirname, join } from 'path';
+import { delimiter, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { createConnection } from 'net';
 
@@ -81,9 +81,11 @@ function checkNode(): CheckResult {
   };
 }
 
-function checkTool(name: string, cmd: string, displayName: string): CheckResult {
+export function checkTool(name: string, cmd: string, displayName: string): CheckResult {
   try {
-    const out = execSync(cmd, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    // The Node this runs with can have brought its own npm.
+    const env = { ...process.env, PATH: `${process.env.PATH ?? ''}${delimiter}${dirname(process.execPath)}` };
+    const out = execSync(cmd, { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env }).toString().trim().split('\n')[0];
     return { name: displayName, status: 'pass', message: out || 'available' };
   } catch {
     return { name: displayName, status: 'warn', message: `${name} not found`, detail: `Install ${name} to enable related features` };
@@ -119,7 +121,7 @@ function checkPython(): CheckResult {
 }
 
 function checkFfmpeg(): CheckResult {
-  return checkTool('ffmpeg', 'ffmpeg -version 2>&1 | head -1', 'FFmpeg');
+  return checkTool('ffmpeg', 'ffmpeg -version', 'FFmpeg');
 }
 
 function checkCopilot(): CheckResult {

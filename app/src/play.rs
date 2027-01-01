@@ -226,6 +226,8 @@ pub fn title(words: &str) -> String { let l = words.lines().next().unwrap_or("")
 /// the job's own words do.
 fn deal(door: &Arc<Door>, p: &Play) -> Result<String, String> {
     let home = door.home();
+    // A question that waited is only answered (later.rs): an empty hand.
+    if crate::later::only_answers(&p.words) { std::fs::create_dir_all(mind(home).join("decks").join(&p.id)).map_err(|e| e.to_string())?; return Ok(p.id.clone()); }
     let who = if p.by.is_empty() { door.me() } else { &p.by };
     let cards: Vec<Value> = crate::herd::cards(home, who).into_iter().filter(|c| !NEVER.contains(&c["file"].as_str().unwrap_or(""))).collect();
     let known = |f: &str| cards.iter().any(|c| c["file"] == f);

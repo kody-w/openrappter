@@ -56,3 +56,33 @@ it('finds a name that is no proper text, and files that lie somewhere else', asy
   writeFileSync(file, Buffer.concat([was, Buffer.from('[filter "x'), Buffer.from([0xff]), Buffer.from('"]\n\tclean = x\n')])); expect(await gitPlace(`git -C "${dir}" diff`)).toContain('filter.x');
   writeFileSync(file, was); git('config', 'core.worktree', tmpdir()); expect(await gitPlace(`git -C "${dir}" status`)).toContain('core.worktree');
 });
+
+const inner = (...args: string[]) => git('-C', 'inner', '-c', 'user.name=x', '-c', 'user.email=x', ...args);
+const nest = () => { mkdirSync(join(dir, 'inner')); inner('init', '-q'); inner('commit', '-q', '--allow-empty', '-m', 'i'); };
+it('finds a repository inside that only another branch or .git/modules knows', async () => {
+  nest(); inner('config', 'filter.y.clean', 'x');
+  for (const sub of ['checkout other', 'switch other', 'reset --hard', 'merge other']) expect(await gitPlace(`git -C "${dir}" ${sub}`), sub).toContain('filter.y.clean');
+  expect(await gitPlace(`git -C "${dir}" status`)).toBeUndefined(); // Today's index does not name it, so git does not look into it.
+  rmSync(join(dir, 'inner'), { recursive: true });
+  mkdirSync(join(dir, '.git', 'modules', 'a'), { recursive: true }); git('init', '-q', '--bare', join(dir, '.git', 'modules', 'a')); expect(await gitPlace(`git -C "${dir}" show`)).toBeUndefined();
+  git(`--git-dir=${join(dir, '.git', 'modules', 'a')}`, 'config', 'diff.external', 'x'); expect(await gitPlace(`git -C "${dir}" show`)).toContain('diff.external');
+});
+
+it('counts what goes online when something is missing or the command does', async () => {
+  git('config', 'core.sshCommand', 'x'); expect(await gitPlace(`git -C "${dir}" archive --remote=origin HEAD`)).toContain('core.sshcommand'); expect(await gitPlace(`git -C "${dir}" log -p`)).toBeUndefined();
+  git('config', 'remote.origin.partialCloneFilter', 'blob:none'); expect(await gitPlace(`git -C "${dir}" log -p`)).toContain('core.sshcommand');
+});
+
+it('asks before a push to a repository on this disk, however it is named', async () => {
+  const push = () => gitPlace(`git -C "${dir}" push`), set = async (key: string, value: string) => { git('config', key, value); const said = await push(); git('config', '--unset', key); return said; };
+  git('config', 'remote.origin.url', 'https://h.invalid/x'); git('config', 'branch.main.remote', 'origin'); expect(await push()).toBeUndefined();
+  expect(await set('remote.b.url', 'git@h.invalid:x/y.git')).toBeUndefined(); expect(await set('branch.a.remote', '.')).toBeUndefined(); expect(await set('branch.b.remote', 'removed')).toBeUndefined();
+  mkdirSync(join(dir, 'bare.git'));
+  for (const [key, value] of [['branch.c.remote', './bare.git'], ['branch.c.pushRemote', dir], ['remote.pushDefault', 'bare.git'], ['url.bare.git.insteadOf', 'https://h.invalid/x'], ['remote.c.url', 'bare.git'], ['remote.c.pushurl', 'file:///x']]) expect(await set(key, value), key).toContain('on this machine');
+  mkdirSync(join(dir, '.git', 'remotes'), { recursive: true }); writeFileSync(join(dir, '.git', 'remotes', 'old'), 'URL: bare.git\n'); expect(await push()).toContain('.git/remotes');
+});
+
+it('asks for hooks kept anywhere but in their own place', async () => {
+  for (const at of ['../hooks', 'hooks', tmpdir()]) { git('config', 'core.hooksPath', at); expect(await gitPlace(`git -C "${dir}" commit -m x`), at).toMatch(/hooks/i); expect(await gitPlace(`git -C "${dir}" status`)).toBeUndefined(); }
+  git('config', 'core.hooksPath', join(dir, '.git', 'hooks')); expect(await gitPlace(`git -C "${dir}" commit -m x`)).toBeUndefined();
+});

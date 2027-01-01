@@ -11,7 +11,7 @@ const known = new Set(['add', 'am', 'apply', 'archive', 'blame', 'branch', 'cat-
   'worktree']);
 // Options that name a program or a file to write. git takes any shortening of a long option.
 const long = ['--output', '--exec', '--exec-path', '--ext-diff', '--textconv', '--upload-pack', '--receive-pack', '--open-files-in-pager',
-  '--config', '--config-env', '--template', '--strategy', '--gpg-sign', '--edit-description', '--interactive', '--separate-git-dir'];
+  '--config', '--config-env', '--template', '--strategy', '--gpg-sign', '--edit-description', '--interactive', '--submodule', '--separate-git-dir'];
 const short: Record<string, RegExp> = {
   archive: /^-[a-zA-Z]*o/, clone: /^-[a-zA-Z]*[cu]/, commit: /^-[a-zA-Z]*S/, diff: /^-O/, grep: /^-[a-zA-Z]*O/, init: /^-/, pull: /^-[a-zA-Z]*s/,
   merge: /^-[a-zA-Z]*s/, rebase: /^-[a-zA-Z]*[xis]/,

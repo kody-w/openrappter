@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Command } from 'commander';
-import { broken } from '../estate/broken.js';
+import { brokenWords } from '../estate/broken.js';
 import { build, entries, MOST_TOOLS, plan, tidy, undo, type Plan } from '../estate/build.js';
 import { search } from '../estate/find.js';
 import { tellKeys } from '../estate/keys.js';
@@ -75,11 +75,7 @@ function doBuild(p: Plan) {
   if (out.length) console.log(`${many(out.length, 'file')} that you took out of a rappter ${out.length === 1 ? 'stays' : 'stay'} out.`);
   console.log(`Ask one: raptr estate ask ${rappters[0].id} "What can you do?"\nTake it back: raptr estate undo`);
 }
-/** Once, now: later it would stand beside every answer. What cannot be looked at is no reason to say that something is wrong. */
-async function tellBroken() {
-  const all = await broken(homeDir()).catch(() => []), lacks = all.some(one => one.lacks?.length);
-  if (all.length) console.log(`${many(all.length, 'agent')} cannot start yet, the others do not mind:\n${all.map(one => `  ${one.name}${one.of ? ` (${one.of})` : ''}: ${one.why}`).join('\n')}${lacks ? '\nTo get the packages they need: raptr estate mend' : ''}`);
-}
+async function tellBroken() { const words = await brokenWords(homeDir()); if (words) console.log(words); }
 function doTidy(p: Plan) {
   const { moved, left } = tidy(homeDir(), p);
   console.log(`${many(moved.length, 'file')} moved to ${join(homeDir(), 'estate', 'aside')}; nothing was deleted.${left.length ? ` ${many(left.length, 'file')} stayed: changed since, or in no rappter.` : ''} Take it back: raptr estate undo`);

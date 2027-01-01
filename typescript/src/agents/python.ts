@@ -224,11 +224,13 @@ const placed = new WeakMap<Map<string, BasicAgent>, Set<PythonAgent>>();
 /** What came with OpenRappter and has its place taken by a file, to come back when that file goes. */
 const under = new WeakMap<Map<string, BasicAgent>, Map<string, BasicAgent>>();
 
+/** What the look of estate/broken.ts finds and tells too. Every other reason shows only when one is started, so it is told then. */
+const toldOnce = (why: string) => /^(?:SyntaxError|IndentationError|TabError)\b|^it needs the Python packages? /.test(why);
 /** Files that are not used, and why. */
 export const setAside = new Map<string, string>();
 function aside(file: string, why: string) {
-  // What a rappter brought along is told when it is made and once a week, not beside every answer.
-  const told = process.stderr.isTTY && file.startsWith(join(homeDir(), 'rappters') + sep);
+  // What was told when the rappter was made, and is once a week, does not stand beside every answer.
+  const told = process.stderr.isTTY && toldOnce(why) && file.startsWith(join(homeDir(), 'rappters') + sep);
   if (setAside.get(file) !== why && !told) console.warn(`${basename(file)} is not used: ${why}.`);
   setAside.set(file, why);
 }

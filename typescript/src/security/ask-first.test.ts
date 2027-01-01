@@ -7,7 +7,8 @@ import { LearnNewAgent } from '../agents/LearnNewAgent.js';
 import * as config from '../config/loader.js';
 import { answer, listOpen, withdraw } from '../needs/index.js';
 import { ApprovalSession, askFirst, cardHere, runPeerTask } from './ask-first.js';
-import { oneAtATime } from '../terminal/print.js';
+import { PassThrough } from 'node:stream';
+import { askOnce, oneAtATime } from '../terminal/print.js';
 
 class Computer extends ComputerUseAgent {
   override runFile = vi.fn(async () => ({ stdout: '', stderr: '' }));
@@ -281,4 +282,28 @@ it('shows one card after the other, also when one goes wrong', async () => {
   const ask = oneAtATime(async ({ title }) => { most = Math.max(most, ++open); await new Promise(done => { setTimeout(done, 10); }); open--; if (title === 'b') throw new Error('gone'); return 1; });
   const one = (title: string) => ask({ title, detail: '' }).catch(() => 'wrong');
   expect(await Promise.all([one('a'), one('b'), one('c')])).toEqual([1, 'wrong', 1]); expect(most).toBe(1);
+});
+
+/** One card at a terminal that is none. `keys`: what is pressed, and how long before. */
+async function card(keys: [number, string][], last?: string, more: object = {}) {
+  let out = '', said: unknown = 'open';
+  const input = new PassThrough(), wait = (ms: number) => new Promise(done => { setTimeout(done, ms); });
+  void askOnce({ title: 'Post it?', detail: 'notes', last, ...more }, input, { write: text => { out += text; }, columns: 60 }).then(it => { said = it; });
+  for (const [ms, text] of keys) { await wait(ms); input.write(text); }
+  await wait(80); const was = said; input.write('\x03'); await wait(20); return { said: was, out };
+}
+it('at a terminal only a number or an arrow and then Enter is an answer, never what was typed for something else', async () => {
+  const of = async (keys: [number, string][], last?: string) => (await card(keys, last)).said;
+  expect(await Promise.all([
+    of([[10, 'ls\r']]), of([[10, '1\r']]), of([[10, '1'], [700, '\r']]), of([[10, 'hi'], [700, '\r']]), of([[700, 'k'], [150, '\r']], 'Always'), of([[700, 'l'], [150, '\r']]), of([[700, '1 egg'], [150, '\r']]),
+    of([[700, '1\r']]), of([[700, '\x1b[200~1\x1b[201~'], [150, '\r']]), of([[700, 'x'], [700, '1'], [150, '\r']]), of([[700, '\r']]), of([[700, '9'], [150, '\r']]),
+  ])).toEqual(Array(12).fill('open'));
+  expect(await Promise.all([
+    of([[700, '1'], [150, '\r']]), of([[700, '2'], [150, '\r']]), of([[700, '2'], [150, '\r']], 'Always'), of([[700, '3'], [150, '\r']], 'Always'),
+    of([[700, '\x1b[B'], [150, '\r']]), of([[700, '\x1b[A'], [150, '\r']], 'Always'), of([[700, 'x'], [50, '\x1b[B'], [150, '\r']]), of([[10, '\x1b']]), of([[10, '\x03']]),
+  ])).toEqual([1, 2, 3, 2, 1, 2, 1, 2, 2]);
+}, 15_000);
+it('shows all of what it asks at a terminal, and hides no sign in it', async () => {
+  const { out } = await card([], undefined, { title: `Post "${'long '.repeat(30)}" to Gardens?`, detail: `${'line\n'.repeat(60)}to\u202e\x1b[2Jend` });
+  expect(out).toContain('to Gardens?'); expect(out.match(/ {2}line/g)).toHaveLength(60); expect(out).toContain('\\u{202e}\\u{1b}[2Jend');
 });

@@ -133,15 +133,15 @@ describe('the conversation in the terminal', () => {
     const came: unknown[] = [], wait = (ms: number) => new Promise(done => { setTimeout(done, ms); });
     const getResponseStreaming = vi.fn(async () => {
       const card = cardHere.getStore()!;
-      came.push(...await Promise.all([card({ title: 'May Helper use Tip?', detail: 'Tip: {"what": "50"}\u202e', last: 'Always' }), card({ title: 'Delete it?', detail: 'notes' })])); return answer('Done.');
+      came.push(...await Promise.all([card({ title: 'May Helper use Tip?', detail: 'Tip: {"what": "50"}\u202e', last: 'Always' }), card({ title: `Post "${'a long name '.repeat(9)}" to the channel Gardens?`, detail: 'notes' })])); return answer('Done.');
     });
     const { out } = await talk(async (type, seen) => {
       await type('/auto\r'); await type('go\r'); await vi.waitFor(() => { expect(seen()).toContain('May Helper use Tip?'); }, 4000);
       await type('y'); expect(came).toEqual([]); await wait(650); await type('\x1b[A'); await type('\x1b[A'); await type('\r');
-      await vi.waitFor(() => { expect(seen()).toContain('Delete it?'); }, 4000); await wait(650); await type('3'); await type('\r'); await type('\x1b[A'); await type('\r');
+      await vi.waitFor(() => { expect(seen()).toContain('Gardens?'); }, 4000); await wait(650); await type('3'); await type('\r'); await type('\x1b[A'); await type('\r');
       await vi.waitFor(() => { expect(came).toHaveLength(2); }, 4000);
     }, { getResponseStreaming });
-    expect(came).toEqual([3, 2]); for (const part of ['2. Yes, always', '\\u{202e}', '1, 2 or up', 'What should it do instead?']) expect(out).toContain(part);
+    expect(came).toEqual([3, 2]); expect(out).not.toContain('undefined'); for (const part of ['2. Yes, always', '\\u{202e}', '1, 2 or up', 'What should it do instead?']) expect(out).toContain(part);
   }, 20_000);
 
   it('no voice answers a card on a call, and Esc hangs up', async () => {

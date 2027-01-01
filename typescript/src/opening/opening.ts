@@ -41,6 +41,8 @@ export interface Hands {
   alone(question: string, error: unknown, done: boolean): Promise<string | undefined>;
   look(): Promise<Plan>;
   build(p: Plan): { names: string[]; first: string };
+  /** Which of them cannot start, in words, or nothing. */
+  broken(): Promise<string>;
   /** The other AIs here that do not have it at hand yet, and putting it into their settings. */
   others(): string[];
   joinThem(): string;
@@ -215,7 +217,7 @@ export async function opening(ui: Ui, hands: Hands): Promise<void> {
       l.stop(`You have ${list([...agents ? [many(agents, 'agent')] : [], ...skills ? [many(skills, 'skill')] : []])} here.`);
       const make = await ui.yes(`Shall I make ${p.rappters.length === 1 ? 'a rappter' : `${p.rappters.length} rappters`} of them: ${list(p.rappters.map(r => r.name))}? Your files stay where they are.`);
       if (make === null) return ui.bye(later);
-      if (make) { const { names, first } = hands.build(p); ui.say(`${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: raptr estate ask ${first} "What can you do?"\nTake it back: raptr estate undo`); }
+      if (make) { const { names, first } = hands.build(p); ui.say(`${list(names)} ${names.length === 1 ? 'is' : 'are'} ready. Ask one: raptr estate ask ${first} "What can you do?"\nTake it back: raptr estate undo`); const wrong = await hands.broken(); if (wrong) ui.say(wrong); }
     }
   }
 

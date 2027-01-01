@@ -20,6 +20,8 @@ export type Found = {
   project: string;
   /** The other computer it is on. `path` is then where its copy is here, once it was fetched. */
   on?: string;
+  /** Its file is called otherwise: `agent.py`, `WeatherAgent.py`. */
+  derived?: true;
   /** Its bytes were not fetched yet. */
   missing?: true;
 };
@@ -51,18 +53,26 @@ function read(kind: Kind, path: string): { text: string; sha256: string } | unde
 const copyMark = /(?: ?\(\d+\)| \d+| copy(?: \d+)?| - Copy(?: \(\d+\))?)$/;
 const proper = /^(?!test_|basic_agent|zz_raptr_)[A-Za-z]\w*_agent$/;
 const snake = (name: string) => `${name.replace(/_?Agent$/i, '').replace(/([a-z\d])([A-Z])|([A-Z])([A-Z][a-z])/g, '$1$3_$2$4').toLowerCase()}_agent`;
-/** What an agent is called in a rappter. A Brainstem loads only `<something>_agent.py`, and people also have `agent.py`, `WeatherAgent.py` and copies of copies. */
-function agentName(path: string, text = ''): string | undefined {
+/** Says nothing about what lies in it. */
+const plainFolder = /^(?:\W*|\d[\d\W_]*|src|source|code|main|app|lib|python|py|agents?|scripts?|files?|new|old|my_?stuff|stuff)$/i;
+const asName = (folder: string) => folder.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^A-Za-z\d]+/g, '_').replace(/^[\d_]+|_+$/g, '');
+/** What an agent is called in a rappter. A Brainstem loads only `<something>_agent.py`, and people also have `agent.py`, `WeatherAgent.py` and copies of copies.
+ *  `derived`: its file is not called so, the name was made from what stands in it or from where it lies. */
+function agentName(path: string, text?: string, home = userInfo().homedir): { name: string; derived?: true } | undefined {
   let stem = basename(path, '.py');
   while (copyMark.test(stem)) stem = stem.replace(copyMark, '');
-  if (proper.test(stem)) return stem;
-  const own = stem === 'agent' ? /^[ \t]*class\s+(\w+)\s*\(\s*(?:\w+\.)*BasicAgent\s*\)/m.exec(text)?.[1] ?? 'X' : /^[A-Z]\w*Agent$/.test(stem) ? stem : '';
-  const name = own && snake(/^_*Agent$/i.test(own) ? basename(dirname(path)).replace(/\W+/g, '_') : own);
-  return proper.test(name) ? name : undefined;
+  if (proper.test(stem)) return { name: stem };
+  const camel = /^[A-Z]\w*[a-z\d]Agent$/.test(stem);
+  if (camel && !proper.test(snake(stem)) || !camel && stem !== 'agent') return;
+  if (text === undefined || camel) return { name: camel ? snake(stem) : 'nameless_agent', derived: true };
+  const inIt = /^[ \t]*class\s+(\w+)\s*\(\s*(?:\w+\.)*BasicAgent\s*\)/m.exec(text)?.[1] ?? '';
+  let name = /^_*(?:My)?_*Agent$/i.test(inIt) ? '' : snake(inIt);
+  for (let at = dirname(path); !proper.test(name) && at !== home && dirname(at) !== at; at = dirname(at)) if (!plainFolder.test(basename(at))) { name = snake(asName(basename(at))); break; }
+  return { name: proper.test(name) ? name : `agent_${hash(Buffer.from(text)).slice(0, 8)}_agent`, derived: true };
 }
 
-function about(kind: Kind, path: string, text: string) {
-  if (kind === 'agent') return { name: agentName(path, text) ?? 'nameless_agent', description: quoted(text, 'description'), category: quoted(text, 'category') };
+function about(kind: Kind, path: string, text: string, home?: string) {
+  if (kind === 'agent') return { ...agentName(path, text, home) ?? { name: basename(path, '.py') }, description: quoted(text, 'description'), category: quoted(text, 'category') };
   const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
   return { name: basename(dirname(path)), description: words(/^description:\s*[>|]?-?\s*["']?(.+(?:\r?\n[ \t]+.+)*)/m.exec(head)?.[1] ?? ''), category: '' };
 }
@@ -117,7 +127,7 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
         for (const { line, what } of held) keys.push({ path, line, what, ...(out ? {} : { used: true as const }) });
         if (out) { secrets.push(path); continue; }
         if (unchosen.size && unchosen.get(realpathSync(path)) === it.sha256) { sent.push(path); continue; }
-        all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text), downloaded: path.startsWith(join(home, 'Downloads') + sep), loose: loose.has(dir), project: project(dir) });
+        all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text, home), downloaded: path.startsWith(join(home, 'Downloads') + sep), loose: loose.has(dir), project: project(dir) });
       } catch { /* Gone or closed to us since the folder was read. */ }
     }
   };

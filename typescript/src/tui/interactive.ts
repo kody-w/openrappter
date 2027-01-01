@@ -232,11 +232,14 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   /** Takes the place of the line one types in, which comes back as it was. */
   const drawCard = (work: string[], all: number) => {
     const [card] = cards, choices = card.choices ?? CHOICES, rows = wrap(seen(card.command), screen.wide - 5).map(row => `    ${row}`);
-    const box = (command: string[]) => ['', mint('─'.repeat(all)), cut(`  ${chalk.bold(card.title ? seen(card.title).replace(/\n/g, ' ') : 'May it run this command?')}${cards.length > 1 ? chalk.dim(` (${cards.length - 1} more after it)`) : ''}`, all), ...command, chalk.dim(cut(`    ${plainly(card.why)}`, all)), '',
+    const title = card.title ? seen(card.title).replace(/\n/g, ' ') : 'May it run this command?', more = cards.length > 1 ? chalk.dim(` (${cards.length - 1} more after it)`) : '';
+    // A title can say what it is about, such as where something goes, so it is shown whole as well.
+    const head = () => { const [first, ...others] = wrap(title, all - 2 - width(more)); return card.above || !card.title ? [cut(`  ${chalk.bold(title)}${more}`, all)] : [`  ${chalk.bold(first)}${more}`, ...others.map(row => `  ${chalk.bold(row)}`)]; };
+    const box = (command: string[]) => ['', mint('─'.repeat(all)), ...head(), ...command, ...(card.why ? [chalk.dim(cut(`    ${plainly(card.why)}`, all))] : []), '',
       ...choices.map((one, at) => cut(at === choice ? mint(`  ❯ ${at + 1}. ${one}`) : `    ${at + 1}. ${one}`, all)), chalk.dim(cut(`  ${card.writing ? 'Up and down, then Enter' : `${choices.map((_, at) => at + 1).join(', ')} or up and down, then Enter`} · Esc stops everything`, all))];
     const room = screen.high - 1;
     // Where it does not fit it stands above, whole: nobody says yes to what they cannot see.
-    if (!card.above && (rows.length > ROWS || box(rows).length > room)) { card.above = true; say(`\n  ${chalk.bold(card.title ? 'It is about:' : 'It wants to run:')}\n${rows.join('\n')}`); }
+    if (!card.above && (rows.length > ROWS || box(rows).length > room)) { card.above = true; say(`\n${card.title ? wrap(title, all - 2).map(row => `  ${chalk.bold(row)}`).join('\n') : `  ${chalk.bold('It wants to run:')}`}\n${rows.join('\n')}`); }
     const lines = box(card.above ? [chalk.dim(`    all ${rows.length} line${rows.length === 1 ? '' : 's'} of it stand${rows.length === 1 ? 's' : ''} above`)] : rows), shown = [...work, ...lines].slice(-room);
     screen.show({ lines: shown, at: [shown.length - 1, 0] });
   };

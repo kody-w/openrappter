@@ -1063,7 +1063,7 @@ program
         const { assistant } = await thinker(true, true, true), { Chat } = await import('./terminal/chats.js'), { answerOnce, tellSteps, askOnce, oneAtATime } = await import('./terminal/print.js'), { cardHere } = await import('./security/ask-first.js');
         const ask = () => answerOnce(assistant, new Chat(HOME_DIR, process.cwd()), task, process.stderr.isTTY ? tellSteps(line => console.error(line)) : undefined);
         // Who sits here answers here. A script, or another AI that reads the answer, has the card as before.
-        const { answer } = await (process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? cardHere.run(oneAtATime(askOnce), ask) : ask());
+        const { answer } = await (process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? cardHere.run(oneAtATime(it => askOnce(it)), ask) : ask());
         return process.stdout.isTTY ? (await import('./tui/markdown.js')).renderMarkdown(answer) : answer;
       });
       displayResult(response);

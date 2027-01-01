@@ -45,7 +45,9 @@ Check ($LASTEXITCODE -eq 0) 'openrappter status ends well'
 $page = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18790/' -TimeoutSec 20
 Check ($page.StatusCode -eq 200 -and $page.Content -match '<html') 'the page opens'
 cmd /c 'openrappter tools list --json 2>nul' | Out-File (Join-Path $env:RUNNER_TEMP 'tools.json') -Encoding UTF8
-Check (@(Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'tools.json') | ConvertFrom-Json).Count -gt 5) 'its tools answer without a model'
+$list = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'tools.json')
+$tools = $list | ConvertFrom-Json # Kept first: Windows' own PowerShell hands a list on as one thing, so counted at once it is 1.
+Check (@($tools).Count -gt 5) "its tools answer without a model: $(@($tools).Count) tools in $("$list".Length) letters"
 cmd /c 'openrappter gateway stop 2>&1' | Out-Host
 $said = (cmd /c 'openrappter gateway status 2>&1') -join "`n"
 Check ($said -match 'does not run') 'it stops when told'

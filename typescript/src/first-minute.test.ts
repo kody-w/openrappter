@@ -20,6 +20,12 @@ describe('the first minute on a new computer', () => {
     const { status, stderr } = spawnSync('/usr/bin/git', ['--version'], { env: { DEVELOPER_DIR: '/Library/Developer/NotThere' }, encoding: 'utf8' });
     expect([status, stderr]).toEqual([1, expect.stringContaining('missing DEVELOPER_DIR')]);
   });
+  it.skipIf(process.platform === 'win32')('the compiler that ComputerUse calls keeps the name, so that it stays quiet too', async () => {
+    const { ComputerUseAgent } = await import('./agents/ComputerUseAgent.js');
+    vi.stubEnv('DEVELOPER_DIR', '/Library/Developer/CommandLineTools');
+    const hands = new ComputerUseAgent() as unknown as { runFile(file: string, args: string[]): Promise<{ stdout: string }> };
+    expect((await hands.runFile('/bin/sh', ['-c', 'echo "$DEVELOPER_DIR"'])).stdout.trim()).toBe('/Library/Developer/CommandLineTools');
+  });
   it('the doctor calls nothing found that is not there, and finds what lies beside this Node', () => {
     expect(checkTool('ffmpeg', 'no-such-ffmpeg -version', 'FFmpeg')).toMatchObject({ status: 'warn', message: 'ffmpeg not found' });
     const dir = mkdtempSync(join(tmpdir(), 'beside-')), real = process.execPath;

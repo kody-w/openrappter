@@ -24,13 +24,24 @@ import { shareWithBrainstem } from '../cli/login.js';
 import { brainstemSharingEnabled } from '../providers/borrowed-token.js';
 
 const orNull = <T>(value: T | symbol): T | null => isCancel(value) ? null : value as T;
+/** What somebody types while something is being looked up is not lost: it stands in the next question. */
+export function typedAhead(keys: NodeJS.EventEmitter) {
+  let words = '';
+  const key = (text: string | undefined, k?: { name?: string; ctrl?: boolean; meta?: boolean }) => {
+    if (k?.name === 'backspace') words = [...words].slice(0, -1).join('');
+    else if (k?.name === 'return' || k?.name === 'enter') words = words && `${words.trimEnd()} `;
+    else if (text && !k?.ctrl && !k?.meta && !/[\x00-\x1f\x7f]/.test(text)) words += text;
+  };
+  return { listen: () => { keys.off('keypress', key); keys.on('keypress', key); }, done: () => { keys.off('keypress', key); }, take: () => { const all = words.trim(); words = ''; return all; } };
+}
+const ahead = typedAhead(process.stdin);
 export const terminal: Ui = {
   hello: () => intro('🦖 OpenRappter'),
   say: message => log.message(message),
-  ask: async (message, otherwise) => { const said = orNull(await text({ message, placeholder: otherwise })); return said === null ? null : said?.trim() || otherwise; },
-  yes: async (message, otherwise = true) => orNull(await confirm({ message, initialValue: otherwise })),
-  pick: async (message, options) => orNull(await select({ message, options })) as string | null,
-  busy: message => { const s = spinner(); s.start(message); return { say: t => s.message(t), stop: t => s.stop(t) }; },
+  ask: async (message, otherwise) => { const said = orNull(await text({ message, placeholder: otherwise, initialValue: ahead.take() || undefined })); return said === null ? null : said?.trim() || otherwise; },
+  yes: async (message, otherwise = true) => (ahead.take(), orNull(await confirm({ message, initialValue: otherwise }))),
+  pick: async (message, options) => (ahead.take(), orNull(await select({ message, options })) as string | null),
+  busy: message => { const s = spinner(); s.start(message); ahead.listen(); return { say: t => s.message(t), stop: t => { ahead.done(); s.stop(t); } }; },
   answer: (words, by) => log.message(words.replace(/\*\*(.+?)\*\*/g, (_, bold: string) => chalk.bold(bold)) + (by ? chalk.dim(`\n${by}`) : ''), { symbol: '🦖' }),
   bye: message => outro(message),
 };

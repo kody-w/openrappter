@@ -136,6 +136,7 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
     let client = crate::mind::MindClient::with_timeout(mind, crate::synapse::LONGEST + std::time::Duration::from_secs(150)).here();
     match client.chat_to(to, words.trim(), Some(WINDOW), &before, note) {
         Ok(r) => {
+            if to.is_none() { crate::later::answered(home, words); }
             let p = show_pages(crate::mind::pages(&r.agent_logs));
             let mut v = json!({"ok": true, "sentence": r.text});
             if !p.is_empty() { v["pages"] = p.into(); }
@@ -163,6 +164,8 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
         Err(crate::mind::MindError::Unreachable(w)) if w.contains("timed out") => json!({"ok": false, "sentence": "This is taking very long, and I may still be working on it. Look before you ask for it again."}),
         Err(crate::mind::MindError::BadStatus(500..)) => json!({"ok": false, "sentence": "Something went wrong while I worked on it. Look what is done before you ask again."}),
         Err(crate::mind::MindError::Unreachable(_)) if crate::own_brainstem::words().is_some() => json!({"ok": false, "sentence": crate::own_brainstem::words()}),
+        // It waits for the next AI that can (later.rs), and nobody has to ask again.
+        Err(_) if to.is_none() && crate::later::keep(home, words) => json!({"ok": false, "sentence": crate::later::KEPT}),
         Err(_) => json!({"ok": false, "fix": "again", "sentence": "I couldn't think just now, so nothing was done."}),
     }
 }

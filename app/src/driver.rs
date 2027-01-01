@@ -230,7 +230,7 @@ impl Brainstems {
         // Layers, if any are on, may add to the words, change the reply, or answer while the mind is not signed in.
         let home = crate::needs::home().join(".openrappter");
         // No mind reachable: answer without a model (still.rs), never a "find my mind" stop.
-        let still = |signed_in: bool| { let t = crate::still::answer_as(&home, message, clock_words(), signed_in); Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t, agent_logs: String::new() }) };
+        let still = |signed_in: bool| { let mut t = crate::still::answer_as(&home, message, clock_words(), signed_in); if turn && crate::still::unknown(&t) && crate::later::keep(&home, message) { t = crate::later::KEPT.into(); } Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t, agent_logs: String::new() }) };
         // Private words never go to an outside helper: the door keeps them here (gate.py).
         let kept = self.helper().is_some() && crate::one_mind::private(message, &crate::brainstem::python()) && crate::one_mind::wake();
         if kept { *self.found.lock().unwrap() = Some(crate::mind::own_mind_url()); }
@@ -245,7 +245,7 @@ impl Brainstems {
         }
         let Some(mut a) = self.address_for_ask() else {
             // Its Brainstem was expected and isn't answering: one plain line, then what it can say without it.
-            if crate::mind::own_mind_url() != crate::mind::NO_MIND { return still(true).map(|mut r: MindReply| { r.text = match crate::own_brainstem::words() { Some(w) => w, None => format!("{}. {}", crate::brainstem::DOWN_LINE, r.text) }; r.raw = r.text.clone(); r }); }
+            if crate::mind::own_mind_url() != crate::mind::NO_MIND { return still(true).map(|mut r: MindReply| { r.text = match crate::own_brainstem::words() { Some(w) if r.text == crate::later::KEPT => format!("{w} {}", crate::later::TOO), Some(w) => w, None => format!("{}. {}", crate::brainstem::DOWN_LINE, r.text) }; r.raw = r.text.clone(); r }); }
             return still(true);
         };
         let words = crate::layers::before_ask(&home, message);
@@ -282,6 +282,7 @@ impl Brainstems {
             if let Some(b) = back { a = b; r = ask(&a); }
         }
         let r = r.map(|mut reply| { reply.text = crate::layers::after_reply(&home, message, &reply.text); reply });
+        if turn && r.is_ok() { crate::later::answered(&home, message); }
         // Practice: ask the offline path the same question, off to the side, changing nothing (shadow.rs).
         if let Ok(reply) = &r { let (h, m, t) = (home.clone(), message.to_string(), reply.text.clone()); std::thread::spawn(move || crate::shadow::record(&h, &m, &t)); }
         // Not signed in: answer with no model (downloaded layers first, then the saved-chat engine and the basics).

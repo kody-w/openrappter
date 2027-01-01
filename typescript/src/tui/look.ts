@@ -157,13 +157,22 @@ export function lastLines(text: string, most: number, wide: number): string[] {
 }
 
 /** The raptr: one of them, and many are rappter. It blinks now and then, runs while it works, and shows how it feels for a moment. */
-export const BESIDE = 16;
+export const BESIDE = 18, PET = 16, PET_ROWS = 6;
 export type Mood = 'petted' | 'glad' | 'sorry';
-const PETTED = ['♥ rawr! ♥', 'hehe', 'again!', '*happy tail*', 'mrrrp ♥'];
+const PETTED = ['♥ rawr ♥', 'hehe', 'again!', 'tail wag', 'mrrrp ♥'];
+/** A velociraptor, four pixels to a letter: `e` is the eye, `c` the jaw when it is shut, `o` when it is open. */
+const HEAD = ['...#######', '.###e######', '############', 'c#c#c#######', '.....######..................%%', 'oooooooo.####............%%%%%'];
+const BODY = ['.........#################%%', '.....####################', '...###.################'];
+const TAIL_DOWN = ['.....######', 'oooooooo.####', '.........######################', '.....#######################'];
+const STANDS = ['...#.#..####....#####', '.........##.......###', '......#####.....#####'], STEPS = ['...#.#...####..####', '..........##....##', '........####..####'];
+const BLOCKS = ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█';
 export function raptor(turn: number, works: boolean, name: string, mood?: Mood, times = 0): string[] {
-  const eye = mood === 'sorry' ? 'x' : mood ? '^' : works ? 'o' : turn % 24 === 23 ? '-' : 'o', step = (works || mood === 'petted') && turn % 2;
-  const heart = mood === 'petted' ? [['   ♥', '♥   '], ['  ♥ ♥', ' ♥  ♥']][times % 2][turn % 2] : '';
-  const art = [`  ___${heart}`, ` / ${eye} \\_`, `${step ? ' VVv ' : ' \\VVv'}  \\__,${mood === 'petted' && turn % 2 ? '~-' : '-~'}`, step ? '   "\\_\\>_/' : '   "\\_/_/'];
-  const room = 13, label = cut(mood === 'petted' ? PETTED[times % PETTED.length] : mood === 'glad' ? 'done!' : mood === 'sorry' ? 'oh no' : name, room);
-  return [...art.map(one => mint(one.padEnd(room))), mint(`${' '.repeat(Math.max(0, Math.floor((room - width(label)) / 2)))}${label}`)];
+  const odd = turn % 2 === 1, moves = (works || mood === 'petted') && odd, shut = mood === 'sorry' || (works && !mood && odd);
+  const on = `#%${mood === 'sorry' || (!works && !mood && turn % 24 === 23) ? 'e' : ''}${shut ? 'c' : 'o'}`;
+  const drawn = moves ? [...HEAD.slice(0, 4), ...TAIL_DOWN, BODY[2], ...works ? STEPS : STANDS] : [...HEAD, ...BODY, ...STANDS];
+  const has = (x: number, y: number) => on.includes(drawn[y][x] ?? '.') ? 1 : 0;
+  const art = Array.from({ length: drawn.length / 2 }, (_, row) => Array.from({ length: PET }, (_, at) => { const x = at * 2, y = row * 2; return BLOCKS[has(x, y) + 2 * has(x + 1, y) + 4 * has(x, y + 1) + 8 * has(x + 1, y + 1)]; }).join(''));
+  // What it says stands beside its head, where the picture is empty.
+  const label = cut(mood === 'petted' ? PETTED[times % PETTED.length] : mood === 'glad' ? 'done!' : mood === 'sorry' ? 'oh no' : name, PET - 7);
+  return art.map((one, row) => mint(row ? one : `${one.slice(0, 7)}${label}${' '.repeat(Math.max(0, PET - 7 - width(label)))}`));
 }

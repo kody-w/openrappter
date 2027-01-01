@@ -172,7 +172,7 @@ export const trials = (part: 'whole' | 'doors' | 'updaters' | 'rest') => describ
     writeFileSync(join(tree, 'typescript', 'package.json'), readFileSync(join(tree, 'typescript', 'package.json'), 'utf8').replace('mkdir -p dist', 'sleep 47.11; mkdir -p dist'));
     git('commit', '-qam', 'slow');
     expect((await liveTrial(tree, git('rev-parse', 'HEAD'), dir, 4_000)).unsure).toMatch(/did not end in time/);
-    expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toMatch(/^sleep 47\.11/m);
+    expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8', maxBuffer: 2 ** 26 })).not.toMatch(/^sleep 47\.11/m);
   });
 
   it('does not take a build that was never started for one that was put back', async () => {

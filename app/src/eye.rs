@@ -47,7 +47,7 @@ fn held(file: &Path) -> Result<Value, String> {
     let mut c = crate::layers::py_cmd(&py);
     if Path::new("/usr/bin/sandbox-exec").is_file() {
         let plain = c; c = Command::new("/usr/bin/sandbox-exec");
-        c.args(["-p", "(version 1)(allow default)(deny file-write*)(allow file-write* (literal \"/dev/null\")(literal \"/dev/dtracehelper\"))(deny network-outbound (remote ip \"localhost:*\")(remote unix-socket))(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))(deny appleevent-send)(deny lsopen)(deny job-creation)(deny signal)(allow signal (target same-sandbox))"]);
+        c.args(["-p", "(version 1)(allow default)(deny file-write*)(allow file-write* (literal \"/dev/null\")(literal \"/dev/dtracehelper\"))(deny network-outbound (remote ip \"localhost:*\")(remote unix-socket)(remote ip6 \"*:*\"))(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))(deny appleevent-send)(deny lsopen)(deny job-creation)(deny signal)(allow signal (target same-sandbox))"]);
         c.arg(plain.get_program()).args(plain.get_args());
         for (k, v) in plain.get_envs() { if let Some(v) = v { c.env(k, v); } }
     }

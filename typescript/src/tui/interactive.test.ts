@@ -14,6 +14,7 @@ import { ShellAgent } from '../agents/ShellAgent.js';
 import { ModelClosedError } from '../providers/model-closed.js';
 import { Chat, kept } from '../terminal/chats.js';
 import { onlyPlans } from '../security/plan-only.js';
+import { asksHere } from '../security/ask-first.js';
 import { width } from './screen.js';
 import { doing, outcome, plainly, shown, startInteractiveChat, whenNoAnswer, words, type InteractiveChatOptions } from './interactive.js';
 
@@ -114,6 +115,33 @@ describe('the conversation in the terminal', () => {
       expect(out).toContain('a command with a key in it'); expect(out).not.toContain('abcdefgh'); for (const { group } of mine) expect(out).toContain(`kill -- -${group}`);
     } finally { for (const { group } of mine) try { process.kill(-group); } catch { /* It has ended. */ } }
   });
+
+  it('talks on a call: listens, works, says the answer and listens again, until somebody says goodbye', async () => {
+    // Ears that hear one sentence each time they are asked to listen.
+    const ears = { command: process.execPath, args: ['-e', `const say = it => console.log(JSON.stringify(it)), all = ['/quit is what I read on a sign', 'run the tests', 'Okay, goodbye.'];
+      say({ state: 'ready' }); require('readline').createInterface({ input: process.stdin }).on('line', line => { if (line !== 'listen') return; const one = all.shift(); say({ state: 'listening' }); say({ words: one.slice(0, 5) }); setTimeout(() => say({ said: one }), 60); }).on('close', () => process.exit())`] };
+    const said = join(home, 'said.txt'), voice = { command: process.execPath, args: ['-e', `process.stdin.on('data', text => require('fs').appendFileSync(${JSON.stringify(said)}, text + '|'))`] };
+    const getResponseStreaming = vi.fn(async (asked: string, onDelta: Streams[1]) => { const text = asked.includes('tests') ? 'They **pass**, see `npm test`.' : 'A sign.|||VOICE|||It is a sign.'; onDelta!(text); return answer(text); });
+    const { out, it } = await talk(async (type, seen) => { await type('/call\r'); await vi.waitFor(() => { expect(seen()).toContain('The call is over.'); }, 8000); await type('typed\r'); }, { getResponseStreaming } as never, { call: { ears, voice } });
+    expect(getResponseStreaming.mock.calls.map(([asked]) => asked)).toEqual(['/quit is what I read on a sign', 'run the tests', 'typed']); // Words are words, never a command.
+    expect(readFileSync(said, 'utf8')).toBe('It is a sign.|They pass, see .|'); // And nothing aloud after the call.
+    for (const part of ['Listening…', '/quit', 'Esc hangs up', '❯ run the tests', '● They pass']) expect(out).toContain(part);
+    expect(it.setCharacter).toHaveBeenCalledWith({ voice: true }); expect(it.setCharacter).toHaveBeenLastCalledWith({ voice: false });
+  }, 15_000);
+
+  it('no voice answers a card on a call, and Esc hangs up', async () => {
+    const heard = join(home, 'heard.txt'), ears = { command: process.execPath, args: ['-e', `const fs = require('fs'), say = it => console.log(JSON.stringify(it)); let first = true;
+      say({ state: 'ready' }); require('readline').createInterface({ input: process.stdin }).on('line', line => { fs.appendFileSync(${JSON.stringify(heard)}, line + '|'); if (line === 'listen' && first) { first = false; say({ said: 'clean up' }); setTimeout(() => { say({ words: 'yes' }); say({ said: 'yes' }); say({ said: '1' }); }, 300); } }).on('close', () => process.exit())`] };
+    let ran: unknown = 'not asked';
+    const getResponseStreaming = vi.fn(async () => { ran = await asksHere.getStore()!.ask('rm -rf old', 'It deletes.'); return answer('Done.'); });
+    const { out } = await talk(async (type, seen) => {
+      await type('/call\r'); await vi.waitFor(() => { expect(seen()).toContain('May it run this command?'); }, 5000);
+      await new Promise(done => { setTimeout(done, 700); }); expect(ran).toBe('not asked'); expect(readFileSync(heard, 'utf8')).toBe('listen|stop|'); // The microphone is off while it works.
+      await type('\x1b'); await vi.waitFor(() => { expect(readFileSync(heard, 'utf8')).toBe('listen|stop|listen|'); }, 5000); expect(ran).toBe(false);
+      await type('\x1b'); expect(seen()).toContain('The call is over.');
+    }, { getResponseStreaming }, { call: { ears, voice: { command: process.execPath, args: ['-e', ''] } } });
+    expect(out).not.toContain('❯ yes'); expect(getResponseStreaming).toHaveBeenCalledTimes(1);
+  }, 15_000);
 
   it('leaves only while the hint for it stands there', async () => {
     let end = () => {}, left = true;

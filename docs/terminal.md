@@ -23,6 +23,8 @@ It looks at your files, changes them and says what it does while it does it. Bef
 
 While a command you allowed runs, the last lines it printed stand under it. Ctrl+O shows all that came of what the AI did for your last question, as far as the AI got it.
 
+`/call` is a call with it, hands-free, on a Mac with macOS 26 or newer: it listens, shows what it heard, works, says the answer and listens again. What you say becomes words on the Mac itself, and only the words go to the AI you use. While it works or speaks the microphone is off. When a command needs your answer it says so, and you answer on the keyboard: no voice can say yes. Hang up with Esc, or say goodbye; after five minutes without a word it hangs up by itself. The first call makes the part that listens, which needs Apple's command line tools, and the Mac asks whether your terminal may use the microphone.
+
 `/undo` takes back what the AI changed in files for your last question, and once more the one before. A file that was changed since by you or by a command stays as it is, and it says so. What a command changed is not taken back, and after you leave `raptr` nothing is. Ctrl+C empties the line, and twice leaves. What a command of the AI left running, such as a server, goes on after that: the line below counts it, and when you leave it says which command it was and how to stop it. It does not see what made itself independent, such as a container or a service. A long paste stands in the line as one sign, and goes along in full.
 
 ## Auto mode

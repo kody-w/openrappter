@@ -15,7 +15,7 @@ export const speakAloud = (text: string, voice?: string) => (voice ? say(text, [
 
 /** What of an answer can be heard: no code, no addresses, no marks. */
 export const forSpeech = (text: string) => text
-  .replace(/```[\s\S]*?```/g, '').replace(/`[^`]+`/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[#*_~>]/g, '')
+  .replace(/```[\s\S]*?```/g, '').replace(/`[^`]+`/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/(?<=\w)_(?=\w)/g, ' ').replace(/[#*_~>]/g, '')
   .replace(/https?:\/\/\S+/g, '').trim().replace(/\n+/g, '. ').slice(0, 500);
 
 /** Play a sound file with whatever this system has. The name is an argument. */

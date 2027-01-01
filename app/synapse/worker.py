@@ -336,7 +336,7 @@ def _asks_first(name, args):
     elif name in ("CopilotCLI", "ClaudeCode") and a.get("task") and a.get("action") not in ("result", "list"):
         ask = "Let %s work on this by itself?" % ("Copilot" if name == "CopilotCLI" else "Claude"), "It may change files and run programs without asking again. The job: " + a["task"] + more, "Let it work"
     elif name == "KeepAnEye" and a.get("action") not in ("stop", "list") and a.get("ability"):
-        ask = "Let %s look by itself from now on?" % a["ability"][:60], "I run it again and again, every %s minutes, without an AI and without asking again, until you say stop. You hear of it when something is wrong. It says of itself that it only looks; one that doesn't is refused. It can read your files and use the internet.%s" % (_every(a.pop("minutes", "")), " It can't change files here." if sys.platform == "darwin" else "") + "\nability: " + a["ability"], "Yes, keep an eye on it"
+        ask = "Let %s look by itself from now on?" % a["ability"][:60], "I run it again and again, every %s minutes, without an AI and without asking again, until you say stop. You hear of it when something is wrong. It says of itself that it only looks; one that doesn't is refused. It can read your files and use the internet.%s" % (_every(a.pop("minutes", "")), " It can't change files here." if __import__("sys").platform == "darwin" else "") + "\nability: " + a["ability"], "Yes, keep an eye on it"
     elif name == "iMessage" and a.get("message"):
         ask = "Send this text?", 'To: %s\nIt goes out from your own account: "%s"%s' % (a.get("recipient") or "somebody", a["message"], more), "Send it"
     else:

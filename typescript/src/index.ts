@@ -2,6 +2,7 @@ import { program } from 'commander';
 import { spinner, confirm, isCancel } from '@clack/prompts';
 import chalk from 'chalk';
 import { exec, spawn } from 'child_process';
+import { setPriority, userInfo } from 'node:os';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
@@ -9,18 +10,20 @@ import { fileURLToPath } from 'url';
 import { AgentRegistry } from './agents/index.js';
 import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
-import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
-import { autoAuthIfNeeded, resolveGithubToken, watchSignIn } from './copilot-check.js';
+import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, configFault, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
+import { autoAuthIfNeeded, lastTokenWasChecked, resolveGithubToken, watchSignIn } from './copilot-check.js';
 import { closedNow, saysClosed } from './providers/closed-note.js';
 import { chat, displayResult, isError, resetChatProvider, unanswered } from './chat.js';
 import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
-import { chatReply, drainLater, goOnAfterCards, modelUnavailable, saveForLater } from './gateway/later.js';
-import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
+import { offering } from './agents/hands.js';
+import { chatReply, drainLater, goOnAfterCards, modelUnavailable, remind, saveForLater } from './gateway/later.js';
+import { BAR_OPEN_COMMAND, closedAppLine, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
-import { readWords, refuseUnknownWords } from './words.js';
+import { helpWords, readWords, refuseUnknownWords } from './words.js';
 import { registerHatchCommand } from './cli/hatch.js';
 import { registerTableCommand } from './cli/table.js';
+import { registerWindowCommand } from './cli/window.js';
 import { registerNeedsCommand } from './cli/needs.js';
 import { registerVisitCommand } from './cli/visit.js';
 import { registerBenchCommand } from './cli/bench.js';
@@ -32,21 +35,26 @@ import { registerStoryCommand } from './cli/story.js';
 import { beBorn, identity, learnedNow, pulse } from './story/index.js';
 import { fetchGitHubUsername } from './gateway/methods/auth-methods.js';
 import { homeDir } from './lan/peers.js';
+import { registerAppCommand } from './cli/app.js';
 import { registerBuilderCommand } from './cli/builder.js';
 import { registerDeviceCommand } from './cli/device.js';
 import { registerEstateCommand } from './cli/estate.js';
 import { registerOnboardCommand } from './cli/onboard.js';
 import { registerLocalCommand } from './cli/local.js';
 import { localSettings } from './providers/local-settings.js';
+import { asClaude } from './providers/claude-code.js';
+import { rarNames, registerRarsCommand, runRar } from './cli/rars.js';
 import { registerPackCommand } from './cli/pack.js';
 import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
 import { leadFormation, listFormations, registerLanCommand, remoteTask } from './cli/lan.js';
 import { registerLoginCommand } from './cli/login.js';
 import { exactly } from './gateway/plain.js';
-import { plainHelp } from './help.js';
-import { registerToolsCommand, runTool, exitCode } from './cli/tools.js';
-import { gatewayAlive, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
+import { placeNames } from './names.js';
+import { plainHelp, sayWhatIsMissing } from './help.js';
+import { registerConnectCommand } from './cli/connect.js';
+import { apart, registerToolsCommand, runTool, exitCode } from './cli/tools.js';
+import { gatewayAlive, gatewayStatus, keepGateway, portHeld, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
 import { olderBody } from './lan/holdings.js';
 import { thisMachine } from './visits/index.js';
@@ -54,7 +62,7 @@ import { thisMachine } from './visits/index.js';
 const execAsync = promisify(exec);
 
 const EMOJI = '🦖';
-const NAME = 'openrappter';
+const NAME = 'raptr';
 
 // Initialize agent registry
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -104,11 +112,11 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   // Without a sign-in nothing can answer. With one, only an answer shows that it does: there may be no credits.
   if (!githubToken && !localSettings()) (await import('./gateway/model-state.js')).markModel(false);
   if (githubToken) {
-    log(`${EMOJI} Copilot token validated`);
+    log(lastTokenWasChecked() ? `${EMOJI} Copilot token validated` : `${EMOJI} Signed in to GitHub Copilot, but it cannot be reached just now`);
   } else if (localSettings()) {
     log(`${EMOJI} No GitHub sign-in: the local model answers`);
   } else {
-    console.warn(`${EMOJI} No GitHub token found. Run 'openrappter onboard' to set up Copilot.`);
+    console.warn(`${EMOJI} No GitHub token found. Run 'raptr onboard' to set up Copilot.`);
   }
 
   const assistant = new Assistant(agents, {
@@ -142,6 +150,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     console.warn(`${EMOJI} Soul restore skipped: ${(err as Error).message}`);
   }
   server.setRappterManager(rappterManager);
+  (await import('./estate/build.js')).estateHears.add(() => rappterManager.inStep()); // Made while this runs: known at once.
 
   // Set up channel registry — register all channels so they appear in the UI
   const channelRegistry = new ChannelRegistry();
@@ -222,7 +231,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     process.platform === 'darwin'
     && imessageSelfId
   ) {
-    imessage.onMessage(async (incoming) => {
+    const { fromOutside } = await import('./gateway/elsewhere.js');
+    imessage.onMessage((incoming) => fromOutside.run(true, async () => {
       try {
         const contactKey = (incoming.conversationId || '').toLowerCase();
         const isGroupChat = !!(incoming.metadata as any)?.isGroupChat;
@@ -319,7 +329,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
           }
         }
 
-        const result = await activeAssistant.getResponse(prompt, undefined, undefined, chatKey);
+        const result = await (await import('./security/ask-first.js')).typed.run(incoming.content, () => activeAssistant.getResponse(prompt, undefined, undefined, chatKey));
         let reply = result.content;
         const voiceIdx = reply.indexOf('|||VOICE|||');
         let voiceText = '';
@@ -445,7 +455,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
           : `${EMOJI} Something went wrong processing that. Try again in a moment.`;
         await imessage.send(conversationId, { channel: 'imessage', content });
       }
-    });
+    }));
 
     try {
       await imessage.connect();
@@ -464,7 +474,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
       log(`${EMOJI} Telegram ← ${incoming.senderName}: ${incoming.content}`);
 
       let reply = await chatReply(assistant, {
-        text: incoming.content, channel: 'telegram', conversationId: incoming.conversationId!, sessionId: chatId, from: incoming.sender,
+        text: incoming.content, channel: 'telegram', conversationId: incoming.conversationId!, sessionId: chatId, from: incoming.sender, by: incoming.senderName,
       });
       // Strip |||VOICE||| delimiter — only send the formatted part
       const voiceIdx = reply.indexOf('|||VOICE|||');
@@ -502,18 +512,23 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     return list;
   });
 
+  const byName = new (await import('./agents/RappterAgent.js')).RappterAgent();
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
-    if (req.history) assistant.recall(conversationKey, req.history);
+    if (req.ai) {
+      const model = assistant.getModel(), said = await byName.named(req.ai, req.message, req.history ?? [], { githubToken: assistant.getGithubToken(), model }, req.signal);
+      return { sessionId: conversationKey, ...said, model, finishReason: 'stop' as const };
+    }
+    if (req.history) assistant.recall(conversationKey, req.history, req.missed, req.exact);
     let agentLogs: string[] = [], model: string | undefined;
-    const content = await chatReply(
+    const content = await offering.run(req.hands ?? [], () => chatReply(
       assistant,
       {
         text: req.message, channel: req.channelId || 'webchat',
         conversationId: req.conversationId || conversationKey, sessionId: conversationKey,
       },
       stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once, req.signal, (logs, by) => { agentLogs = logs; model = by; },
-    ).finally(() => { if (req.once) assistant.clearConversation(conversationKey); });
+    )).finally(() => { if (req.once) assistant.clearConversation(conversationKey); });
     return {
       sessionId: req.sessionId ?? 'default',
       content,
@@ -540,6 +555,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   // Before anybody can ask: a job made while the rest starts must not go to a list nothing runs from.
   const { CronService } = await import('./cron/service.js');
   const cronService = new CronService();
+  (await import('./agents/their-place.js')).workWhereTheyLook(HOME_DIR);
   const cronJobList = await (await import('./gateway/cron-jobs.js')).cronJobs(cronService, path.join(HOME_DIR, 'cron.json'));
   server.setCronService(cronJobList);
   (await import('./agents/CronAgent.js')).scheduler.jobs = cronJobList; // The jobs the Cron agent makes are these, and run.
@@ -560,6 +576,9 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   setInterval(() => void goOnAfterCards(channelRegistry, server).catch(error => console.error('Could not go on after a card:', error)), 2000).unref();
   void drain();
+  const reminds = () => void remind(assistant, channelRegistry, server).catch(error => console.error('Could not remind:', error));
+  reminds();
+  setInterval(reminds, 10_000).unref();
   const laterTimer = setInterval(drain, 5 * 60_000);
   laterTimer.unref();
 
@@ -568,6 +587,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const live = async () => {
     try {
       const home = homeDir();
+      (await import('./estate/over-brainstem.js')).recheck(home, true); // Those over the Brainstem have a history of their own.
       if (!identity(home)) {
         const token = owner ? undefined : await resolveGithubToken();
         owner ??= token ? await fetchGitHubUsername(token) : undefined;
@@ -588,28 +608,60 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   setTimeout(() => void live(), 60_000).unref();
   setInterval(() => void live(), 5 * 60_000).unref();
 
+  // An AI that was added since the setup, where the one yes was for those as well (estate/connect.ts).
+  const joins = async () => {
+    try {
+      const { joinNew } = await import('./estate/connect.js'), { startOf } = await import('./cli/connect.js');
+      joinNew(homeDir(), userInfo().homedir, startOf);
+    } catch (error) { console.error('Could not look for new AIs:', error instanceof Error ? error.message : error); }
+  };
+  setTimeout(() => void joins(), 90_000).unref();
+  setInterval(() => void joins(), 60 * 60_000).unref();
+
+  // The estate of all computers (estate/everywhere.ts): the search is a process of its own and the least important one, so it holds nobody up.
+  let tending = false, traded = Date.now();
+  const tend = async () => {
+    if (tending) return;
+    tending = true;
+    try {
+      const { due, tradeAll } = await import('./estate/everywhere.js'), { config, localPeer } = await import('./lan/peers.js'), home = homeDir(), { lan } = config(home);
+      if (due(home)) await new Promise<void>(done => {
+        const child = spawn(process.execPath, [process.argv[1], 'estate', 'refresh'], { stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, timeout: 20 * 60_000 });
+        if (child.pid) try { setPriority(child.pid, 10); } catch { /* It runs as the others do. */ }
+        child.once('error', () => done()).once('exit', () => done());
+      });
+      // Also when nothing is shared here yet: another computer may be asking, and may have no way in.
+      else if (lan.enabled && Date.now() - traded > 5 * 60_000) { traded = Date.now(); await tradeAll(await localPeer(home, lan)); }
+    } catch (error) { console.error('Could not look after the estate:', error instanceof Error ? error.message : error); } finally { tending = false; }
+  };
+  setInterval(() => void tend(), 20_000).unref();
+
   // ── Cron Service — load jobs and start scheduler ──
-  const { JobWaits } = await import('./cron/types.js');
+  const quietJobs = new Set<string>();
+  const { JobQuiet, JobWaits } = await import('./cron/types.js');
   const automation = new (await import('./cron/automation.js')).Automation(HOME_DIR, () => agents, assistant);
   setInterval(() => void automation.afterCards(cronService).catch(error => console.error('A job could not go on after its card:', error)), 2000).unref();
   cronService.onEvent(event => { if (event.type === 'job:removed') automation.forget(event.jobId); });
+  const tellJobs = new (await import('./cron/tell.js')).TellJobs(HOME_DIR, id => cronService.getJob(id), { ...(await import('./cron/tell.js')).ways, there: chat => server.hasChat(chat) });
+  cronService.onEvent(event => void tellJobs.hear(event));
   setInterval(() => void automation.catchUp(cronService).catch(error => console.error('What waited for an AI could not be done:', error)), 5 * 60_000).unref();
   try {
     await cronService.start({
       execute: async (agentId, message, job) => {
-        console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
+        if (!quietJobs.has(job.id)) console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
         try {
-          const result = await automation.run(job, id => id === 'Assistant' || id === NAME);
-          const content = agentId === 'Assistant' || agentId === NAME ? result.split('|||VOICE|||')[0].trim() : result;
+          const result = await automation.run(job, id => id === 'Assistant' || id === NAME || id === 'openrappter');
+          const content = agentId === 'Assistant' || agentId === NAME || agentId === 'openrappter' ? result.split('|||VOICE|||')[0].trim() : result;
           console.log(`${EMOJI} Cron done: agent=${agentId} result=${content.slice(0, 80)}`);
           return content;
         } catch (err) {
-          if (err instanceof JobWaits) console.log(`${EMOJI} Cron waits: ${job.name}: ${err.message}`);
+          if (err instanceof JobQuiet) quietJobs.add(job.id); // Every minute would fill the log.
+          else if (err instanceof JobWaits) console.log(`${EMOJI} Cron waits: ${job.name}: ${err.message}`);
           else console.error(`${EMOJI} Cron error: agent=${agentId}`, (err as Error).message);
           throw err;
         }
       },
-    });
+    }, path.join(HOME_DIR, 'cron-seen.json'));
     // Send cron job results to Telegram when connected
     const CRON_TELEGRAM_CHAT_ID = process.env.CRON_TELEGRAM_CHAT_ID;
     cronService.onEvent(async (event) => {
@@ -744,6 +796,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     }
 
     const oldModel = assistant.getModel();
+    if (asClaude(params.model)) throw new Error('Claude Code answers only in the terminal: raptr, then /model opus');
     assistant.setModel(params.model);
 
     // Persist to .env so it survives restarts
@@ -815,16 +868,22 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 // ═══════════════════════════════════════════════════════════════════════════════
 
 program
-  .name('openrappter')
-  .description(`${EMOJI} ${NAME} — Local-first AI agent powered by GitHub Copilot SDK`)
+  .name('raptr')
+  .description(`${EMOJI} ${NAME} — The AI that eats other AIs. Specialization is for insects.`)
   .version(VERSION);
 
 // Default command: interactive chat
 program
   .argument('[message...]', 'Message to send')
   .option('-t, --task <task>', 'Run a single task')
+  .option('-p, --print', 'Do one task with all its tools and print only the answer; takes what is piped in')
+  .option('--json', 'With -p: the answer as JSON, with the steps')
+  .option('--look', 'With -p: it may read and search, and can change nothing')
+  .option('-m, --model <model>', 'Which model answers')
+  .option('-c, --continue', 'Go on with the last conversation of this folder')
+  .option('-r, --resume <id>', 'Go on with this conversation')
   .option('--on <peer-name>', 'Run --task on a paired machine or best:ability,ability')
-  .option('--formation <name>', 'Lead the pack on --task as a pack, flock, swarm or hive (list: openrappter formations)')
+  .option('--formation <name>', 'Lead the pack on --task as a pack, flock, swarm or hive (list: raptr formations)')
   .option('--wait', 'Wait for a queued LAN result (default)', true)
   .option('--no-wait', 'Return the queued LAN task ID immediately')
   .option('--ttl <seconds>', 'LAN task lifetime in seconds (default 3600)', Number)
@@ -882,13 +941,31 @@ program
       return;
     }
 
-    const stay = () => stayForCards(() => console.log(`${EMOJI} There is a card for you: openrappter needs list. I wait for your answer.`));
+    const stay = () => stayForCards(() => console.log(`${EMOJI} There is a card for you: raptr needs list. I wait for your answer.`));
     if (options.task) stay();
+
+    if (options.model) { process.env.OPENRAPPTER_MODEL = asClaude(options.model) ?? options.model; modelNamed = true; }
+    if (options.look && !options.print) throw new Error('--look goes with -p: raptr -p --look "…"');
+    if (options.print || options.continue || options.resume) {
+      const { Chat } = await import('./terminal/chats.js');
+      const before = options.continue || options.resume ? Chat.open(HOME_DIR, process.cwd(), options.resume) : undefined;
+      if (options.resume && !before) throw new Error(`There is no conversation ${options.resume}. Those there are: raptr, then /resume`);
+      const said = words.join(' ');
+      if (!options.print) { await interactiveMode({ chat: before, first: said || undefined }); return; }
+      const { piped, printAnswer } = await import('./terminal/print.js');
+      const given = await piped();
+      if (!given.trim() && !said) throw new Error('Say what to do: raptr -p "…"');
+      stay();
+      const { assistant, agents } = await thinker(true, false, true);
+      if (!await printAnswer({ assistant, agents, task: said, given, chat: before ?? new Chat(HOME_DIR, process.cwd()), json: options.json, look: options.look })) process.exitCode = 1;
+      process.stdout.write('', () => process.exit()); // Not before a slow reader has it all.
+      return;
+    }
 
     if (options.exec) {
       const agent = await registry.getAgent(options.exec);
       if (!agent) {
-        console.error(`Agent '${options.exec}' not found. Those there are: openrappter tools`);
+        console.error(`Agent '${options.exec}' not found. Those there are: raptr tools`);
         process.exitCode = 2;
         return;
       }
@@ -926,7 +1003,7 @@ program
       if (await gatewayAlive(running)) { // The usual case: it runs in the background and has the page already.
         const url = `http://127.0.0.1:${running}`;
         const page = await fetch(url, { signal: AbortSignal.timeout(5000) }).then(r => r.status, () => 0);
-        if (page === 404) throw new Error(`OpenRappter runs on port ${running}, but without its page. Stop it (openrappter gateway stop), then: openrappter gateway start. A copy from source needs npm run build:page first.`);
+        if (page === 404) throw new Error(`OpenRappter runs on port ${running}, but without its page. Stop it (raptr gateway stop), then: raptr gateway start. A copy from source needs npm run build:page first.`);
         console.log(`${EMOJI} ${url}`);
         openPage(url);
         return;
@@ -986,7 +1063,13 @@ program
       return;
     }
     if (message) {
-      const response = await chat(message, registry);
+      const response = await chat(message, registry, '', false, async task => {
+        const { assistant } = await thinker(true, true, true), { Chat } = await import('./terminal/chats.js'), { answerOnce, tellSteps, askOnce, oneAtATime } = await import('./terminal/print.js'), { cardHere } = await import('./security/ask-first.js');
+        const ask = () => answerOnce(assistant, new Chat(HOME_DIR, process.cwd()), task, process.stderr.isTTY ? tellSteps(line => console.error(line)) : undefined);
+        // Who sits here answers here. A script, or another AI that reads the answer, has the card as before.
+        const { answer } = await (process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? cardHere.run(oneAtATime(it => askOnce(it)), ask) : ask());
+        return process.stdout.isTTY ? (await import('./tui/markdown.js')).renderMarkdown(answer) : answer;
+      });
       displayResult(response);
       if (unanswered()) process.exitCode = 1; // A script, or another AI, reads that.
       return;
@@ -1016,18 +1099,23 @@ registerFindingsCommand(program);
 registerRerunCommand(program);
 registerStoryCommand(program);
 registerBuilderCommand(program);
+registerAppCommand(program);
 registerDeviceCommand(program);
 registerLocalCommand(program);
 registerEstateCommand(program);
+registerRarsCommand(program);
 registerPackCommand(program);
 registerAbsorbCommand(program);
 registerLanCommand(program);
 registerLoginCommand(program);
 registerGatewayCommand(program);
 registerDoctorCommand(program);
-program.command('status').description('Show status').action(async () => {
-  await registry.discoverAgents();
-  await statusCommand();
+program.command('status').description('Show status').option('--json', 'Print it as JSON, for a script or another AI').action(async (options: { json?: boolean }) => {
+  if (!options.json) { await registry.discoverAgents(); return statusCommand(); }
+  // Somebody's own agent can print while it loads.
+  let said = '';
+  await apart(async () => { await registry.discoverAgents(); await statusCommand(text => { said = text; }); });
+  process.stdout.write(`${said}\n`, () => process.exit()); // An agent can have left something running.
 });
 
 program
@@ -1036,10 +1124,12 @@ program
   .action(() => listFormations());
 
 registerOnboardCommand(program);
-registerToolsCommand(program, async () => {
+const asTools = async () => {
   for (const [key, value] of Object.entries(await loadEnv())) process.env[key] ||= value;
   return registry.getAllAgents();
-});
+};
+registerToolsCommand(program, asTools);
+registerConnectCommand(program, asTools);
 
 // Reset command
 program
@@ -1057,6 +1147,11 @@ program
       { path: path.join(HOME_DIR, 'credentials', 'github-token.json'), label: 'cached GitHub token' },
       { path: path.join(HOME_DIR, 'model-closed.json'), label: 'note of when the AI answers again' },
       { path: path.join(HOME_DIR, 'memory.json'), label: 'memory store' },
+      // What each person in a chat told, by the guid of theirs (gateway/whose-memory.ts). Others keep things in that folder too.
+      ...(fs.existsSync(path.join(HOME_DIR, 'memory')) ? fs.readdirSync(path.join(HOME_DIR, 'memory')).filter(name => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(name)) : [])
+        .map(name => ({ path: path.join(HOME_DIR, 'memory', name), label: 'what one person in a chat told' })),
+      { path: path.join(HOME_DIR, 'chats-of-mine.json'), label: 'which chats are you' },
+      { path: path.join(HOME_DIR, 'memory-removed.json'), label: 'what a clean-up took out of the memory' },
       { path: path.join(HOME_DIR, 'sessions.json'), label: 'sessions' },
       { path: path.join(HOME_DIR, 'transcripts'), label: 'saved chats (transcripts)' },
     ];
@@ -1094,30 +1189,43 @@ program
     }
 
     console.log(`\n${EMOJI} Reset complete (${deleted} files removed).`);
-    console.log('  If its service runs, it remembers until you say: openrappter gateway restart');
-    console.log(`  Run ${chalk.bold('openrappter onboard')} to set up again.\n`);
+    console.log('  If its service runs, it remembers until you say: raptr gateway restart');
+    console.log(`  Run ${chalk.bold('raptr onboard')} to set up again.\n`);
   });
 
 // Status command
-async function statusCommand(): Promise<void> {
+/** `json`: takes it as JSON. Without, it is printed for a person. */
+async function statusCommand(json?: (text: string) => void): Promise<void> {
   const signIn = await resolveGithubToken(), closed = closedNow(signIn);
   const config = await loadConfig();
+  let fault = await configFault();
+  if (!fault) try { (await import('./lan/peers.js')).config(HOME_DIR); } catch { fault = 'a value in it does not fit'; } // The JSON itself is good.
   const agents = await registry.listAgents();
   const env = await loadEnv();
 
   const hasTelegram = !!(env.TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN);
+  const { running, sure, lines } = fault ? { running: false, sure: false, lines: ['not known: the settings cannot be read'] } : await gatewayStatus();
+  const local = localSettings();
+  if (json) {
+    // An address can hold a key, so of a local model only its name is told.
+    return json(JSON.stringify({ version: VERSION, machine: fault ? null : thisMachine(), home: HOME_DIR, running: sure ? running : null, gateway: `${lines[0]}${running && !sure ? '. This home has no note of it, so it can be the one of another home' : ''}`,
+      signed_in: !!signIn, ai_closed_until: closed && closed.until <= 8.64e15 ? new Date(closed.until).toISOString() : null, local_model: local ? { name: local.model ?? null, only: !!local.only } : null,
+      telegram: hasTelegram, setup_complete: !fault && !!config.setupComplete, settings_fault: fault ?? null, agents: agents.map((a: AgentInfo) => a.name) }, null, 2));
+  }
 
   console.log(`\n${EMOJI} ${NAME} Status\n`);
   console.log(`  Version:  ${VERSION}`);
-  console.log(`  Machine:  ${thisMachine()}`);
+  if (!fault) console.log(`  Machine:  ${thisMachine()}`);
   console.log(`  Home:     ${HOME_DIR}`);
-  const older = olderBody(HOME_DIR);
+  const older = fault ? undefined : olderBody(HOME_DIR);
   if (older) console.log(`  Older copy: ${older.repo} (${older.commits} local commits, ${older.changes} changes, ${older.stashes} stashes at install)`);
-  console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  ${saysClosed(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: openrappter onboard')}`);
-  const local = localSettings();
-  console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — openrappter local')}`);
-  console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Connected') : chalk.dim('⬚  Not configured')}`);
-  console.log(`  Setup:    ${config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: openrappter onboard')}`);
+  console.log(`  Running:  ${running ? chalk.green(`✅ ${lines[0].replace('OpenRappter runs: ', '')}`) : chalk.yellow(`⬚  ${lines[0]}`)}`);
+  console.log(`  Copilot:  ${closed ? chalk.yellow(`⏸  ${saysClosed(closed)}`) : signIn ? chalk.green('✅ Signed in') : chalk.yellow('❌ Not signed in — run: raptr onboard')}`);
+  console.log(`  Local:    ${local ? chalk.green(`✅ ${local.model ?? local.url}${local.only ? ' (the only model)' : ' (backup)'}`) : chalk.dim('⬚  Not set — raptr local')}`);
+  console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Its key is set') : chalk.dim('⬚  Not configured')}`);
+  console.log(`  Setup:    ${fault ? chalk.yellow(`Settings cannot be read: ${fault} (${CONFIG_FILE})`) : config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: raptr onboard')}`);
+  const app = await closedAppLine();
+  if (app) console.log(`  Mac app:  ${chalk.yellow(app)}`);
   console.log(`  Agents:   ${agents.length} loaded`);
   if (agents.length > 0) {
     console.log(`    ${agents.map((a: AgentInfo) => a.name).join(', ')}`);
@@ -1125,22 +1233,34 @@ async function statusCommand(): Promise<void> {
   console.log('');
 }
 
-// Interactive mode — direct-API chat with streaming (no gateway needed)
-async function interactiveMode(): Promise<void> {
+/** The assistant for somebody at a terminal: it knows the folder they are in, and has the patience for a longer piece of work. */
+/** `person`: somebody sits there who can sign in. Whoever reads only the answer would never see the code. */
+/** `once`: it ends with its answer, so nobody could tell it later that a card was answered. */
+let modelNamed = false;
+async function thinker(silent = false, person = true, once = false) {
   const agents = await registry.getAllAgents();
-  const githubToken = await autoAuthIfNeeded();
-
+  const githubToken = person ? await autoAuthIfNeeded({ silent }) : await resolveGithubToken();
   const { Assistant } = await import('./agents/Assistant.js');
-  const assistant = new Assistant(agents, {
+  const { place } = await import('./terminal/place.js');
+  const { TodoAgent } = await import('./agents/TodoAgent.js');
+  return { agents, assistant: new Assistant(once ? agents : new Map([...agents, ['Todo', new TodoAgent()]]), {
     name: NAME,
     description: 'a helpful local-first AI assistant with shell, memory, and skill agents',
     model: process.env.OPENRAPPTER_MODEL,
     githubToken: githubToken ?? undefined,
     workspaceDir: process.env.OPENRAPPTER_WORKSPACE_DIR,
-  });
+    maxToolRounds: once ? 50 : 200, // Work on a project takes many steps. In a conversation the person sees each and can stop it.
+    place: () => place(),
+    ...(once ? { waits: () => console.error('It waits for your OK on a card: in the app, on your phone, or with raptr needs in another window.') } : {}),
+  }) };
+}
 
+// Interactive mode — direct-API chat with streaming (no gateway needed)
+async function interactiveMode(with_: { chat?: import('./terminal/chats.js').Chat; first?: string } = {}): Promise<void> {
   const { startInteractiveChat } = await import('./tui/interactive.js');
-  await startInteractiveChat({ assistant, emoji: EMOJI, name: NAME, version: VERSION });
+  await startInteractiveChat({ ...await thinker(), ...with_, modelNamed, emoji: EMOJI, name: NAME, version: VERSION, home: HOME_DIR,
+    commands: [...program.commands.map(command => command.name()), ...rarNames()] });
+  process.exit(); // Something of a tool can still be open, and nobody waits for it.
 }
 
 // Bar command — launch macOS bar app or TUI bar
@@ -1160,74 +1280,7 @@ program
     await launchBar(options);
   });
 
-// Channel command — release channel switching (stable / experimental)
-const channelCmd = program
-  .command('channel', { hidden: true })
-  .description('Manage release channels (stable / experimental digital twin)');
-
-channelCmd
-  .command('status')
-  .description('Show current channel, branch, and drift from stable')
-  .action(async () => {
-    const { channelStatus } = await import('./infra/channel.js');
-    try {
-      const s = channelStatus();
-      console.log('');
-      console.log(`  ${EMOJI} Release Channel`);
-      console.log(`  ──────────────────────────`);
-      console.log(`  Current:       ${s.current === 'stable' ? '🟢 stable' : '🟡 experimental'}`);
-      console.log(`  Branch:        ${s.branch}`);
-      console.log(`  Stable:        ${s.stableBranch}`);
-      console.log(`  Experimental:  ${s.experimentalBranch}`);
-      if (s.current === 'experimental') {
-        console.log(`  Ahead/Behind:  +${s.commitsAheadStable} / -${s.commitsBehindStable}`);
-      }
-      console.log(`  Dirty:         ${s.dirty ? '⚠️  uncommitted changes' : '✅ clean'}`);
-      console.log(`  Promote:       ${s.promoteEnabled ? '🔓 enabled' : '🔒 disabled'}`);
-      console.log('');
-    } catch (err) {
-      console.error(`Error: ${(err as Error).message}`);
-      process.exit(1);
-    }
-  });
-
-channelCmd
-  .command('switch <target> [branch]')
-  .description('Switch to stable or experimental <branch>')
-  .action(async (target: string, branch?: string) => {
-    if (target !== 'stable' && target !== 'experimental') {
-      console.error('Target must be "stable" or "experimental"');
-      process.exit(1);
-    }
-    const { switchChannel } = await import('./infra/channel.js');
-    try {
-      const msg = switchChannel(target as 'stable' | 'experimental', branch);
-      console.log(`\n  ✅ ${msg}\n`);
-    } catch (err) {
-      console.error(`Error: ${(err as Error).message}`);
-      process.exit(1);
-    }
-  });
-
-channelCmd
-  .command('promote')
-  .description('Cherry-pick experimental commits to stable (must enable first)')
-  .option('--enable', 'Enable promote (safety gate)')
-  .option('--disable', 'Disable promote')
-  .option('--count <n>', 'Number of commits to promote', '1')
-  .action(async (options: { enable?: boolean; disable?: boolean; count?: string }) => {
-    const { enablePromote, promoteToStable } = await import('./infra/channel.js');
-    try {
-      if (options.enable) { console.log(`\n  ${enablePromote(true)}\n`); return; }
-      if (options.disable) { console.log(`\n  ${enablePromote(false)}\n`); return; }
-      const n = parseInt(options.count ?? '1', 10);
-      const msg = promoteToStable(n);
-      console.log(`\n  ✅ ${msg}\n`);
-    } catch (err) {
-      console.error(`Error: ${(err as Error).message}`);
-      process.exit(1);
-    }
-  });
+registerWindowCommand(program);
 
 // The Mac app starts its gateway with these words, also one installed long ago. A `--port` of the whole program would take the one of `gateway --port` away.
 const args = process.argv.slice(2);
@@ -1240,8 +1293,14 @@ const execWords = args[0] === '--exec' && args.length > 2 && !args[2].startsWith
 // and `update --status` updated. Set here and not before: the commands under a command keep reading theirs as they do.
 program.enablePositionalOptions();
 plainHelp(program);
+sayWhatIsMissing(program);
 refuseUnknownWords(program);
-program.parseAsync(args, { from: 'user' }).catch(error => {
+placeNames();
+const wrong = (error: unknown) => {
   console.error(error instanceof Error ? error.message : 'Command failed');
   process.exitCode = 1;
-});
+};
+// `raptr pi …` is another program: nothing of this one reads its words.
+let gone = false;
+try { gone = runRar(args); } catch (error) { gone = true; wrong(error); }
+if (!gone) program.parseAsync(helpWords(args, program), { from: 'user' }).catch(wrong);

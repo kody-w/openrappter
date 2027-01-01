@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Glass</title>
+<style>html,body{margin:0;height:100%;background:#03050a;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style></head>
+<body><canvas id="c"></canvas>
+<script>
+try{
+var c=document.getElementById('c'),g=c.getContext('webgl',{antialias:false,alpha:false});
+if(!g)throw 0;
+var VS='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+var FS=`precision highp float;uniform vec2 R;uniform float T;
+vec3 hsv(float h,float s,float v){vec3 k=clamp(abs(fract(h+vec3(0.,.6667,.3333))*6.-3.)-1.,0.,1.);return v*mix(vec3(1.),k,s);}
+float H(float n){return fract(sin(n*127.1)*43758.5);}
+void main(){
+vec2 p=(gl_FragCoord.xy-.5*R)/R.y;
+float r=length(p)*(1.+.1*sin(T*.5236));
+float S=.5236;
+float a=atan(p.y,p.x)+T*.03;
+a=mod(a,S);a=abs(a-S*.5);
+vec2 q=r*vec2(cos(a),sin(a));
+vec3 col=vec3(.012,.02,.04)+vec3(.03,.05,.09)*exp(-r*2.5);
+for(int i=0;i<9;i++){
+float f=float(i);
+float h1=H(f+1.),h2=H(f+7.),h3=H(f+13.);
+float rr=.12+.075*f+.05*sin(T*.2+f*2.);
+float an=.1+.3*h2+.08*sin(T*.3+f);
+vec2 c=rr*vec2(cos(an),sin(an))+.05*vec2(sin(T*.31+f*1.3),cos(T*.27+f*2.1));
+float s=(.08+.07*h1)*(1.+.2*sin(T*.9+f*1.7));
+float w=(.2+.6*h3)*(mod(f,2.)<1.?1.:-1.);
+float rt=w*T+f*2.;
+vec2 d=q-c;
+d=mat2(cos(rt),-sin(rt),sin(rt),cos(rt))*d;
+d/=s;
+d.y*=.45+.9*h3;
+float e=max(max(-d.x-.6,dot(d,vec2(.8,.6))-.5),dot(d,vec2(.8,-.6))-.5);
+e=max(e,d.x-(.5+1.3*h2));
+float al=smoothstep(.04,-.04,e)*.55;
+float gr=.7+.3*clamp(-e*1.5,0.,1.);
+float rim=smoothstep(.12,0.,abs(e))*step(0.,d.y)*.22;
+float b=mod(f,4.);
+float hue=b<1.?.5:b<2.?.09:b<3.?.9:.62;
+hue+=.05*sin(T*.5+f)+.03*sin(r*6.-T*.8);
+col+=hsv(hue,.6,.85)*(al*gr+rim);
+}
+col*=1.-.3*r*r;
+col=1.-exp(-col*1.7);
+gl_FragColor=vec4(col,1.);}`;
+function sh(t,s){var o=g.createShader(t);g.shaderSource(o,s);g.compileShader(o);if(!g.getShaderParameter(o,g.COMPILE_STATUS))throw 0;return o}
+var pr=g.createProgram();
+g.attachShader(pr,sh(g.VERTEX_SHADER,VS));g.attachShader(pr,sh(g.FRAGMENT_SHADER,FS));
+g.linkProgram(pr);if(!g.getProgramParameter(pr,g.LINK_STATUS))throw 0;
+g.useProgram(pr);
+var b=g.createBuffer();g.bindBuffer(g.ARRAY_BUFFER,b);
+g.bufferData(g.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),g.STATIC_DRAW);
+var l=g.getAttribLocation(pr,'p');g.enableVertexAttribArray(l);g.vertexAttribPointer(l,2,g.FLOAT,false,0,0);
+var uR=g.getUniformLocation(pr,'R'),uT=g.getUniformLocation(pr,'T');
+var sc=.85,ema=16,n=0,t0=performance.now(),last=t0;
+function rs(){c.width=Math.max(2,innerWidth*sc|0);c.height=Math.max(2,innerHeight*sc|0);g.viewport(0,0,c.width,c.height)}
+rs();addEventListener('resize',rs);
+function draw(now){
+try{
+var dt=now-last;last=now;
+if(dt>0&&dt<200)ema=ema*.95+dt*.05;
+if(++n%30==0){
+if(ema>20&&sc>.5){sc=Math.max(.5,sc-.1);rs()}
+else if(ema<11&&sc<1.2){sc=Math.min(1.2,sc+.05);rs()}
+}
+g.uniform2f(uR,c.width,c.height);
+g.uniform1f(uT,20+(now-t0)/1000);
+g.drawArrays(g.TRIANGLES,0,3);
+}catch(e){return}
+requestAnimationFrame(draw);
+}
+draw(t0);
+}catch(e){}
+</script></body></html>

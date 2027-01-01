@@ -9,6 +9,8 @@ export interface CronJob {
   agentId: string;
   message: string;
   enabled: boolean;
+  /** The chat on this computer that asked for it, and hears what came of it (tell.ts). */
+  tell?: string;
   lastRun?: string;
   nextRun?: string;
   createdAt: string;
@@ -21,6 +23,7 @@ export interface CronJobCreate {
   agentId?: string;
   message: string;
   enabled?: boolean;
+  tell?: string;
 }
 
 export interface CronJobPatch {
@@ -29,6 +32,7 @@ export interface CronJobPatch {
   agentId?: string;
   message?: string;
   enabled?: boolean;
+  tell?: string;
 }
 
 export interface CronStatus {
@@ -49,7 +53,7 @@ export interface CronRunLog {
   error?: string;
 }
 
-export type CronEventType = 'job:added' | 'job:updated' | 'job:removed' | 'job:executed' | 'job:error' | 'job:waiting';
+export type CronEventType = 'job:added' | 'job:updated' | 'job:removed' | 'job:executed' | 'job:error' | 'job:waiting' | /** Done, and nothing to tell. */ 'job:quiet';
 
 export interface CronEvent {
   type: CronEventType;
@@ -69,3 +73,6 @@ export interface JobExecutor {
 
 /** Thrown by an executor: the job did not fail, it waits for something and is done later. */
 export class JobWaits extends Error {}
+
+/** Thrown by an executor: the job was done and has nothing to tell (`"quiet": true` in an agent's answer). */
+export class JobQuiet extends Error {}

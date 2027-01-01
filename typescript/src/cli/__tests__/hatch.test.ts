@@ -21,6 +21,7 @@ it.skipIf(process.platform === 'win32')('installs the pinned agent into AGENTS_P
   const kernel = join(home, '.brainstem/src/rapp_brainstem');
   const root = join(home, 'profile');
   mkdirSync(kernel, { recursive: true });
+  writeFileSync(join(kernel, 'brainstem.py'), '');
   writeFileSync(join(kernel, '.env'), 'AGENTS_PATH="./my agents"\n');
   writeFileSync(join(home, 'scutil'), '#!/bin/sh\necho My-Desk\n', { mode: 0o755 });
   const python = join(home, 'python3');
@@ -86,7 +87,7 @@ it('shows the fence when the database module is broken, and does not load it whe
     expect(open).not.toHaveBeenCalled();
     writeFileSync(join(home, 'paired.json'), '{"desk.local":"cert","near.local":"cert"}');
     expect(await atFence(home, [{ id: 'a', host: 'near.local' }])).toEqual([
-      { name: 'desk.local', invite: 'invitation unreadable, run openrappter doctor' }]);
+      { name: 'desk.local', invite: 'invitation unreadable, run raptr doctor' }]);
     expect(open).toHaveBeenCalled();
   } finally { vi.doUnmock('better-sqlite3'); }
 });

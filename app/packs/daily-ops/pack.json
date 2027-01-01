@@ -1,0 +1,48 @@
+{
+ "schema": "openrappter-pack/1.0",
+ "id": "daily-ops",
+ "name": "Daily Ops Pack",
+ "for": "people coming from a personal agent that forgets everything between days",
+ "promise": "Tomorrow starts with what you left undone today, without you telling it again.",
+ "rooms": [
+  {
+   "role": "triage",
+   "title": "Triage",
+   "soul": "souls/triage.md",
+   "agents": [
+    "triage_agent.py"
+   ]
+  },
+  {
+   "role": "planner",
+   "title": "Planner",
+   "soul": "souls/planner.md",
+   "agents": [
+    "planner_agent.py"
+   ]
+  },
+  {
+   "role": "reminder",
+   "title": "Reminder",
+   "soul": "souls/reminder.md",
+   "agents": [
+    "reminder_agent.py",
+    "memory_keeper_agent.py"
+   ]
+  }
+ ],
+ "import": {
+  "room": "reminder",
+  "how": "memory_keeper",
+  "what": "Your task lists or notes (.md with '- [ ] item (due YYYY-MM-DD)' lines, or .json)."
+ },
+ "first_run": {
+  "steps": [
+   "Day 1: Triage sorts the inbox, the Planner makes today's plan, you finish two things, and set a reminder for tomorrow.",
+   "Day 2: a new inbox arrives. The Planner starts with yesterday's unfinished items and the Reminder brings up what you set yesterday.",
+   "The Planner recaps yesterday: done, not done, and why it is on today's list."
+  ],
+  "wow_step": 2,
+  "budget_seconds": 60
+ }
+}

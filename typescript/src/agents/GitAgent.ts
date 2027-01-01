@@ -14,11 +14,15 @@ import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import { execFileSync } from 'child_process';
 import { othersWillSee } from '../security/ask-first.js';
+import { bringsPrograms, gitEnv } from '../security/git-places.js';
 
 export type ExecFn = (program: string, args: string[], cwd?: string) => { stdout: string; stderr: string; failed?: boolean };
 
 export class GitAgent extends BasicAgent {
-  private cwd: string;
+  private readonly given?: string;
+  private readonly looks: boolean;
+  /** Where it was told to work, or where the gateway works by now. */
+  private get cwd(): string { return this.given ?? process.cwd(); }
   private execFn: ExecFn;
 
   constructor(options?: { cwd?: string; execFn?: ExecFn }) {
@@ -68,7 +72,8 @@ export class GitAgent extends BasicAgent {
       },
     };
     super('Git', metadata);
-    this.cwd = options?.cwd ?? process.cwd();
+    this.given = options?.cwd;
+    this.looks = !options?.execFn;
     const run = options?.execFn ?? this.defaultExec.bind(this);
     // What git refused did not happen, and is not told as done.
     this.execFn = (...of) => { const it = run(...of); if (it.failed) throw new Error([it.stdout, it.stderr].filter(Boolean).join('\n').slice(0, 2000) || `${of[0]} did not work`); return it; };
@@ -83,6 +88,7 @@ export class GitAgent extends BasicAgent {
         timeout: 30000,
         maxBuffer: 64 * 1024 * 1024, // A long diff is no failure; what is shown of it is cut later.
         windowsHide: true,
+        ...(program === 'git' ? { env: gitEnv(`git ${args[0]}`) } : {}),
       });
       return { stdout: stdout.trimEnd(), stderr: '' }; // A status line may begin with a space that counts.
     } catch (error) {
@@ -106,6 +112,8 @@ export class GitAgent extends BasicAgent {
     }
 
     try {
+      const brings = this.looks ? await bringsPrograms(this.cwd, action === 'pr' ? 'push' : action === 'commit' ? 'commit' : 'status') : undefined;
+      if (brings) return JSON.stringify({ status: 'error', action, message: `Not done: ${brings}. The Shell agent can run the git command once they allow it on a card.` });
       switch (action) {
         case 'status':
           return this.gitStatus();

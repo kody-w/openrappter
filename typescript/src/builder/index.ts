@@ -30,8 +30,8 @@ const exec = promisify(execFile);
 const minute = 60_000;
 /** Silence is nothing a writer could put right, so a draft that only met that is not given to one again. */
 const noAnswer = 'The second reader gave no usable answer.', noReason = 'It objected without saying why.', ranNothing = 'It ran nothing or gave no usable answer, twice, so nobody has tried to break this.';
-const scratch = '.openrappter-build';
-const maxFiles = 40, maxLines = 2000, rounds = 5;
+export const scratch = '.openrappter-build';
+export const maxFiles = 40, maxLines = 2000, rounds = 5;
 
 export interface Ran { code: number | null; out: string }
 export interface Checked { ran: string[]; failed?: string;
@@ -80,7 +80,7 @@ try{process.kill(-root,'SIGKILL')}catch{}for(const pid of all)try{process.kill(p
 process.stdin.on('data',text=>{root=Number(text)}).on('end',end).on('error',end);setTimeout(end,Number(process.argv[1]))`;
 const running = new Set<() => void>();
 // Ctrl-C, or a service being stopped: end what is running, start no other, and let the build clean up.
-let stopping = false;
+export let stopping = false;
 const halt = () => { stopping = true; for (const kill of running) kill(); };
 
 /** Run a program without a shell, in its own process group, and stop the whole group when the time is up. */
@@ -133,7 +133,7 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
   });
 }
 
-const tail = (text: string, max = 6000) => text.replace(/\x1b\[[0-9;]*m/g, '').trim().slice(-max);
+export const tail = (text: string, max = 6000) => text.replace(/\x1b\[[0-9;]*m/g, '').trim().slice(-max);
 
 /** The test files a vitest run said failed. None when something else went wrong too (an error outside any test names no
  * file), when the list does not match its own count, or when it is too many to be chance. */
@@ -333,11 +333,11 @@ export const realDeps = (log: Deps['log'] = console.log): Deps => ({
     env: { ...await signedIn(), GH_PROMPT_DISABLED: '1' } })).stdout.trim(),
 });
 
-function installed(name: string) {
+export function installed(name: string) {
   const ends = process.platform === 'win32' ? ['.exe', '.cmd'] : [''];
   return (process.env.PATH ?? '').split(delimiter).some(dir => dir && ends.some(end => existsSync(join(dir, name + end))));
 }
-const known = {
+export const known = {
   claude: {
     // Safe mode: no hooks, plugins or settings from this machine or from the checkout.
     writer: ['claude', '-p', '{prompt}', '--safe-mode', '--permission-mode', 'acceptEdits', '--no-session-persistence', '--allowedTools',
@@ -399,7 +399,7 @@ export function lastJson<T>(text: string, shape: z.ZodType<T>): T | undefined {
   }
 }
 // Too long is cut, not refused: the first real run lost a finished fix to one long sentence.
-const line = (max: number) => z.string().trim().min(1).transform(text => text.slice(0, max).trim());
+export const line = (max: number) => z.string().trim().min(1).transform(text => text.slice(0, max).trim());
 const report = z.union([
   z.object({ fixed: z.literal(true), title: line(100), cause: line(1500), change: line(2500), left: z.string().default('').transform(text => text.slice(0, 2500)) }),
   z.object({ fixed: z.literal(false), reason: line(600) }),
@@ -555,7 +555,7 @@ What lies there without a mark may be right as it is. If main has made the chang
  * Main and the pull request as one tree, as GitHub would merge them. The files they do not agree on lie in it with git's marks,
  * and git says of what kind each is.
  */
-async function joinMain(git: ReturnType<typeof gitIn>, base: string, head: string) {
+export async function joinMain(git: ReturnType<typeof gitIn>, base: string, head: string) {
   const out = await git('merge-tree', '--write-tree', '--name-only', '-z', base, head).catch(error => {
     const { code, stdout } = error as { code?: unknown; stdout?: string };
     if (code === 1 && /^[0-9a-f]{40}/.test(stdout ?? '')) return stdout!; // 1 is a conflict. Anything else: git could not do it.
@@ -690,10 +690,10 @@ function sourceRepo(set: Settings) {
 }
 
 const still = { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
-const quiet = { ...process.env, ...still };
+export const quiet = { ...process.env, ...still };
 const signIn = ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential'];
 /** Git for the builder's own clone: none of the settings, hooks, filters or attributes of the checkout the assistants had. */
-const gitIn = (clean: string, tree?: string) => async (...args: string[]) => {
+export const gitIn = (clean: string, tree?: string) => async (...args: string[]) => {
   const { stdout } = await exec('git', ['-c', 'core.hooksPath=/dev/null', ...signIn, ...args],
     { cwd: tree ?? clean, maxBuffer: 64 * 1024 ** 2, timeout: 10 * minute, env: { ...await signedIn(), ...still, GIT_DIR: join(clean, '.git'), GIT_WORK_TREE: tree ?? clean } });
   return stdout;
@@ -717,9 +717,9 @@ async function download(deps: Deps, repo: string, clean: string, branch: string,
   await git('fetch', '--quiet', '--no-tags', from, `+${ref}:refs/remotes/origin/${branch}`);
 }
 
-const names = { GIT_AUTHOR_NAME: 'OpenRappter builder', GIT_AUTHOR_EMAIL: 'builder@openrappter.invalid',
+export const names = { GIT_AUTHOR_NAME: 'OpenRappter builder', GIT_AUTHOR_EMAIL: 'builder@openrappter.invalid',
   GIT_COMMITTER_NAME: 'OpenRappter builder', GIT_COMMITTER_EMAIL: 'builder@openrappter.invalid' };
-const commit = async (clean: string, tree: string, base: string, message: string, also?: string) => (await exec('git',
+export const commit = async (clean: string, tree: string, base: string, message: string, also?: string) => (await exec('git',
   ['-C', clean, 'commit-tree', tree, '-p', base, ...(also ? ['-p', also] : []), '-m', message], { env: { ...quiet, ...names } })).stdout.trim();
 
 /**
@@ -740,11 +740,11 @@ const alive = (pid: number) => { if (!pid || pid === process.pid) return false; 
  * Hold the lease, make a clone of its own beside the checkout under a name the assistants are not told, and clear up after.
  * `end` still has the clone.
  */
-async function atWork(home: string, set: Settings, id: string, work: (clean: string) => Promise<Result>, end?: (clean: string) => Promise<unknown>): Promise<Result> {
+export async function atWork(home: string, set: Settings, id: string, work: (clean: string) => Promise<Result>, end?: (clean: string) => Promise<unknown>): Promise<Result> {
   const refused = (why: string): Result => ({ status: 'refused', message: `Not building: ${why}.` });
   const who = `builder-${process.pid}`;
   // Cloning, installing and a last late round come on top of the time the assistants get.
-  if (!takeLease('builder', who, set.minutes + 60, `finding ${id}`)) return refused('another build is running');
+  if (!takeLease('builder', who, set.minutes + 60, id.startsWith('app ') ? id : `finding ${id}`)) return refused('another build is running');
   let clean = '';
   let beat: NodeJS.Timeout | undefined;
   stopping = false;
@@ -936,8 +936,8 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   const why = set.invalid ? 'the builder settings in config.json are not valid' : opts.asked ? undefined : mayStart(set, buildState(home));
   if (why) return refused(why);
   // A person who names a fault may name any; by itself it keeps to what the owner allowed.
-  const list: Work[] = !opts.id ? [] : [...workList(home, 'pack'), ...steps(deps.installed()).flatMap(step => 'job' in step ? [step.job] : [])];
-  const f = opts.id ? list.find(item => item.id.startsWith(opts.id!)) : upNext(home, set, buildState(home), deps.installed());
+  const list: Work[] = !opts.id ? [] : [...workList(home, 'pack'), ...(await steps(deps.installed())).flatMap(step => 'job' in step ? [step.job] : [])];
+  const f = opts.id ? list.find(item => item.id.startsWith(opts.id!)) : await upNext(home, set, buildState(home), deps.installed());
   if (!f) return { status: 'nothing', message: opts.id ? 'No open finding with that id.' : 'No open finding to build.' };
   if (openPulls(buildState(home)).some(([id]) => id === f.id)) return { status: 'nothing', message: `#${buildState(home).attempts[f.id].pr} is already open for ${f.id}.` };
   if (process.platform === 'win32') return refused('the builder runs on macOS and Linux; a paired one covers this machine');
@@ -1157,7 +1157,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
         // What it let through is a fault of its own, and worth more than this change: every later one goes the same way.
         if (opts.read && missed) addMiss(home, { ...missed, found: opts.read });
         // Not about a change that itself came from such a miss: one would call for the next for ever.
-        if (opts.read && thoughtGood && !f.subject.startsWith('the builder let a fault through')) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. openrappter builder prove shows whether it sees it now. If no step could have, say so.`);
+        if (opts.read && thoughtGood && !f.subject.startsWith('the builder let a fault through')) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. raptr builder prove shows whether it sees it now. If no step could have, say so.`);
         return done;
       }
       if (done.status === 'not-code' && !opts.read) change({ broken: undefined, repairs: maxRepairs }); // Another try would say the same.
@@ -1601,7 +1601,7 @@ ${plain(said.change)}
     `**Not run on a live member.**${unsure ? ` It could not be: ${unsure}.` : ''}`}${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${f.step ? ' A person merges this, or a session that did not write it: it is a step of growth, and the builder never merges one.' : ''}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
 ${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}${notes}
 ${mend ? `\n${mend.read ? 'Repaired after an outside read found faults' : mend.own ? 'It was a draft first, because its own reader or trial still held something against it. That is put right' : mend.conflict ? 'Settled with main, which had changed the same places' : `Repaired after ${mend.names.join(' and ')} failed on GitHub`}. The words above are about the whole change as it is now.\n` : ''}
-Built by \`openrappter builder\` (docs/builder.md).
+Built by \`raptr builder\` (docs/builder.md).
 `;
   if (mend) {
     if (!approved) return { status: 'gave-up', message: `${failedLive ? 'the repair failed on a live member' : 'the second reader objects to the repair'}: ${tail(objections.join('; '), 200)}` };

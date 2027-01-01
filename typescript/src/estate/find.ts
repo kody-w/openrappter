@@ -4,8 +4,9 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
-import { declaresAgent, readRegular, secret } from '../lan/holding-files.js';
+import { declaresAgent, readRegular } from '../lan/holding-files.js';
 import { hash } from '../lan/repos.js';
+import { keysIn, staysHome, type Key } from './keys.js';
 
 export type Kind = 'agent' | 'skill';
 export type Found = {
@@ -17,8 +18,14 @@ export type Found = {
   downloaded: boolean;
   /** The folder of the repo it is in, or else the second one below the home folder. */
   project: string;
+  /** The other computer it is on. `path` is then where its copy is here, once it was fetched. */
+  on?: string;
+  /** Its file is called otherwise: `agent.py`, `WeatherAgent.py`. */
+  derived?: true;
+  /** Its bytes were not fetched yet. */
+  missing?: true;
 };
-export type Search = { home: string; found: Found[]; copies: number; private: string[]; /** From another computer, and not chosen here. */ sent: string[]; folders: number; /** Folders that could not be read. */ closed: number; seconds: number; whole: boolean };
+export type Search = { home: string; found: Found[]; copies: number; private: string[]; /** What looks like a real password or key, in files left out and in those taken in. */ keys?: Key[]; /** From another computer, and not chosen here. */ sent: string[]; folders: number; /** Folders that could not be read. */ closed: number; seconds: number; whole: boolean };
 
 const LARGEST = 1024 ** 2;
 const never = new Set(['.git', 'node_modules', '__pycache__', 'site-packages', 'venv', '.venv', '.cache', '.cargo', '.rustup', '.npm', '.pnpm-store',
@@ -42,11 +49,36 @@ function read(kind: Kind, path: string): { text: string; sha256: string } | unde
   return { text, sha256: hash(bytes) };
 }
 
-function about(kind: Kind, path: string, text: string) {
-  if (kind === 'agent') return { name: basename(path, '.py'), description: quoted(text, 'description'), category: quoted(text, 'category') };
+/** `weather_agent (1).py` of a browser, `weather_agent copy 2.py` of Finder, `weather_agent - Copy.py` of Windows. */
+const copyMark = /(?: ?\(\d+\)| \d+| copy(?: \d+)?| - Copy(?: \(\d+\))?)$/;
+const proper = /^(?!test_|basic_agent|zz_raptr_)[A-Za-z]\w*_agent$/;
+const snake = (name: string) => `${name.replace(/_?Agent$/i, '').replace(/([a-z\d])([A-Z])|([A-Z])([A-Z][a-z])/g, '$1$3_$2$4').toLowerCase()}_agent`;
+/** Says nothing about what lies in it. */
+const plainFolder = /^(?:\W*|\d[\d\W_]*|src|source|code|main|app|lib|python|py|agents?|scripts?|files?|new|old|my_?stuff|stuff|downloads|desktop|documents)$/i;
+const asName = (folder: string) => folder.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^A-Za-z\d]+/g, '_').replace(/^[\d_]+|_+$/g, '');
+/** What an agent is called in a rappter. A Brainstem loads only `<something>_agent.py`, and people also have `agent.py`, `WeatherAgent.py` and copies of copies.
+ *  `derived`: its file is not called so, the name was made from what stands in it or from where it lies. */
+function agentName(path: string, text?: string, home = userInfo().homedir): { name: string; derived?: true } | undefined {
+  let stem = basename(path, '.py');
+  while (copyMark.test(stem)) stem = stem.replace(copyMark, '');
+  if (proper.test(stem)) return { name: stem };
+  const camel = /^[A-Z]\w*[A-Za-z\d]Agent$/.test(stem);
+  if (camel && !proper.test(snake(stem)) || !camel && !/^agent$/i.test(stem)) return;
+  if (text === undefined || camel) return { name: camel ? snake(stem) : 'nameless_agent', derived: true };
+  const inIt = /^[ \t]*class\s+(\w+)\s*\(\s*(?:\w+\.)*BasicAgent\s*\)/m.exec(text)?.[1] ?? '';
+  let name = /^_*(?:My)?_*Agent$/i.test(inIt) ? '' : snake(inIt);
+  for (let at = dirname(path); !proper.test(name) && at !== home && dirname(at) !== at; at = dirname(at)) if (!plainFolder.test(basename(at))) { name = snake(asName(basename(at))); break; }
+  return { name: proper.test(name) ? name : `agent_${hash(Buffer.from(text)).slice(0, 8)}_agent`, derived: true };
+}
+
+function about(kind: Kind, path: string, text: string, home?: string) {
+  if (kind === 'agent') return { ...agentName(path, text, home) ?? { name: basename(path, '.py') }, description: quoted(text, 'description'), category: quoted(text, 'category') };
   const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
   return { name: basename(dirname(path)), description: words(/^description:\s*[>|]?-?\s*["']?(.+(?:\r?\n[ \t]+.+)*)/m.exec(head)?.[1] ?? ''), category: '' };
 }
+
+/** What one file says of itself. Nothing in it runs. */
+export function glance(kind: Kind, path: string) { const it = read(kind, path); return it && about(kind, path, it.text); }
 
 const AT_ONCE = 16;
 /** A `.git` that is a file: a linked worktree has its real one elsewhere, a submodule is a repo of its own. */
@@ -71,8 +103,8 @@ function inRepo(dir: string): boolean {
 /** Search `root`. `stop` ends it early: what was found until then is given back and said to be part of it. */
 export async function search(root: string, { stop, skip = [], home = userInfo().homedir, waiting: unchosen = new Map() }: { stop?: AbortSignal; skip?: string[]; home?: string; /** Files that wait for the person's choice, and their hash. */ waiting?: Map<string, string> } = {}): Promise<Search> {
   const start = Date.now(), skipped = new Set(skip);
-  const all: Found[] = [], secrets: string[] = [], sent: string[] = [];
-  let folders = 0, copies = 0, closed = 0;
+  const all: Found[] = [], secrets: string[] = [], keys: Key[] = [], sent: string[] = [];
+  let folders = 0, closed = 0;
   const project = projectIn(home);
   // Always from the person's home folder, wherever the search began.
   const loose = new Set([home, join(home, 'Downloads'), join(home, 'Desktop')].filter(dir => !inRepo(dir)));
@@ -86,14 +118,16 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
       if (e.isDirectory()) { if (!never.has(e.name) && !isMade(e.name) && !skipped.has(path)) waiting.push(path); continue; }
       if (!e.isFile()) continue; // Links lead to something that is found by itself.
       const kind: Kind | undefined = e.name.toLowerCase() === 'skill.md' && dir !== root ? 'skill'
-        : /^(?!test_|basic_agent)[A-Za-z]\w*_agent\.py$/.test(e.name) ? 'agent' : undefined;
+        : e.name.endsWith('.py') && agentName(path) ? 'agent' : undefined;
       if (!kind) continue;
       try {
         const it = read(kind, path);
         if (!it || (kind === 'agent' && isCharacter(it.text))) continue; // A character card is worn, not used as a tool.
-        if (secret.test(it.text)) { secrets.push(path); continue; }
+        const held = keysIn(it.text), out = staysHome(it.text, held);
+        for (const { line, what } of held) keys.push({ path, line, what, ...(out ? {} : { used: true as const }) });
+        if (out) { secrets.push(path); continue; }
         if (unchosen.size && unchosen.get(realpathSync(path)) === it.sha256) { sent.push(path); continue; }
-        all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text), downloaded: path.startsWith(join(home, 'Downloads') + sep), loose: loose.has(dir), project: project(dir) });
+        all.push({ kind, path, sha256: it.sha256, changed: (await lstat(path)).mtimeMs, ...about(kind, path, it.text, home), downloaded: path.startsWith(join(home, 'Downloads') + sep), loose: loose.has(dir), project: project(dir) });
       } catch { /* Gone or closed to us since the folder was read. */ }
     }
   };
@@ -105,7 +139,11 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
     };
     next();
   });
-  const contents = new Set<string>();
-  for (const f of all) { const id = `${f.kind}:${f.sha256}`; if (contents.has(id)) copies++; else contents.add(id); }
-  return { home, found: all.sort((a, b) => a.path.localeCompare(b.path)), copies, private: secrets.sort(), sent: sent.sort(), folders, closed, seconds: (Date.now() - start) / 1000, whole: !stop?.aborted };
+  return together({ home, found: all, copies: 0, private: secrets.sort(), keys: keys.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line), sent: sent.sort(), folders, closed, seconds: (Date.now() - start) / 1000, whole: !stop?.aborted }, []);
+}
+
+/** A search and what was found elsewhere, with the copies counted over all of it. */
+export function together(s: Search, others: Found[]): Search {
+  const found = [...s.found, ...others].sort((a, b) => a.path.localeCompare(b.path)), contents = new Set(found.map(f => `${f.kind}:${f.sha256}`));
+  return { ...s, found, copies: found.length - contents.size };
 }

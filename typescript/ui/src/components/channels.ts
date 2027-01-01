@@ -5,6 +5,7 @@
 
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { fields } from './fields.js';
 import { gateway } from '../services/gateway.js';
 
 interface Channel {
@@ -22,7 +23,7 @@ const SENDS: Record<string, { label: string; fields: [key: string, label: string
 
 @customElement('openrappter-channels')
 export class OpenRappterChannels extends LitElement {
-  static styles = css`
+  static styles = [css`
     :host { display: block; padding: 1.5rem; max-width: 45rem; }
     h2 { font-size: 1.25rem; font-weight: 600; margin: 0 0 0.25rem; }
     h3 { font-size: 1rem; font-weight: 600; margin: 0 0 0.5rem; }
@@ -41,7 +42,7 @@ export class OpenRappterChannels extends LitElement {
     code { overflow-wrap: anywhere; }
     .wrong { color: var(--error); }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  `;
+  `, fields];
 
   @state() private channels = new Map<string, Channel>();
   @state() private loading = true;
@@ -129,7 +130,7 @@ export class OpenRappterChannels extends LitElement {
       ${this.telegram()}
       <section>
         <h3>iMessage ${imessage?.connected ? html`<span class="on">connected</span>` : nothing}</h3>
-        <p style="margin:0">${imessage?.connected ? 'It answers your messages.' : imessage?.configured ? 'It is set up, and not running now. openrappter doctor says why.' : html`On a Mac: <code>openrappter onboard --more</code> sets it up in a terminal.`}</p>
+        <p style="margin:0">${imessage?.connected ? 'It answers your messages.' : imessage?.configured ? 'It is set up, and not running now. raptr doctor says why.' : html`On a Mac: <code>raptr onboard --more</code> sets it up in a terminal.`}</p>
       </section>
       <details>
         <summary>Discord and Slack: for sending only</summary>

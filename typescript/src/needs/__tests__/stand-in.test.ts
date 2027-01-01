@@ -1,11 +1,17 @@
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { requestJoin } from '../../lan/gate.js';
-import { localPeer, peers, save, turnedAway, type Peer } from '../../lan/peers.js';
-import { receive, scan, scanned, wanted } from '../../lan/absorb.js';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tablePython } from '../../cli/table.js';
+import { watchNeeds } from '../../gateway/methods/needs-methods.js';
+import { heedRefusals, requestJoin } from '../../lan/gate.js';
+import { localPeer, peers, remember, save, turnedAway, type Peer } from '../../lan/peers.js';
+import { receive, scan, scanned, undo as takeBack, wanted } from '../../lan/absorb.js';
+import { log } from '../../lan/fold.js';
 import { fetchHolding, holdings } from '../../lan/holdings.js';
 import { acceptResult, cardOffers, mirror, mirrorResults } from '../../lan/cards.js';
 import { command, sandbox } from '../../lan/judge-runner.js';
@@ -358,6 +364,75 @@ it('does not take in again by itself what the owner took back, also with auto-ap
   await vi.waitFor(() => expect(messages()).toContain(again.card));
 });
 
+describe('the list of what the owner took back', () => {
+  const list = () => join(home, 'absorb', 'taken-back.json');
+  const there = () => join(home, 'there');
+  const offer = (text: string, name = 'SOUL.md') => {
+    mkdirSync(join(there(), 'workspace'), { recursive: true });
+    writeFileSync(join(there(), 'workspace', name), text);
+    return scan(home, peers(home)[0], holdings(there()));
+  };
+  const takeIn = async (text: string, name?: string) => {
+    await offer(text, name);
+    const [desk] = peers(home);
+    expect((await scan(home, desk, holdings(there()))).status).toBe('approved'); // The pack said yes.
+    const items = wanted(home, desk), id = scanned(home, desk)!.checkpoint!;
+    return { id, bring: (payloads = items.map(i => fetchHolding(there(), i))) => receive(home, desk, { id, payloads }) };
+  };
+
+  it.each([['broken', 'not JSON'], ['"SOUL.md"', 'not a list'], ['["SOUL.md"]', 'a list of something else'], [undefined, 'not a file']])('leaves every card to the owner while it is %s (%s), and undo still works', async (text, _how) => {
+    await packOnly();
+    const { id, bring } = await takeIn('one');
+    await bring();
+    if (text === undefined) mkdirSync(list()); else save(list(), text);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const card = (await offer('one, and more')).card!;
+    const second = (await offer('two', 'USER.md')).card!;
+    expect(second).not.toBe(card);
+    expect((await history()).slice(-2)).toMatchObject([card, second].map(c =>
+      ({ card: c, decision: 'deferred', reason: 'The list of what you took back cannot be read' })));
+    expect(warn.mock.calls.filter(([m]) => String(m).includes(list()))).toHaveLength(1);
+    await switchAuto('on');
+    expect((await listOpen()).map(c => c.id)).toContain(second);
+    warn.mockClear();
+    const path = join(home, log(home).find(j => j.id === id)!.files[0].path);
+    expect(existsSync(path)).toBe(true);
+    expect(takeBack(home, id)).toBe(id);
+    expect(existsSync(path)).toBe(false);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(list()));
+    if (text !== undefined) expect(readFileSync(list(), 'utf8')).toBe(text);
+    await vi.waitFor(() => expect(messages()).toEqual(expect.arrayContaining([card, second])));
+  });
+
+  it.each([[true, 'The list of what you took back cannot be read'], [false, 'You took this back before']])('does not ask a stand-in the owner named either (damaged: %s)', async (damaged, reason) => {
+    await packOnly();
+    const { id, bring } = await takeIn('one');
+    await bring();
+    takeBack(home, id);
+    rmSync(join(home, 'absorb', 'checkpoints'), { recursive: true }); // As Tidy does after a month: only the list knows.
+    if (damaged) save(list(), 'broken');
+    configure(); // From here on their own stand-in answers, and it says yes to all.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { card } = await offer('one, and more');
+    expect((await history()).at(-1)).toMatchObject({ card, by: 'Test for owner', decision: 'deferred', reason });
+    expect(await readAnswer(card!)).toBeNull();
+    await vi.waitFor(() => expect(messages()).toContain(card));
+  });
+
+  it('does not count a fold that only failed to install, also not after another undo', async () => {
+    await packOnly();
+    const failed = await takeIn('one');
+    await expect(failed.bring([{ bytes: 'YQ==' }])).rejects.toThrow('hash');
+    rmSync(join(there(), 'workspace'), { recursive: true });
+    const other = await takeIn('two', 'USER.md');
+    await other.bring();
+    takeBack(home, other.id);
+    const noted = JSON.parse(readFileSync(list(), 'utf8'));
+    expect(noted).toContain('workspace-doc:USER.md');
+    expect(noted).not.toContain('workspace-doc:SOUL.md');
+  });
+});
+
 it('does not answer once it is switched off while it was asking the other members', async () => {
   await packOnly();
   const vouch = await import('../../lan/vouch.js');
@@ -503,7 +578,7 @@ it('reports an earlier day of pack answers once, lists only what the pack answer
   expect(messages()).toEqual(['digest', 'digest']);
   expect(readFileSync(file, 'utf8')).toBe(
     `The pack answered 1 card for you on ${day}\nDesk holds 2 things this machine lac\nAbsorb them\n${card.id}\n` +
-    'Undo one: openrappter needs stand-in undo <card>\n');
+    'Undo one: raptr needs stand-in undo <card>\n');
 
   // No notifier here: the report rides the approval relay as one open-ended card that holds no restart.
   rmSync(file);
@@ -650,4 +725,84 @@ it('a relayed automatic answer needs this machine to have its own switch on', ()
   expect(permitted({ ...card, class: 'peer-task' }, 1, false)).toBe(false);
   expect(permitted({ ...card, class: 'task' }, 1, false, undefined, { until: Date.now() + 1000, tasks: true })).toBe(false);
   expect(permitted({ ...card, class: 'delete' }, 1, false, undefined, { until: Date.now() + 1000, tasks: true })).toBe(false);
+});
+
+describe('a no to a join that Python writes', () => {
+  const [exe, ...pre] = tablePython(); // python3, or the py launcher on Windows.
+  const python = (id: string, choice: number) => promisify(execFile)(exe,
+    [...pre, '-c', 'import sys; from openrappter.needs import answer; answer(sys.argv[1], int(sys.argv[2]), "cli")', id, String(choice)],
+    { env: { ...process.env, PYTHONPATH: fileURLToPath(new URL('../../../../python', import.meta.url)) } });
+  /** A machine the pack let in, by its own yes. */
+  const letIn = async () => {
+    await packOnly();
+    const id = `join-${randomUUID()}`;
+    await create('Desk wants to join the pack', ['Allow', 'Not now'], { id, class: 'join' });
+    await answer(id, 1, 'The pack for owner', home, true);
+    save(join(home, 'peers.json'), JSON.stringify([{ ...peer, joinCard: id }]));
+    await vi.waitFor(() => expect(messages()).toContain(id));
+    return id;
+  };
+  let stop: (() => void) | undefined;
+  const gateway = async () => { stop = await watchNeeds(() => {}); };
+  afterEach(() => { stop?.(); stop = undefined; });
+
+  it('unpairs while the gateway runs, and the pack does not let that machine in again', async () => {
+    const id = await letIn();
+    await gateway();
+    expect(peers(home)).toHaveLength(1); // The pack's yes stands until the owner says otherwise.
+    await python(id, 2);
+    await vi.waitFor(() => expect(peers(home)).toEqual([]), { timeout: 8000 });
+    expect(turnedAway(home)).toEqual([pin]);
+    // Nor does auto-approve: its new request waits for the owner.
+    await switchAuto('on');
+    const local = await localPeer(home, { enabled: true, port: 1234, name: 'Here' });
+    const { card } = await requestJoin(local, { id: pin, name: 'Desk', port: 1234, token: peer.token_we_use }, 'localhost', () => true);
+    expect(await readAnswer(card!)).toBeNull();
+    expect(peers(home)).toEqual([]);
+    await vi.waitFor(() => expect(messages()).toContain(card));
+  }, 20_000);
+
+  it('unpairs when the gateway next starts, and pairing by hand afterwards lasts', async () => {
+    const id = await letIn();
+    await python(id, 2);
+    expect(peers(home)).toHaveLength(1);
+    await gateway();
+    expect(peers(home)).toEqual([]);
+    stop!();
+    const local = await localPeer(home, { enabled: true, port: 1234, name: 'Here' });
+    remember(local, { id: pin, name: 'Desk', port: 1234, token: peer.token_we_use }, 'localhost', peer.token_for_them_to_use);
+    await gateway();
+    expect(peers(home)).toHaveLength(1);
+    expect(turnedAway(home)).toEqual([]);
+  }, 20_000);
+
+  it('unpairs nobody for a yes, a no before any yes, or a no to another card', async () => {
+    const id = await letIn();
+    await python(id, 1);
+    const fresh = `join-${randomUUID()}`;
+    await create('Lamp wants to join the pack', ['Allow', 'Not now'], { id: fresh, class: 'join' });
+    await python(fresh, 2);
+    const other = await create('Spend money?', ['Yes', 'No'], { class: 'paid' });
+    await python(other.id, 2);
+    await gateway();
+    expect(peers(home)).toHaveLength(1);
+    expect(turnedAway(home)).toEqual([]);
+    await vi.waitFor(() => expect(messages()).toEqual(expect.arrayContaining([fresh, other.id])));
+  }, 20_000);
+
+  it('goes on past an answer or a pairing list it cannot read, and says so once', async () => {
+    const id = await letIn();
+    await python(id, 2);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const bad = `join-${randomUUID()}`;
+    mkdirSync(join(home, 'needs', `${bad}.answer.json`)); // Reading it fails.
+    save(join(home, 'peers.json'), JSON.stringify([{ ...peer, id: 'B'.repeat(43), joinCard: bad }, { ...peer, joinCard: id }]));
+    await heedRefusals(home);
+    await heedRefusals(home);
+    expect(peers(home).map(p => p.joinCard)).toEqual([bad]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    save(join(home, 'peers.json'), 'broken');
+    await gateway(); // Starts all the same.
+    expect(warn).toHaveBeenCalledTimes(2);
+  }, 20_000);
 });

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { recheck } from '../estate/over-brainstem.js';
 import { readSense, textOf } from './senses.js';
 
 /** What a rappter may not do. Limits only add up: what is set for all, by a card or for one holds together, and nothing takes back another's. */
@@ -63,7 +64,7 @@ function right(value: unknown, also: string[] = []): Traits {
   if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) throw new Error('what is set for it is no list of settings');
   const v = (value ?? {}) as Record<string, unknown>, strange = Object.keys(v).find(key => !(NAMES as readonly string[]).includes(key) && !also.includes(key));
   if (strange) throw new Error(`there is no setting called ${visible(strange).slice(0, 40)}`);
-  if (v.card !== undefined && !(typeof v.card === 'string' && CARD.test(v.card))) throw new Error('its card is not named as in openrappter estate card list');
+  if (v.card !== undefined && !(typeof v.card === 'string' && CARD.test(v.card))) throw new Error('its card is not named as in raptr estate card list');
   const all: Traits = { card: v.card as string | undefined, name: line(v.name, 80), emoji: line(v.emoji, 16), persona: text(v.persona, 6000),
     voice: typeof v.voice === 'boolean' ? v.voice : undefined, speaker: line(v.speaker, 80), style: text(v.style), basic: text(v.basic), senses: list(v.senses)?.slice(0, 12),
     limits: v.limits === undefined ? undefined : limitsIn(v.limits) ?? { without: [EVERYBODY] },
@@ -99,11 +100,28 @@ export function readCharacter(source: string): { traits: Traits; description: st
 /** Only what the owner set for this one (or for all). */
 export const ownTraits = (home: string, id: string) => of(read(home), id);
 
-/** What the owner set for this one, else its card, else what is set for all, else what it came with. Limits of all four hold together. */
+/** Whose space this is, when it is one in a room that several share (estate/rooms.ts). */
+function atHome(home: string, id: string): string | undefined {
+  if (!id.includes('.')) return undefined;
+  if (!existsSync(soulFile(home, id))) throw new Error('its file is gone, so nobody knows whose limits it has');
+  const { of: one } = JSON.parse(readFileSync(soulFile(home, id), 'utf8')) as { of?: unknown };
+  return typeof one === 'string' && one !== id ? one : undefined;
+}
+const soulFile = (home: string, id: string) => join(home, 'souls', `${id}.json`);
+/** What it came with, as that is at home now and as it was when the space was made. Limits of both hold. */
+function bornAtHome(home: string, id: string, born?: Traits): Traits {
+  if (!existsSync(soulFile(home, id))) return { ...born };
+  const now = right((JSON.parse(readFileSync(soulFile(home, id), 'utf8')) as { traits?: unknown }).traits), limits = together(born?.limits, now.limits);
+  return { ...now, ...(Object.keys(limits).length ? { limits } : {}) };
+}
+/** What the owner set for this one, else its card, else what is set for all, else what it came with. Limits of all four hold together.
+ * A space in a room is the same AI as at home: first what holds there, limits above all, and then what is set for the space. */
 export function traitsOf(home: string, id: string, born?: Traits): TraitsNow {
   let came: Traits = {};
   try {
-    came = right(born);
+    const from = atHome(home, id), { shut, brings: _its, ...there }: TraitsNow = from ? traitsOf(home, from, bornAtHome(home, from, born)) : { ...born }; // Its card comes along, and with it the senses.
+    came = right(there);
+    if (shut) throw new Error(shut);
     const all = read(home), mine = of(all, id), every = of(all, EVERYBODY), name = mine.card ?? every.card ?? came.card;
     const worn = name ? readCharacter(readFileSync(cardFile(home, name), 'utf8')) : undefined, card = worn?.traits ?? {}, brings = Object.keys(worn?.senses ?? {}).length ? { brings: worn!.senses } : {};
     const limits = together(came.limits, every.limits, card.limits, mine.limits), { limits: _all, ...now }: Traits = { ...came, ...every, ...card, ...mine };
@@ -128,6 +146,7 @@ export function setTraits(home: string, id: string, change: { [K in keyof Traits
   mkdirSync(dirname(file(home)), { recursive: true, mode: 0o700 });
   writeFileSync(`${file(home)}.new`, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   renameSync(`${file(home)}.new`, file(home));
+  const said = recheck(home); if (said) console.warn(said); // A new limit counts at once, also for one that is loaded over the Brainstem.
 }
 
 /** What the model is told of all this. What must hold is not left to it. */

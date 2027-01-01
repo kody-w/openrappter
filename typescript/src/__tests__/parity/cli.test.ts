@@ -145,16 +145,6 @@ describe('CLI Parity', () => {
     });
   });
 
-  describe('Plugin Subcommands', () => {
-    const pluginSubcommands = ['install', 'update', 'list', 'enable', 'disable'];
-
-    it('should support plugin lifecycle', () => {
-      expect(pluginSubcommands).toContain('install');
-      expect(pluginSubcommands).toContain('enable');
-      expect(pluginSubcommands).toContain('disable');
-    });
-  });
-
   describe('Device Subcommands', () => {
     it('should support device pairing', () => {
       const deviceCommands = ['pair', 'list', 'approve', 'reject', 'revoke'];

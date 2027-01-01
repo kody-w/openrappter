@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,13 +8,13 @@ import { isolateNodeFixtures, unavailable } from './sandbox-fixture.js';
 import { judge, parseVerdict } from './judge.js';
 import { grew, type BasicAgent } from '../agents/BasicAgent.js';
 import { lived, pastCalls } from './life.js';
-import { answer, listOpen } from '../needs/index.js';
-import { history, undo } from '../needs/stand-in.js';
+import { answer, create, listOpen, readAnswer } from '../needs/index.js';
+import { history, switchAuto, undo } from '../needs/stand-in.js';
 import { choices } from './choices.js';
 import { collapse, versions } from './collapse.js';
 import { log } from './fold.js';
-import { activeVersion, hash, holdings, listDigest, useVersion } from './holdings.js';
-import { scan } from './absorb.js';
+import { activeVersion, fetchHolding, hash, holdings, listDigest, useVersion } from './holdings.js';
+import { receive, scan, scanned, undo as takeBack, wanted } from './absorb.js';
 import { localPeer, peers, remember } from './peers.js';
 import { startLan } from './server.js';
 import { packStatus } from './pack.js';
@@ -292,6 +292,54 @@ it('fetches verified peer bytes for judging only and rechecks the pairing on app
     expect(versions(home, name).join('\n')).toContain('from B · 2 copies · active');
     expect(readFileSync(file, 'utf8')).toBe(other);
     expect(readFileSync(join(home, 'agents', name), 'utf8')).toBe(mine);
+  } finally { await server.stop(); }
+});
+
+it.each([[true], [false]])('asks the owner about a member\'s version that wins when they took that agent back before: %s', async before => {
+  const lan = { enabled: true, port: 18791, name: 'A' }, host = '127.0.0.1';
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ lan }));
+  const local = await localPeer(home, lan);
+  const remote = join(home, 'peer');
+  const server = (await startLan(remote, { ...lan, port: 0, name: 'B' }, undefined,
+    { find: async () => [], advertise: () => async () => {} }, host))!;
+  try {
+    // The owner let this member in, so the pack answers what it offers.
+    await create('B wants to join the pack', ['Allow', 'Not now'], { id: 'join-b', class: 'join' });
+    await answer('join-b', 1, 'test', home);
+    const a = hash('a'), b = hash('b');
+    remember(server.local, { ...local, token: a }, host, b);
+    remember(local, { ...server.local, token: b }, host, a, 'join-b');
+    put(mine, true);
+    mkdirSync(join(remote, 'agents'));
+    const theirs = (s: string) => writeFileSync(join(remote, 'agents', name), s);
+    const [peer] = peers(home);
+    theirs(source(''));
+    if (before) {
+      await scan(home, peer, holdings(remote), [`agent:${name}`]);
+      expect((await scan(home, peer, holdings(remote))).status).toBe('approved');
+      const items = wanted(home, peer);
+      const { id } = await receive(home, peer, { id: scanned(home, peer)!.checkpoint!, payloads: items.map(i => fetchHolding(remote, i)) });
+      takeBack(home, id);
+    }
+    theirs(other);
+    await scan(home, peer, holdings(remote));
+    await collapse(home, name);
+    const card = journal().at(-1)!.card!;
+    const last = (await history()).at(-1);
+    if (!before) {
+      expect(last).toMatchObject({ card, class: 'collapse', decision: 'accepted' });
+      return;
+    }
+    expect(last).toMatchObject({ card, class: 'collapse', decision: 'deferred', reason: 'You took this back before' });
+    // Where Windows lets others into the temporary folder, the switch rightly stays off. A home folder is closed to them.
+    if (process.platform === 'win32') {
+      const system = (exe: string) => join(process.env.SystemRoot!, 'System32', exe);
+      const me = /S-1-[\d-]+/.exec(execFileSync(system('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }))![0];
+      execFileSync(system('icacls.exe'), [join(home, 'needs'), '/inheritance:r', '/grant:r', `*${me}:(OI)(CI)F`], { stdio: 'ignore' });
+    }
+    await switchAuto('on');
+    expect(await readAnswer(card, home)).toBeNull();
+    expect(active()).toBe(name);
   } finally { await server.stop(); }
 });
 

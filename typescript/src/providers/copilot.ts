@@ -18,6 +18,7 @@ import {
   MINIMUM_REQUEST_BYTES,
   nextSmallerRequestBudget,
   utf8ByteLength,
+  withoutPictures,
 } from './messages.js';
 import {
   resolveCopilotApiToken,
@@ -26,8 +27,9 @@ import {
 } from './copilot-token.js';
 import { ModelClosedError } from './model-closed.js';
 import { noteClosed, noteOpen } from './closed-note.js';
-import { ASK_CLOUD_AGAIN_MS, cloudIsOut, LocalModel, type LocalModelOptions } from './local-model.js';
+import { ASK_CLOUD_AGAIN_MS, ASK_ONCE_MORE_WITHIN_MS, brokeOff, cloudIsOut, LocalModel, NO_SIGN_IN, type LocalModelOptions } from './local-model.js';
 import { localSettings } from './local-settings.js';
+import { chatClaude, claudeModel, readyClaude, streamClaude } from './claude-code.js';
 
 export { ModelClosedError } from './model-closed.js';
 
@@ -71,7 +73,7 @@ export const COPILOT_DEFAULT_MODEL = 'gpt-4.1';
 
 interface OpenAIMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string | null;
+  content: string | null | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[];
   tool_calls?: OpenAIToolCall[];
   tool_call_id?: string;
 }
@@ -156,14 +158,16 @@ interface CopilotOptions {
   maxRequestBytes?: number;
   minimumRequestBytes?: number;
   fetchImpl?: typeof fetch;
-  /** The model on the person's own machines; as `openrappter local` set it when left out, `null` for none. */
+  /** The model on the person's own machines; as `raptr local` set it when left out, `null` for none. */
   local?: LocalModelOptions | null;
 }
+
+const UNSEEN = 'could not be shown to this model';
 
 function toOpenAIMessage(message: Message): OpenAIMessage {
   return {
     role: message.role,
-    content: message.content,
+    content: message.images?.length ? [{ type: 'text', text: message.content }, ...message.images.map(one => ({ type: 'image_url' as const, image_url: { url: `data:${one.type};base64,${one.data}` } }))] : message.content,
     tool_calls: message.tool_calls?.map(({ id, type, function: fn }) => ({ id, type, function: fn })),
     tool_call_id: message.tool_call_id,
   };
@@ -229,7 +233,7 @@ export class CopilotProvider implements LLMProvider {
   private readonly localOption?: LocalModelOptions | null;
   private madeFrom?: string;
   private made?: LocalModel;
-  /** Looked up anew for every question: `openrappter local` takes effect without a restart. */
+  /** Looked up anew for every question: `raptr local` takes effect without a restart. */
   private get local(): LocalModel | undefined {
     const set = this.localOption === undefined ? localSettings() : this.localOption;
     const from = set ? JSON.stringify([set.url, set.model, set.only]) : undefined;
@@ -295,7 +299,7 @@ export class CopilotProvider implements LLMProvider {
     const githubToken = this.getGithubToken();
     if (!githubToken) {
       throw new Error(
-        'No GitHub token found. Set GITHUB_TOKEN, run `gh auth login`, or run `openrappter onboard`.',
+        'No GitHub token found. Set GITHUB_TOKEN, run `gh auth login`, or run `raptr onboard`.',
       );
     }
 
@@ -353,13 +357,32 @@ export class CopilotProvider implements LLMProvider {
     throw new Error('Rate-limit retry loop exited unexpectedly');
   }
 
-  /** The cloud first; while it takes no questions, the model on the person's own machines, when there is one. */
-  private async request(messages: Message[], options: ChatOptions = {}, stream = false): Promise<Response> {
+  /** Pictures a model's service refused, so that no later question fails for them again. */
+  private readonly refused = new WeakMap<object, Set<string>>();
+  private refuse(one: Message, model: string) { if (one.images) this.refused.set(one.images, (this.refused.get(one.images) ?? new Set()).add(model)); }
+  private allowed(messages: Message[], model: string): Message[] { return withoutPictures(messages, UNSEEN, one => !this.refused.get(one.images!)?.has(model)); }
+  /** After a refusal: without the earlier pictures, for some take only a few, and then without any, for not every model can see. */
+  private fewer(messages: Message[], model: string, sure = true): Message[] | undefined {
+    const all = messages.filter(one => one.images?.length), newest = all.at(-1);
+    if (!newest) return undefined;
+    if (!sure) return withoutPictures(messages, UNSEEN, one => all.length > 1 && one === newest); // It may only be starting up: the next question shows them again.
+    for (const one of all.length > 1 ? all.slice(0, -1) : all) this.refuse(one, model);
+    return this.allowed(messages, model);
+  }
+
+  /**
+   * The cloud first; while it takes no questions, the model on the person's own machines, when there is one.
+   * `take` reads the answer here, so that one which breaks off counts for whoever gave it.
+   */
+  private async request<T>(messages: Message[], options: ChatOptions = {}, stream: boolean, take: (res: Response) => Promise<T>): Promise<T> {
     const local = this.local;
-    const ask = async (why?: string) => {
-      const res = await local!.request((model, bytes) => serializeRequest(messages, { ...options, model }, stream, Math.min(this.maxRequestBytes, bytes)), stream, options.signal);
+    const ask = async (why?: string, asked = this.allowed(messages, 'local')): Promise<T> => {
+      let less: Message[] | undefined;
+      const res = await local!.request((model, bytes) => serializeRequest(asked, { ...options, model }, stream, Math.min(this.maxRequestBytes, bytes)), stream, options.signal).catch(error => { if (!options.signal?.aborted && /^HTTP [45]\d\d\b/.test((error as Error).message)) less = this.fewer(asked, 'local', !/^HTTP 5/.test((error as Error).message)); if (!less) throw error; return undefined; });
+      if (!res) return ask(why, less);
+      const answer = await take(res);
       options.answered?.({ model: local!.name ?? 'the local model', why });
-      return res;
+      return answer;
     };
     if (local?.only) {
       return ask().catch(error => { throw options.signal?.aborted ? error : new Error(`The local model did not answer: ${error instanceof Error ? error.message : error}`); });
@@ -367,14 +390,17 @@ export class CopilotProvider implements LLMProvider {
     let out = local ? this.out : null;
     if (!out || out.until <= Date.now()) {
       try {
-        const res = await this.requestCloud(messages, options, stream);
+        const began = Date.now(), ask = async () => take(await this.requestCloud(messages, options, stream));
+        // Nobody saw anything of an answer that broke off, so it is asked for once more. Not after a long wait: that would double it.
+        const answer = await ask().catch(error => { if (options.signal?.aborted || !brokeOff(error) || Date.now() - began > ASK_ONCE_MORE_WITHIN_MS) throw error; return ask(); });
         if (out && this.out === out) { this.out = null; console.log('The cloud model answers again.'); }
         options.answered?.(null);
-        return res;
+        return answer;
       } catch (error) {
-        const why = local && cloudIsOut(error);
+        const why = local && !options.signal?.aborted && cloudIsOut(error);
         if (!why) throw error;
-        if (!out) console.warn(`The cloud model does not answer (${why}): asking the local model.`);
+        // Who never signed in has only the local one, and need not hear it with each question.
+        if (!out && why !== NO_SIGN_IN) console.warn(`The cloud model does not answer (${why}): asking the local model.`);
         this.out = out = { why, until: Date.now() + ASK_CLOUD_AGAIN_MS, refusal: error };
       }
     }
@@ -391,6 +417,7 @@ export class CopilotProvider implements LLMProvider {
   private async requestCloud(messages: Message[], options: ChatOptions, stream: boolean): Promise<Response> {
     let budget = this.maxRequestBytes;
     let retriedAuth = options._isRetry;
+    messages = this.allowed(messages, options.model ?? '');
     for (;;) {
       const { token, baseUrl } = await this.ensureToken();
       const body = serializeRequest(messages, options, stream, budget);
@@ -403,6 +430,8 @@ export class CopilotProvider implements LLMProvider {
           'Editor-Version': 'vscode/1.95.0',
           'User-Agent': 'GitHubCopilotChat/0.22.2024',
           'Copilot-Integration-Id': 'vscode-chat',
+          // Only with a picture: these questions are counted apart. In a text its quotes would be escaped.
+          ...(body.includes('{"type":"image_url"') ? { 'Copilot-Vision-Request': 'true' } : {}),
         },
         body,
       }, options.model ?? '');
@@ -415,6 +444,8 @@ export class CopilotProvider implements LLMProvider {
         if (budget >= bytes) throw new Error(`Copilot request too large at ${bytes} bytes`);
         continue;
       }
+      const less = res.status === 400 && this.fewer(messages, options.model ?? '');
+      if (less) { messages = less; continue; }
       if ((res.status === 401 || res.status === 403) && !retriedAuth) {
         retriedAuth = true;
         this.invalidateToken();
@@ -426,8 +457,8 @@ export class CopilotProvider implements LLMProvider {
   }
 
   async chat(messages: Message[], options?: ChatOptions): Promise<ProviderResponse> {
-    const res = await this.request(messages, options);
-    const data = (await res.json()) as OpenAIChatResponse;
+    if (claudeModel(options?.model) && !this.local?.only) return chatClaude(messages, options);
+    const data = await this.request(messages, options, false, async res => (await res.json()) as OpenAIChatResponse);
     const choice = data.choices?.[0];
 
     if (!choice) {
@@ -452,8 +483,12 @@ export class CopilotProvider implements LLMProvider {
     };
   }
 
+  /** Before the question is there. Only Claude Code has something to start. */
+  async getReady(model: string | undefined, told: () => Promise<[Message[], ChatOptions]>): Promise<void> { if (claudeModel(model) && !this.local?.only) await readyClaude(told); }
+
   async *chatStream(messages: Message[], options?: ChatOptions): AsyncGenerator<StreamDelta> {
-    const res = await this.request(messages, options, true);
+    if (claudeModel(options?.model) && !this.local?.only) { yield* streamClaude(messages, options); return; }
+    const res = await this.request(messages, options, true, async res => res);
 
     if (!res.body) {
       throw new Error('Copilot API returned no response body');

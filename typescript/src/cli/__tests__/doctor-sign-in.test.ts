@@ -16,7 +16,7 @@ describe('doctor on a machine where all is well', () => {
 
   it('asks for no API key when a GitHub sign-in is saved, and never shows it', async () => {
     const { checkApiKeys } = await import('../doctor.js');
-    expect(checkApiKeys()).toMatchObject({ status: 'warn', detail: expect.stringContaining('openrappter onboard') });
+    expect(checkApiKeys()).toMatchObject({ status: 'warn', detail: expect.stringContaining('raptr onboard') });
     mkdirSync(join(home, 'credentials'));
     writeFileSync(join(home, 'credentials', 'github-token.json'), JSON.stringify({ token: 'made-up-token', savedAt: 1, source: 'manual' }));
     expect(checkApiKeys()).toMatchObject({ status: 'pass' });

@@ -8,7 +8,7 @@ export function registerOnboardCommand(program: Command): void {
     .option('--more', 'What can wait: iMessage, the menu bar app, a tip a day')
     .action(async (options: { remote?: boolean; more?: boolean }) => {
       if (options.remote) return remoteLogin();
-      if (!process.stdin.isTTY) return console.log("🦖 This is a conversation, so it needs a terminal. Run 'openrappter onboard' in one, or sign in from anywhere with 'openrappter onboard --remote'.");
+      if (!process.stdin.isTTY) return console.log("🦖 This is a conversation, so it needs a terminal. Run 'raptr onboard' in one, or sign in from anywhere with 'raptr onboard --remote'.");
       if (options.more) await (await import('../opening/more.js')).more();
       else {
         const { AgentRegistry } = await import('../agents/AgentRegistry.js'), registry = new AgentRegistry(fileURLToPath(new URL('../agents', import.meta.url)));

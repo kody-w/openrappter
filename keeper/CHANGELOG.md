@@ -4,6 +4,7 @@ All notable changes, newest first. Versions follow semver; a contract change (`c
 
 ## Unreleased
 ### Added
+- `carry export/restore` brings the rappters of OpenRappter along: soul, agents, skills and the guid of their memory.
 - Cards and decks: `deck list`, `deck use <Deck>` (sheds a deck's cards into the Brainstem's agents folder; undoable),
   `summon <seed | seven words>` (sha256-checked, filed as a card, then loaded). MCP tools `deck_list`, `deck_use`, `summon`.
   Card data comes from RAPP's own SDK, pinned and run unmodified.

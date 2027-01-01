@@ -24,16 +24,16 @@ export function brief(pack: PackStatus, now = Date.now()): string[] {
     ...peers.map(p => [p.name, oses[p.os ?? ''] ?? p.os ?? '', p.status === 'offline' ? `${state.offline}, ${ago(p.lastSeen, now)}` : state[p.status]]),
   ], wide = [0, 1].map(i => Math.max(...rows.map(r => r[i].length)) + 2);
   const waits = [
-    ...(pack.gate ?? []).map(g => { const m = Math.max(0, Math.floor((now - g.firstSeen) / 60_000)); return `${g.name} wants to join, at the gate for ${Math.floor(m / 60)}h ${m % 60}m: openrappter needs list`; }),
-    ...pack.openCards ? [`${some(pack.openCards, 'question waits', 'questions wait')} for your answer: openrappter needs list`] : [],
-    ...pack.visits.length ? [`${some(pack.visits.length, 'step needs', 'steps need')} somebody at a computer: openrappter visit list`] : [],
+    ...(pack.gate ?? []).map(g => { const m = Math.max(0, Math.floor((now - g.firstSeen) / 60_000)); return `${g.name} wants to join, at the gate for ${Math.floor(m / 60)}h ${m % 60}m: raptr needs list`; }),
+    ...pack.openCards ? [`${some(pack.openCards, 'question waits', 'questions wait')} for your answer: raptr needs list`] : [],
+    ...pack.visits.length ? [`${some(pack.visits.length, 'step needs', 'steps need')} somebody at a computer: raptr visit list`] : [],
   ];
   return ['🦖 Your computers', '', ...rows.map(r => `  ${r[0].padEnd(wide[0])}${r[1].padEnd(wide[1])}${r[2]}`), '',
     ...waits.length ? [...waits.map(w => `  ${w}`), ''] : [],
     ...!peers.length ? ['  Only this one so far. To add another, run this there:', '',
       ...Object.entries(pack.hatchery).filter(([os]) => os !== 'Linux').flatMap(([os, command]) => [`  ${os.replace('macOS', 'Mac or Linux')}`, `  ${command}`, '']),
-      ...local.lan ? [] : ['  And here, once: openrappter lan on', '']] : [],
-    'Everything about them: openrappter pack --all'];
+      ...local.lan ? [] : ['  And here, once: raptr lan on', '']] : [],
+    'Everything about them: raptr pack --all'];
 }
 
 export function registerPackCommand(program: Command) {
@@ -87,12 +87,12 @@ export function registerPackCommand(program: Command) {
     });
   for (const action of ['tend', 'dig']) {
     const command = pack.command(action).description(action === 'dig' ? 'Report local projects and loose authored files' : 'Run due homeostasis rhythms')
-      .option('--dry-run', 'Preview without changing anything');
+      .option('--dry-run', 'Preview without changing anything').option('--json', 'Print JSON');
     if (action === 'tend') command.option('--rhythm <name>', rhythm.options.join('|'));
     command.action(async opts => {
       const report = await tend({ rhythm: action === 'dig' ? 'harvest' : rhythm.optional().parse(opts.rhythm),
         dig: action === 'dig', dryRun: opts.dryRun });
-      if (pack.opts().json) return console.log(JSON.stringify(report));
+      if (opts.json || pack.opts().json) return console.log(JSON.stringify(report));
       if ('disabled' in report) return line('Homeostasis disabled');
       report.members.forEach(m => line(`${m.name}: ${m.level}, ${m.reason}`));
       line(report.ran.length ? report.ran.join(', ') : 'Nothing due');
@@ -102,15 +102,15 @@ export function registerPackCommand(program: Command) {
       report.dig?.files.forEach(f => line(`${f.sha256} ${f.known ? 'known' : 'new'} ${f.path}`));
     });
   }
-  pack.command('waiting').description('Show owner steps, oldest first').action(async () => {
+  pack.command('waiting').description('Show owner steps, oldest first').option('--json', 'Print JSON').action(async ({ json }) => {
     const rows = (await packStatus()).resting!.waiting;
-    if (pack.opts().json) return console.log(JSON.stringify(rows));
+    if (json || pack.opts().json) return console.log(JSON.stringify(rows));
     rows.forEach(w => line(w.text));
     if (!rows.length) line('Nothing waiting');
   });
-  pack.command('harvest').description('List local drafts, newest first').action(() => {
+  pack.command('harvest').description('List local drafts, newest first').option('--json', 'Print JSON').action(({ json }) => {
     const rows = harvestList(homeDir());
-    if (pack.opts().json) return console.log(JSON.stringify(rows));
+    if (json || pack.opts().json) return console.log(JSON.stringify(rows));
     rows.forEach(r => line(`${new Date(r.finished).toISOString()} ${r.name}: ${r.code ? `exit ${r.code}` : 'draft ready'}`));
     if (!rows.length) line('No drafts yet');
   });
@@ -124,6 +124,6 @@ export function registerPackCommand(program: Command) {
       result.hits.forEach(line);
       result.unreached.forEach(line);
       if (!result.hits.length) line('No matches in replies so far.');
-      line(`openrappter pack find --answers ${result.id}`);
+      line(`raptr pack find --answers ${result.id}`);
     });
 }

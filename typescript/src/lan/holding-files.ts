@@ -7,6 +7,7 @@ import { parseEnv } from '../env.js';
 import { WORKSPACE_FILES } from '../agents/workspace.js';
 import { cap, hash } from './repos.js';
 import { homeDir } from './peers.js';
+import { holdsKey } from './key-shapes.js';
 
 export const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 export const list = (path: string) => stat(path)?.isDirectory() ? readdirSync(path).sort() : [];
@@ -78,9 +79,10 @@ function brainRoot(home: string) {
   return join(user, '.brainstem');
 }
 
+export const brainKernel = (home: string) => join(brainRoot(home), 'src', 'rapp_brainstem');
 export function brainAgents(home: string) {
   const root = brainRoot(home);
-  const kernel = join(root, 'src', 'rapp_brainstem');
+  const kernel = brainKernel(home);
   if (!directory(root, kernel)) return;
   const env = parseEnv(readRegular(join(kernel, '.env'), 65536)?.toString() ?? '');
   const agents = resolve(kernel, env.AGENTS_PATH || 'agents');
@@ -107,7 +109,7 @@ export function declaresAgent(text: string) {
   const code = text.replace(/"""[\s\S]*?"""|'''[\s\S]*?'''|#[^\n]*/g, '');
   return code.split(/(?=^[ \t]*class\s+)/m).some(body =>
     /^[ \t]*class\s+\w+\s*\(\s*(?:\w+\.)*BasicAgent\s*\)\s*:/.test(body) &&
-    /\bmetadata\s*(?::[^=\n]+)?=\s*\{/.test(body));
+    /\bmetadata\s*(?::[^=\n]{1,200})?=\s*\{/.test(body));
 }
 
 export function inspectFile(kind: Kind, name: string, path: string, listStub = false) {
@@ -128,10 +130,11 @@ export function inspectFile(kind: Kind, name: string, path: string, listStub = f
   const entries = kind === 'memory-store' ? entryCount(text) : undefined;
   if (kind === 'memory-store' && entries === undefined) return;
   return { path, bytes, item: { kind, name, sha256: hash(bytes), size: bytes.length, entries,
-    description: kind === 'brainstem-agent' ? 'Callable there' : name, large: bytes.length > 1024 ** 2 || undefined } };
+    description: kind === 'brainstem-agent' ? 'Callable there' : name, large: bytes.length > 1024 ** 2 || undefined,
+    inPlace: holdsKey(text) || undefined } };
 }
 
-const skip = /^(?:\.|venv$|node_modules$|worktrees?$|tests?$|__pycache__$)/i;
+const skip = /^(?:\.|venv$|node_modules$|worktrees?$|tests?$|__pycache__$|zz_raptr_)/i;
 function* brainFiles(dir: string, live: string | undefined, inside = false): Generator<string> {
   for (const name of list(dir)) {
     const path = join(dir, name);

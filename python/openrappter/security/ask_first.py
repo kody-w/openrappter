@@ -35,12 +35,14 @@ class ApprovalSession:
         if policy == "deny":
             return "declined"
         with self.lock:
-            if policy == "full" or kind in self.allowed:
+            # What others will see is asked for each time: no setting and no earlier yes covers the next one.
+            every_time = kind == "publish"
+            if not every_time and (policy == "full" or kind in self.allowed):
                 return "allowed"
             key = (kind, title, detail, request)
             if key not in self.pending:
-                card = needs.create(title, ["Allow", "Not now", "Allow for this session"],
-                                    ctx=detail, source=kind, ttl=300, card_class="delete" if kind == "delete" else "task")
+                card = needs.create(title, ["Allow", "Not now"] if every_time else ["Allow", "Not now", "Allow for this session"],
+                                    ctx=detail, source=kind, ttl=300, card_class=kind if kind in ("delete", "publish") else "task")
                 self.pending[key] = card["id"]
                 return "pending"
 
@@ -54,7 +56,7 @@ class ApprovalSession:
                 return "pending"
             del self.pending[key]
             choice = reply["choice"]
-            if type(choice) is not int or choice not in (1, 3):
+            if type(choice) is not int or choice not in ((1,) if every_time else (1, 3)):
                 return "declined"
             if choice == 3 or kind == "screenshot":
                 self.allowed.add(kind)
@@ -67,7 +69,7 @@ def blocked(decision):
     answer = {"status": "error", "approval": decision, "message": message}
     if decision == "pending":
         # Who reads this said "just say OK", and an OK in the chat is none: any program could type it.
-        answer["next"] = ("Not done yet. Only Allow on the card counts, in the app or with `openrappter needs`; an OK said in "
+        answer["next"] = ("Not done yet. Only Allow on the card counts, in the app or with `raptr needs`; an OK said in "
                           "this chat does not. Tell the person exactly that, and to say so here once they pressed it. Then do "
                           "the same again, in the same words.")
     return json.dumps(answer)

@@ -45,6 +45,23 @@ describe('readBorrowedBrainstemToken', () => {
     expect(readBorrowedBrainstemToken()).toBeNull();
   });
 
+  it("takes the desktop app's own sign-in when the Brainstem has none, and never one before a file named by hand", async () => {
+    vi.stubEnv('OPENRAPPTER_BRAINSTEM_TOKEN_FILE', '');
+    vi.stubEnv('HOME', dir); vi.stubEnv('USERPROFILE', dir);
+    vi.stubEnv('OPENRAPPTER_HOME', path.join(dir, '.openrappter'));
+    vi.resetModules();
+    const { appTokenPath, borrowedTokenPath, readBorrowedBrainstemToken: read } = await import('../borrowed-token.js');
+    expect(appTokenPath().startsWith(dir)).toBe(true);
+    const put = (at: string, token: string) => { fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, JSON.stringify({ access_token: token })); };
+    expect(read()).toBeNull();
+    put(appTokenPath(), 'ghu_app');
+    expect(read()).toBe('ghu_app');
+    put(borrowedTokenPath(), 'ghu_brainstem');
+    expect(read()).toBe('ghu_brainstem');
+    vi.stubEnv('OPENRAPPTER_BRAINSTEM_TOKEN_FILE', path.join(dir, 'nothing'));
+    expect(read()).toBeNull();
+  });
+
   it('can be switched off', () => {
     fs.writeFileSync(file, JSON.stringify({ access_token: 'ghu_borrowed' }));
     vi.stubEnv('OPENRAPPTER_BORROW_BRAINSTEM', '0');
@@ -84,7 +101,7 @@ describe('resolveGithubToken borrowing', () => {
       exec: (_cmd: string, cb: (e: Error | null, out?: { stdout: string }) => void) => cb(new Error('no gh')),
     }));
     const resolveCopilotApiToken = vi.fn(async ({ githubToken }: { githubToken: string }) => {
-      if (githubToken !== 'ghu_brainstem') throw new Error('401');
+      if (githubToken !== 'ghu_brainstem') throw new (await vi.importActual<typeof import('../copilot-token.js')>('../copilot-token.js')).CopilotAccessDenied('401');
       return { token: 't', expiresAt: Date.now() + 3600_000, source: 'test', baseUrl: 'x' };
     });
     vi.doMock('../copilot-token.js', async (orig) => ({

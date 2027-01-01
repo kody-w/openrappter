@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { Command } from 'commander';
 import { expect, it } from 'vitest';
 import type { PackStatus } from '../../lan/pack-types.js';
-import { brief } from '../pack.js';
+import { brief, registerPackCommand } from '../pack.js';
 
 const now = Date.UTC(2026, 0, 2), one: PackStatus = { local: { name: 'RAPPTER-1', os: 'darwin', version: '1', lan: false, autostart: true, holds: {} as never }, peers: [], visits: [], unavailable: [], openCards: 0,
   hatchery: { macOS: 'curl …', 'Windows (PowerShell)': 'irm …', Linux: 'curl …' } };
@@ -16,5 +18,17 @@ it('shows who is there and what waits, in words that need no glossary', () => {
 });
 it('tells somebody with one computer how to add another', () => {
   const text = brief(one, now).join('\n');
-  expect(text).toContain('curl …'); expect(text).toContain('irm …'); expect(text).toContain('openrappter lan on');
+  expect(text).toContain('curl …'); expect(text).toContain('irm …'); expect(text).toContain('raptr lan on');
+});
+it('takes every line of the guide as it is typed there', () => {
+  const lines = readFileSync(new URL('../../../../docs/homeostasis.md', import.meta.url), 'utf8').match(/^raptr pack .+$/gm)!;
+  expect(lines.length).toBeGreaterThan(4);
+  for (const typed of [...lines, 'raptr pack waiting --json', 'raptr pack harvest --json']) {
+    const program = new Command().enablePositionalOptions(), ran: unknown[] = []; // As in index.ts: a command reads only what stands behind it.
+    registerPackCommand(program);
+    const sub = program.commands[0].commands.find(c => c.name() === typed.split(' ')[2])!;
+    sub.exitOverride().configureOutput({ writeErr: () => {} }).action((opts: unknown) => { ran.push(opts); });
+    program.parse(typed.split(' ').slice(1), { from: 'user' });
+    expect(ran[0], typed).toMatchObject(typed.includes('--json') ? { json: true } : {});
+  }
 });

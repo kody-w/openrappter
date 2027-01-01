@@ -62,6 +62,7 @@
       <li><a href="#pack">Your computers as a pack</a></li>
       <li><a href="#tools">For other AIs and scripts</a></li>
       <li><a href="#multi-agent">Agents that work together</a></li>
+      <li><a href="#plugins">Your Own Apps</a></li>
     </ul>
     <div class="sidebar-title">Safe</div>
     <ul class="sidebar-nav">
@@ -82,31 +83,31 @@
       <p>On Windows, in PowerShell:</p>
       <pre>irm https://kody-w.github.io/openrappter/install.ps1 | iex</pre>
       <p>It brings Node.js along if you have none. New here? The <a href="./tutorial.html">tutorial</a> takes six short steps.</p>
-      <table class="doc-table"><thead><tr><th>Say</th><th>What happens</th></tr></thead><tbody><tr><td><code>openrappter</code></td><td>A conversation</td></tr><tr><td><code>openrappter "how is this computer doing?"</code></td><td>One thing, and done</td></tr><tr><td><code>openrappter status</code></td><td>What it thinks with, and what is set up</td></tr><tr><td><code>openrappter doctor</code></td><td>Looks for what is wrong</td></tr><tr><td><code>openrappter --help</code></td><td>Everything else, by what it is for</td></tr></tbody></table>
-      <p>It has a page in the browser too, at <code>http://localhost:18790</code>, while its service runs: <code>openrappter gateway autostart on</code>.</p>
+      <table class="doc-table"><thead><tr><th>Say</th><th>What happens</th></tr></thead><tbody><tr><td><code>raptr</code></td><td>A conversation</td></tr><tr><td><code>raptr "how is this computer doing?"</code></td><td>One thing, and done</td></tr><tr><td><code>raptr status</code></td><td>What it thinks with, and what is set up</td></tr><tr><td><code>raptr doctor</code></td><td>Looks for what is wrong</td></tr><tr><td><code>raptr --help</code></td><td>Everything else, by what it is for</td></tr></tbody></table>
+      <p>It has a page in the browser too, at <code>http://localhost:18790</code>, while its service runs: <code>raptr gateway autostart on</code>.</p>
     </div>
 
     <div id="providers" class="doc-section">
       <h2>What it thinks with</h2>
       <p>You choose. Memory, settings and chats are kept on your computer. What you ask goes to the model you chose, with the conversation and what it remembers about it.</p>
-      <table class="doc-table"><thead><tr><th>Model</th><th>How</th></tr></thead><tbody><tr><td>GitHub Copilot</td><td><code>openrappter login</code>, with your own account and no key</td></tr><tr><td>A model on this computer</td><td><code>openrappter local setup</code> downloads one that fits. It needs <a href="https://ollama.com">Ollama</a>, and answers when the cloud does not. With <code>--only</code> your questions go nowhere else</td></tr><tr><td>A model that another computer of yours shares</td><td><code>openrappter local use RAPPTER-2</code></td></tr></tbody></table>
+      <table class="doc-table"><thead><tr><th>Model</th><th>How</th></tr></thead><tbody><tr><td>GitHub Copilot</td><td><code>raptr login</code>, with your own account and no key</td></tr><tr><td>A model on this computer</td><td><code>raptr local setup</code> downloads one that fits. It needs <a href="https://ollama.com">Ollama</a>, and answers when the cloud does not. With <code>--only</code> your questions go nowhere else</td></tr><tr><td>A model that another computer of yours shares</td><td><code>raptr local use RAPPTER-2</code></td></tr></tbody></table>
       <p>When none of them answers, the agents, jobs and memory go on. What needs thinking is kept and answered later. More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/local-model.md">a model of your own</a>.</p>
     </div>
 
     <div id="configuration" class="doc-section">
       <h2>Settings</h2>
       <p>Most things are set where you use them, or by a command. The Settings page in the browser shows in plain words how it is set now, and how to change each thing.</p>
-      <table class="doc-table"><thead><tr><th>What</th><th>How to change it</th></tr></thead><tbody><tr><td>Start with the computer</td><td><code>openrappter gateway autostart on</code></td></tr><tr><td>The name of this computer</td><td><code>openrappter callsign set Studio</code></td></tr><tr><td>Start afresh</td><td><code>openrappter reset</code> deletes sign-in, settings, memory and chats. Your jobs and agents stay</td></tr></tbody></table>
+      <table class="doc-table"><thead><tr><th>What</th><th>How to change it</th></tr></thead><tbody><tr><td>Start with the computer</td><td><code>raptr gateway autostart on</code></td></tr><tr><td>The name of this computer</td><td><code>raptr callsign set Studio</code></td></tr><tr><td>Start afresh</td><td><code>raptr reset</code> deletes sign-in, settings, memory and chats. Your jobs and agents stay</td></tr></tbody></table>
       <p>Everything lies in <code>~/.openrappter</code>: settings in <code>config.json</code> and <code>config.json5</code>, keys in <code>.env</code>, memory in <code>memory.json</code>, your agents in <code>agents</code>. The variable <code>OPENRAPPTER_HOME</code> names another folder, <code>OPENRAPPTER_PORT</code> another port, and <code>OPENRAPPTER_MODEL</code> the cloud model.</p>
     </div>
 
     <div id="agents" class="doc-section">
       <h2>Agents</h2>
       <p>An agent is a small program that does one kind of thing. You say what you want, and the right one is used. They work without an AI too.</p>
-      <pre>openrappter tools                 # all of them
-openrappter tools show Cron       # what one takes
-openrappter tools run Health      # run one, and read the answer as JSON</pre>
-      <table class="doc-table"><thead><tr><th>For</th><th>Agents</th></tr></thead><tbody><tr><td>This computer</td><td>ThisComputer, Health, CleanUp, ColdStore, Jobs, Estate, Shell, ComputerUse</td></tr><tr><td>Every day</td><td>Weather, Memory, Cron, Message, NotesIntake, DocScanner, ProductivityStack</td></tr><tr><td>The web</td><td>Web, Browser, HackerNews, YouTube</td></tr><tr><td>Making things</td><td>Git, CodeReview, Image, TTS, DemoRecorder, Skills</td></tr><tr><td>Itself</td><td>LearnNew, Wish, Dream, Update, Sessions, Pipeline, Watchmaker, Ouroboros</td></tr></tbody></table>
+      <pre>raptr tools                 # all of them
+raptr tools show Cron       # what one takes
+raptr tools run Health      # run one, and read the answer as JSON</pre>
+      <table class="doc-table"><thead><tr><th>For</th><th>Agents</th></tr></thead><tbody><tr><td>This computer</td><td>ThisComputer, Health, Renew, CleanUp, ColdStore, Jobs, Estate, Shell, ComputerUse</td></tr><tr><td>Every day</td><td>Weather, Memory, WhatTheyKnow, Reminder, Cron, Message, NotesIntake, DocScanner, ProductivityStack</td></tr><tr><td>The web</td><td>Web, Browser, HackerNews, YouTube</td></tr><tr><td>Making things</td><td>Git, CodeReview, Image, TTS, DemoRecorder, Skills</td></tr><tr><td>Itself</td><td>LearnNew, Wish, Dream, Update, Sessions, Pipeline, Watchmaker, Ouroboros</td></tr></tbody></table>
       <h3>Write your own</h3>
       <p>One file. Save it, and it is there. An agent in Python needs Python 3 on the computer; one in JavaScript needs nothing more.</p>
       <div class="code-tabs">
@@ -179,39 +180,53 @@ export function createAgent(BasicAgent) {
 
     <div id="memory" class="doc-section">
       <h2>Memory</h2>
-      <pre>openrappter "remember that the spare key is under the blue pot"
-openrappter "where is the spare key?"
-openrappter "forget the spare key"</pre>
+      <pre>raptr "remember that the spare key is under the blue pot"
+raptr "where is the spare key?"
+raptr "forget the spare key"</pre>
       <p>It is one file on your computer, <code>~/.openrappter/memory.json</code>. When you ask an AI something, what fits the question goes along with it.</p>
+    </div>
+
+    <!-- ── Your Own Apps ── -->
+    <div id="plugins" class="doc-section">
+      <h2>Your Own Apps</h2>
+      <p>An app of yours can use OpenRappter with one file copied beside it: <code>sdk/openrappter.py</code> or <code>sdk/openrappter.mjs</code>. It has three calls, and does nothing where there is no OpenRappter:</p>
+      <ul>
+        <li><strong>ask</strong> — asks OpenRappter something and gives its answer.</li>
+        <li><strong>card</strong> — puts a question with one to nine choices to you, and waits for your pick.</li>
+        <li><strong>fault</strong> — writes down that something in the app went wrong.</li>
+      </ul>
+      <p>The builder can improve such an app, one tested change at a time: <code>raptr app add &lt;folder&gt;</code>. See <a href="https://github.com/kody-w/openrappter/blob/main/docs/apps.md">Your own apps</a>.</p>
+      <p>The plugin system once described here was never connected to anything and has been taken out. A new agent is a file in <code>~/.openrappter/agents/</code>; a skill is a <code>SKILL.md</code> in <code>~/.openrappter/skills/</code>.</p>
     </div>
 
     <div id="skills" class="doc-section">
       <h2>Skills</h2>
       <p>A skill is written instructions for work with one app or service, in a file called <code>SKILL.md</code>.</p>
-      <pre>openrappter "Skills list"
-openrappter estate               # the skills and agents all over this computer</pre>
+      <pre>raptr "Skills list"
+raptr estate               # the skills and agents all over this computer</pre>
       <p>More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/estate.md">the agents you already have</a>.</p>
     </div>
 
     <div id="channels" class="doc-section">
       <h2>From your phone and other chats</h2>
-      <p>You can talk to it on Telegram and in iMessage, and it can send to Discord and Slack. The Channels page in the browser says which are set up, and has a link for Telegram. The keys go into <code>~/.openrappter/.env</code>; after a change there, <code>openrappter gateway restart</code>.</p>
+      <p>You can talk to it on Telegram and in iMessage, and it can send to Discord and Slack. The Channels page in the browser says which are set up, and has a link for Telegram. The keys go into <code>~/.openrappter/.env</code>; after a change there, <code>raptr gateway restart</code>.</p>
+      <p>Whoever you let into such a chat can talk, look things up on the web, set reminders and use what it remembers. When somebody there first wants more, such as a file from your computer or a program run on it, you get a card. If it is you, choose Always. The chat in <code>CRON_TELEGRAM_CHAT_ID</code> counts as your own. To take an Always back, remove that line from <code>~/.openrappter/chats-that-may.json</code>.</p>
       <table class="doc-table"><thead><tr><th>App</th><th>What it needs</th></tr></thead><tbody><tr><td>Telegram</td><td><code>TELEGRAM_BOT_TOKEN</code>; <code>TELEGRAM_ALLOWED_CHAT_IDS</code> says who may talk to it</td></tr><tr><td>Discord</td><td><code>DISCORD_BOT_TOKEN</code></td></tr><tr><td>Slack</td><td><code>SLACK_BOT_TOKEN</code> and <code>SLACK_APP_TOKEN</code></td></tr><tr><td>iMessage</td><td>A Mac. See <a href="https://github.com/kody-w/openrappter/blob/main/docs/IMESSAGE.md">iMessage</a></td></tr></tbody></table>
       <p>The code holds more adapters, such as Signal, Matrix and Teams, for developers to connect.</p>
     </div>
 
     <div id="pack" class="doc-section">
       <h2>Your computers as a pack</h2>
-      <pre>openrappter lan on        # on each of them
-openrappter pack          # all of them at a glance</pre>
+      <pre>raptr lan on        # on each of them
+raptr pack          # all of them at a glance</pre>
       <p>They find each other at home and share what they can do: agents, a model, questions that wait for you. More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/pack.md">the pack</a> and <a href="https://github.com/kody-w/openrappter/blob/main/docs/lan.md">connecting computers</a>.</p>
     </div>
 
     <div id="tools" class="doc-section">
       <h2>For other AIs and scripts</h2>
       <p>Claude Code, Copilot CLI or a script can use every agent, without an AI of OpenRappter taking part:</p>
-      <pre>openrappter tools list --json
-openrappter tools run Weather place=Atlanta</pre>
+      <pre>raptr tools list --json
+raptr tools run Weather place=Atlanta</pre>
       <p>What needs your OK is asked of you all the same. More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/tools.md">OpenRappter as a tool</a>.</p>
     </div>
 
@@ -223,22 +238,22 @@ openrappter tools run Weather place=Atlanta</pre>
     <div id="security" class="doc-section">
       <h2>What it asks you first</h2>
       <p>Before it clears files away (<code>CleanUp</code>, <code>ColdStore</code>), restarts a background job of yours (<code>Jobs</code>), keeps an agent it wrote, posts a video, or clicks in your own browser or on the screen, it puts a card to you and waits. You answer on the computer or on your phone:</p>
-      <pre>openrappter needs</pre>
+      <pre>raptr needs</pre>
       <p>An "OK" typed in the chat is not an answer to a card, since any program could type it. It does not ask before a message that you or your job told it to send, nor before <code>Shell</code> writes a file; commands that are known to do harm it refuses. More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/needs.md">approval cards</a> and <a href="https://github.com/kody-w/openrappter/blob/main/docs/stand-in.md">who may answer routine ones</a>.</p>
     </div>
 
     <div id="gateway" class="doc-section">
       <h2>The gateway</h2>
       <p>It is the part that runs in the background: the page in the browser, jobs and chats go through it.</p>
-      <pre>openrappter gateway autostart status
-openrappter gateway start
-openrappter gateway stop</pre>
-      <p>The page is for this computer only, at port 18790. Once you turn on <code>openrappter lan on</code>, it also listens at port 18791 for the computers you paired.</p>
+      <pre>raptr gateway autostart status
+raptr gateway start
+raptr gateway stop</pre>
+      <p>The page is for this computer only, at port 18790. Once you turn on <code>raptr lan on</code>, it also listens at port 18791 for the computers you paired.</p>
     </div>
 
     <div id="update" class="doc-section">
       <h2>Up to date</h2>
-      <pre>openrappter update</pre>
+      <pre>raptr update</pre>
       <p>It builds the new version beside the running one and goes back by itself if that is worse. An npm copy is brought up to date by running the installer again. More: <a href="https://github.com/kody-w/openrappter/blob/main/docs/update.md">updating</a>.</p>
     </div>
 

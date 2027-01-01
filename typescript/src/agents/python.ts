@@ -10,16 +10,20 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+import { byItself, elsewhere } from '../gateway/elsewhere.js';
 import { choices } from '../lan/choices.js';
 import { log } from '../lan/fold.js';
 import { installedPath } from '../lan/holding-files.js';
 import { activeVersion, activeHash, ownerPick } from '../lan/holdings.js';
 import { homeDir } from '../lan/peers.js';
-import { ApprovalSession, askFirst, blocked, forMember, waitsForCard } from '../security/ask-first.js';
+import { atTerminal } from '../providers/claude-code.js';
+import { ApprovalSession, askFirst, asksHere, blocked, forMember, waitsForCard } from '../security/ask-first.js';
+import { BUILD, VERSION } from '../version.js';
 import { BasicAgent, unfit } from './BasicAgent.js';
 import { bodyDir } from './body.js';
 import { pythonHost } from './python-host.js';
+import { inRoom } from './room.js';
 import type { AgentMetadata } from './types.js';
 
 const windows = process.platform === 'win32';
@@ -66,15 +70,18 @@ const terminated = (signal: NodeJS.Signals) => {
 };
 
 /** One run of one file. Past its time it is stopped, with everything it started. */
-function run(ask: { op: 'describe' | 'perform' | 'context'; file: string; sha256: string; [key: string]: unknown }, limit: number): Promise<Reply> {
+function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: string; sha256: string; [key: string]: unknown }, limit: number, outside = false, computer?: string): Promise<Reply> {
   const python = agentPython();
   if (!python) return Promise.resolve({ error: 'Python 3 is not on this computer' });
-  const { OPENRAPPTER_TOKEN: _own, ...env } = process.env; // The key to this gateway is not the agent's.
-  const agents = join(homeDir(), 'agents');
+  const { OPENRAPPTER_TOKEN: _own, OPENRAPPTER_FOLDER: _folder, OPENRAPPTER_THINKER: thinker, ...env } = process.env; // The key to this gateway is not the agent's, and where somebody works is told only for them.
+  const atHand = ask.op === 'perform' ? asksHere.getStore()?.signal : undefined; // To be read takes a moment, and one that is stopped in it would count as broken.
+  if (atHand?.aborted) return Promise.resolve({ error: 'the person stopped it' });
+  const agents = join(homeDir(), 'agents'), room = inRoom.getStore();
   return new Promise(done => {
     const child = spawn(python[0], [...python.slice(1), '-u', '-c', pythonHost], {
-      cwd: homeDir(), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
+      cwd: room?.data ?? homeDir(), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_PACKAGES: join(homeDir(), 'python'), OPENRAPPTER_ASKS: '1', OPENRAPPTER_BUILD: BUILD ?? `v${VERSION}`, ...(atTerminal.getStore() ? { OPENRAPPTER_FOLDER: process.cwd(), ...(thinker ? { OPENRAPPTER_THINKER: thinker } : {}) } : {}), ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), ...(computer ? { OPENRAPPTER_FOR_COMPUTER: computer } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
+        ...(room ? { BRAINSTEM_HOME: room.data, BRAINSTEM_MEMORY_PATH: join(room.data, 'memory.json') } : {}) },
     });
     const out: Buffer[] = [];
     let size = 0, said = '', settled = false;
@@ -83,16 +90,22 @@ function run(ask: { op: 'describe' | 'perform' | 'context'; file: string; sha256
       if (windows) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill());
       else try { process.kill(-child.pid, 'SIGKILL'); } catch { /* it is gone */ }
     };
-    const end = (reply: Reply) => {
+    // Esc ends it and all it started: first they may tidy up after themselves.
+    const byPerson = () => {
+      if (windows) stop(); else try { process.kill(-child.pid!, 'SIGTERM'); } catch { /* it is gone */ }
+      end({ error: 'the person stopped it' }, !windows);
+      if (!windows) setTimeout(() => { stop(); gone(); }, 1500).unref(); // Until then the end of this program ends it, too.
+    };
+    const gone = () => { running.delete(stop); if (!running.size) for (const signal of signals) process.off(signal, terminated); };
+    const end = (reply: Reply, still = false) => {
       if (settled) return;
       settled = true;
-      running.delete(stop);
-      if (!running.size) for (const signal of signals) process.off(signal, terminated);
-      clearTimeout(timer);
+      if (!still) gone();
+      clearTimeout(timer); atHand?.removeEventListener('abort', byPerson);
       done(reply);
     };
     if (!running.size) for (const signal of signals) process.on(signal, terminated);
-    running.add(stop);
+    running.add(stop); atHand?.addEventListener('abort', byPerson, { once: true });
     const timer = setTimeout(() => { stop(); end({ error: `it took longer than ${limit / 1000} seconds and was stopped` }); }, limit);
     child.on('error', error => end({ error: error.message }));
     child.stdout.on('data', (data: Buffer) => {
@@ -110,7 +123,7 @@ function run(ask: { op: 'describe' | 'perform' | 'context'; file: string; sha256
       try { end(JSON.parse(Buffer.concat(out).toString('utf8')) as Reply); }
       catch { end({ error: `it stopped without an answer${said.trim() ? `: ${said.trim().split('\n').at(-1)}` : ''}` }); }
     };
-    child.stdin.end(JSON.stringify({ ...ask, own: helpers(homeDir()), data: join(homeDir(), 'brainstem') }));
+    child.stdin.end(JSON.stringify({ ...ask, own: helpers(homeDir()), data: room?.data ?? join(homeDir(), 'brainstem'), ...(room ? { guid: room.guid } : {}) }));
   });
 }
 
@@ -127,13 +140,14 @@ export class PythonAgent extends BasicAgent {
   async perform({ _context, ...args }: Record<string, unknown>): Promise<string> {
     const { asks_first, takes_seconds } = this.metadata, asks = Array.isArray(asks_first);
     if (asks) delete args.approved; // A model cannot say yes for its owner.
-    const first = await this.once(args, _context, takes_seconds);
+    const outside = elsewhere() || !!byItself.getStore(); // As it is asked: a later yes is given in another place.
+    const first = await this.once(args, _context, takes_seconds, outside);
     if (!asks) return first;
     let q: { status?: unknown; title?: unknown; detail?: unknown; approved?: unknown };
     try { q = JSON.parse(first) as typeof q; } catch { return first; }
     if (q?.status !== 'asks' || typeof q.title !== 'string' || typeof q.approved !== 'string') return first;
     const go = async () => {
-      const done = await this.once({ ...args, approved: q.approved }, _context, takes_seconds);
+      const done = await this.once({ ...args, approved: q.approved }, _context, takes_seconds, outside);
       // It asks anew when what it was about changed since: that yes was for something else.
       return /^\s*\{\s*"status":\s*"asks"/.test(done) ? JSON.stringify({ status: 'error', message: 'What this is about changed after your yes, so nothing was done. Ask again.' }) : done;
     };
@@ -144,20 +158,64 @@ export class PythonAgent extends BasicAgent {
     if (said !== 'allowed') return blocked(said, undefined, !!waitsForCard.getStore());
     return go();
   }
-  private async once(args: Record<string, unknown>, context: unknown, longer?: number): Promise<string> {
+  private async once(args: Record<string, unknown>, context: unknown, longer?: number, outside = false): Promise<string> {
+    const began = Date.now();
     const usual = seconds('OPENRAPPTER_AGENT_SECONDS', 120), most = typeof longer === 'number' && longer > 0 ? Math.max(usual, Math.min(longer, 7200) * 1000) : usual;
-    const { error, result } = await run({ op: 'perform', file: this.file, sha256: this.sha256, name: this.name, args, context }, most);
+    const { error, result } = await run({ op: 'perform', file: this.file, sha256: this.sha256, name: this.name, args, context }, most, outside);
     if (error) throw new Error(error);
+    if (result && this.name === 'WhatTheyKnow' && !outside && !forMember()) return withOthers(this.file, args, result, began);
     return result ?? 'Agent completed successfully';
   }
 
   /** What it wants known before every answer, as a memory agent does. One that is slow or fails is left out of this answer. */
   async systemContext(): Promise<string | undefined> {
     if (!this.tells) return;
-    const { error, result } = await run({ op: 'context', file: this.file, sha256: this.sha256, name: this.name }, 5000);
+    const { error, result } = await run({ op: 'context', file: this.file, sha256: this.sha256, name: this.name }, 5000, elsewhere() || !!byItself.getStore());
     if (error) console.warn(`${this.name} did not tell what it knows: ${error}.`);
     return result?.trim().slice(0, 16_000) || undefined;
   }
+}
+
+/** An AI without a memory is not this one: what every AI in a room can do when none of its own agents keeps things. */
+export class RememberAgent extends BasicAgent {
+  constructor() {
+    super('ManageMemory', { name: 'ManageMemory', description: 'Keeps something for later conversations. Call it whenever you are asked to remember something or are told something to recall later.', parameters: {
+      type: 'object', properties: { memory_type: { type: 'string', enum: ['fact', 'preference', 'insight', 'task'], description: 'What kind it is' }, content: { type: 'string', description: 'What to keep' } }, required: ['memory_type', 'content'] } });
+  }
+  async perform({ content, memory_type }: Record<string, unknown>): Promise<string> {
+    if (!inRoom.getStore()) throw new Error('This memory belongs to a room, and there is none here.');
+    const { error, result } = await run({ op: 'remember', file: '', sha256: '', args: { content, memory_type } }, 20_000);
+    if (error) throw new Error(error);
+    return result!;
+  }
+}
+
+/** Some AIs give up on a tool after a minute, and would lose what was found here too. */
+const ALL_TOLD = 50_000;
+/** What the person's other computers know goes under what was found here. */
+async function withOthers(file: string, { action = 'find', query, skill }: Record<string, unknown>, result: string, began: number): Promise<string> {
+  const { knownFile, noCards, others } = await import('../estate/known.js');
+  if (resolve(file) !== knownFile(homeDir())) return result;
+  if (action === 'stop') await noCards(homeDir());
+  if (action !== 'find' || skill || typeof query !== 'string' || !query.trim()) return result;
+  let said: { status?: unknown; message?: unknown };
+  try { said = JSON.parse(result) as typeof said; } catch { return result; }
+  if (said?.status !== 'success' || typeof said.message !== 'string') return result; // Not allowed here: then nobody else is asked either.
+  try { return JSON.stringify({ ...said, message: said.message + await others(homeDir(), query, Math.max(5000, ALL_TOLD - (Date.now() - began))) }); }
+  catch (error) { console.warn(`The other computers were not asked: ${error instanceof Error ? error.message : String(error)}`); return result; }
+}
+/** Run an agent file for another computer of the person's. It hears which one, and says itself what that one may know. */
+export async function forComputer(agent: PythonAgent, args: Record<string, unknown>, computer: string): Promise<string> {
+  const { error, result } = await run({ op: 'perform', file: agent.file, sha256: agent.sha256, name: agent.name, args }, 25_000, false, computer);
+  if (error || !result) throw new Error(error ?? 'it gave no answer');
+  return result;
+}
+
+/** What the owner's own setting or their answer on a card already allowed, for exactly what `approved` stands for. Never for a model's call. */
+export async function allowedByOwner(agent: PythonAgent, args: Record<string, unknown>): Promise<string> {
+  const { error, result } = await run({ op: 'perform', file: agent.file, sha256: agent.sha256, name: agent.name, args }, 300_000);
+  if (error || !result) throw new Error(error ?? 'it gave no answer');
+  return result;
 }
 
 interface Looked { sha256: string; at: number; agents: PythonAgent[]; wrong: string[] }
@@ -166,10 +224,15 @@ const placed = new WeakMap<Map<string, BasicAgent>, Set<PythonAgent>>();
 /** What came with OpenRappter and has its place taken by a file, to come back when that file goes. */
 const under = new WeakMap<Map<string, BasicAgent>, Map<string, BasicAgent>>();
 
+/** What the look of estate/broken.ts told of this very file. Every other reason shows only when one is started, so it is told then. */
+const toldOnce = (file: string, why: string) => { try { return wasFound.test(why) && (JSON.parse(readFileSync(join(homeDir(), 'estate', 'told.json'), 'utf8')) as unknown[]).includes(file.slice(homeDir().length + 1)); } catch { return false; } };
+const wasFound = /^(?:SyntaxError|IndentationError|TabError)\b|^it needs the Python packages? /;
 /** Files that are not used, and why. */
 export const setAside = new Map<string, string>();
 function aside(file: string, why: string) {
-  if (setAside.get(file) !== why) console.warn(`${basename(file)} is not used: ${why}.`);
+  // What was told when the rappter was made, and is once a week, does not stand beside every answer.
+  const told = process.stderr.isTTY && toldOnce(file, why) && file.startsWith(join(homeDir(), 'rappters') + sep);
+  if (setAside.get(file) !== why && !told) console.warn(`${basename(file)} is not used: ${why}.`);
   setAside.set(file, why);
 }
 
@@ -231,7 +294,7 @@ export function unchosen(home: string): Map<string, string> {
 }
 
 /** The agent files that the owner put here, or chose. One that came from another computer waits for that choice. */
-function files(home: string): string[] {
+export function files(home: string): string[] {
   const folder = join(home, 'agents');
   try { if (!lstatSync(folder).isDirectory()) return []; } catch { return []; }
   const here = readdirSync(folder).filter(name => /^[^_.].*_agent\.py(@[a-f0-9]{12})?$/.test(name) && !name.startsWith('basic_agent.py'));
@@ -279,6 +342,11 @@ export async function takeInPython(agents: Map<string, BasicAgent>): Promise<voi
     for (const agent of found) {
       if (now.has(agent.name) && body.includes(paths[n])) continue;
       const has = now.get(agent.name) ?? agents.get(agent.name);
+      if (has instanceof PythonAgent && !mine.has(has) && has.file === agent.file && !now.has(agent.name)) {
+        // It is this one: these agents were handed on from others that have it. After a change the new one takes its place, but not that of one with limits around it.
+        if (has.sha256 === agent.sha256) continue;
+        if (Object.getPrototypeOf(has) === PythonAgent.prototype) { now.set(agent.name, agent); continue; }
+      }
       if (has && !now.has(agent.name) && (hidden.has(agent.name) || !mine.has(has as PythonAgent))) {
         if (agent.metadata.replaces !== agent.name) { why.push(`there is already an agent called ${agent.name}`); continue; }
         if (!hidden.has(agent.name)) hidden.set(agent.name, has);
@@ -298,10 +366,10 @@ export async function takeInPython(agents: Map<string, BasicAgent>): Promise<voi
   for (const [name, agent] of now) { agents.set(name, agent); mine.add(agent); }
 }
 
-/** The agents in a rappter's own folder, as its files are now. One that cannot be used is named and left out. */
-export async function agentsIn(folder: string): Promise<Map<string, BasicAgent>> {
+/** The agents in a rappter's own folder, or in some files of it, as they are now. One that cannot be used is named and left out. */
+export async function agentsIn(folder: string, only?: string[]): Promise<Map<string, BasicAgent>> {
   const agents = new Map<string, BasicAgent>();
-  const names = existsSync(folder) ? readdirSync(folder).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name) && name !== 'basic_agent.py').sort() : [];
+  const names = existsSync(folder) ? readdirSync(folder).filter(name => /^[A-Za-z]\w*_agent\.py$/.test(name) && name !== 'basic_agent.py' && (!only || only.includes(name))).sort() : [];
   const paths = names.map(name => join(folder, name)).filter(file => lstatSync(file).isFile());
   if (paths.length) mkdirSync(homeDir(), { recursive: true, mode: 0o700 }); // They start there, and on a new computer it is not there yet.
   const waiting = [...paths], found = new Map<string, Looked>();

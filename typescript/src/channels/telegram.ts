@@ -191,16 +191,18 @@ export class TelegramChannel extends BaseChannel {
           payload.reply_to_message_id = msg.replyTo;
         }
 
+        const part = (error: unknown) => i || msg.attachments?.length ? new Error(`Only a part was sent: ${(error as Error).message}`) : error;
         try {
           await this.callApi('sendMessage', payload);
-        } catch {
-          // Fallback to plain text if MarkdownV2 parsing fails
+        } catch (error) {
+          // Plain text only where Telegram refused the formatting. After any other error the message can have arrived.
+          if (!/^Telegram API sendMessage: 400\b/.test((error as Error).message)) throw part(error);
           payload.text = msg.content.slice(
             i * MAX_MESSAGE_LENGTH,
             (i + 1) * MAX_MESSAGE_LENGTH,
           ) || chunks[i];
           delete payload.parse_mode;
-          await this.callApi('sendMessage', payload);
+          await this.callApi('sendMessage', payload).catch(again => { throw part(again); });
         }
       }
     }
@@ -358,7 +360,8 @@ export class TelegramChannel extends BaseChannel {
     const incoming: IncomingMessage = {
       id: String(msg.message_id),
       channel: 'telegram',
-      sender: String(from?.id ?? 'unknown'),
+      // Who writes in the name of a group or channel has the same number in all of them: then that group or channel is who writes.
+      sender: String((msg.sender_chat as { id?: unknown } | undefined)?.id ?? from?.id ?? 'unknown'),
       senderName: String(from?.first_name ?? from?.username ?? 'unknown'),
       content: text,
       timestamp: new Date((msg.date as number) * 1000).toISOString(),

@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
 import { PACK, sharedModels } from '../lan/model.js';
+import { inCloud } from '../providers/local-model.js';
 import { localHome, localSettings, saveLocal } from '../providers/local-settings.js';
-import { download, find, getOllama, hasOllama, MODELS, pick, test, thisComputer } from '../local-setup.js';
+import { download, find, first, getOllama, hasOllama, MODELS, pick, PLACES, test, thisComputer } from '../local-setup.js';
 
 
 const packaged = fileURLToPath(new URL('../organs/on-device-ai/on_device_ai_agent.py', import.meta.url));
@@ -12,7 +13,16 @@ const agentFile = existsSync(packaged) ? packaged : fileURLToPath(new URL('../..
 
 async function keep(options: { url: string; model?: string }, only: boolean) {
   console.log(`Asking ${options.url} a question that needs a tool…`);
-  const { model, tools, seconds } = await test(options);
+  const { model, tools, seconds } = await test(options).catch(async (error: Error) => {
+    const member = options.url.startsWith(PACK) && options.url.slice(PACK.length);
+    if (/is not in this pack/.test(error.message)) throw new Error(`${member} is none of your computers. Which there are: raptr pack`);
+    if (!/fetch failed|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH/.test(error.message)) throw error;
+    if (member) throw new Error(`${member} does not answer. Is it on, and does OpenRappter run there?`);
+    // A model that is too big for the memory takes its server's answer with it: the address is right then.
+    const there = await fetch(`${options.url.replace(/\/$/, '')}/models`, { signal: AbortSignal.timeout(5000) }).then(() => true, () => false);
+    throw new Error(there ? `the server at ${options.url} is there, but broke off while its model was answering. A smaller model may do: raptr local`
+      : `nothing answers at ${options.url}. What runs on this computer: raptr local`);
+  });
   if (!tools) console.log(`${model} answers, but did not use the tool it was given. It can talk, and will do little on this computer.`);
   const before = localSettings();
   const share = before?.url === options.url && before.share;
@@ -28,22 +38,32 @@ const told = <A extends unknown[]>(run: (...args: A) => Promise<unknown>) => asy
 export function registerLocalCommand(program: Command): void {
   const cmd = program.command('local').description('Use a model on your own computer: as a backup when the cloud is out, or as the only one, with no account');
   cmd.command('status', { isDefault: true }).description('What is set, and which local models are running').action(told(async () => {
-    const set = localSettings(), [found, pack] = await Promise.all([find(), sharedModels()]);
+    const set = localSettings(), [found, pack] = await Promise.all([find(PLACES, undefined, 5000), sharedModels()]);
     if (set) {
       const works = await test(set).then(r => `answers in ${r.seconds.toFixed(1)} s${r.tools ? '' : ', but does not use tools'}`, e => `does not answer: ${e.message}`);
       console.log(`Set: ${set.model ?? 'the first model'} at ${set.url}, ${set.only ? 'the only model' : 'as the backup'}${set.share ? ', shared with the pack' : ''}. It ${works}.`);
     } else console.log('No local model is set.');
     for (const place of found) console.log(`Running: ${place.name} at ${place.url} with ${place.models.join(', ')}`);
     for (const member of pack) console.log(`In the pack: ${member.name} shares ${member.models.join(', ')}`);
-    if (!set) console.log(found.length ? 'Use one with: openrappter local use <url> --model <name>' : pack.length ? `Use it with: openrappter local use ${pack[0].name}` : 'Set one up with: openrappter local setup');
+    const talks = first(found)?.model, plain = (word: string, or: string) => /^\w[\w.:/@+-]*$/.test(word) ? word : or;
+    if (!set) console.log(talks ? `Use ${found.flatMap(place => place.models).length > 1 ? talks.split(/[\\/]/).pop() : 'it'} with: raptr local use`
+      : found.some(place => !place.models.length) ? `Use it with: raptr local use ${found.find(place => !place.models.length)!.url}`
+      : pack.length ? `Use it with: raptr local use ${plain(pack[0].name, `"${pack[0].name}"`)}` : 'Set one up with: raptr local setup');
   }));
-  cmd.command('use <where>').description('Use a server that is running already (http://127.0.0.1:8090/v1), or the model that a member of the pack shares (RAPPTER-2)').option('--model <name>', 'Which of its models')
-    .option('--only', 'Never ask the cloud: no account needed').action(told((where: string, o: { model?: string; only?: boolean }) => {
+  cmd.command('use [where]').description('Use the model that runs on this computer already, the one at an address (http://127.0.0.1:8090/v1), or the one a member of the pack shares (RAPPTER-2)').option('--model <name>', 'Which of its models')
+    .option('--only', 'Never ask the cloud: no account needed').action(told(async (where: string | undefined, o: { model?: string; only?: boolean }) => {
+      if (where === undefined) {
+        const places = await find(PLACES, undefined, 5000), here = first(places, o.model);
+        if (!here) throw new Error(o.model && places.length ? 'no model of that name runs here. Which do: raptr local' : 'no model that can talk runs on this computer. Set one up with: raptr local setup');
+        return keep(here, !!o.only);
+      }
       const url = /^https?:\/\//.test(where) ? where : `${PACK}${where.replace(/^pack:/, '')}`;
       return keep({ url, model: o.model }, !!o.only);
     }));
   cmd.command('setup').description('Choose a model that fits this computer, download it with Ollama and use it').option('--model <name>', 'Another of Ollama\'s models')
     .option('--only', 'Never ask the cloud: no account needed').option('--yes', 'Download without asking').action(told(async (o: { model?: string; only?: boolean; yes?: boolean }) => {
+      // Our copy of it would have a name that says nothing of a cloud.
+      if (o.model && inCloud(o.model)) throw new Error(`${o.model} runs in Ollama's cloud, so there is nothing to download. To send your questions there: raptr local use --model ${o.model}`);
       const { memoryGb, freeGb } = thisComputer(), choice = o.model ? MODELS.find(m => m.model === o.model) ?? { model: o.model, gb: undefined } : pick(memoryGb, freeGb);
       if (!choice) throw new Error(`no model fits: ${freeGb.toFixed(0)} GB are free, and the smallest needs ${MODELS[0].gb} GB with 10 GB left over`);
       if (!await hasOllama()) throw new Error(`Ollama is not running. Install it first: ${getOllama}`);
@@ -59,13 +79,13 @@ export function registerLocalCommand(program: Command): void {
     }));
   cmd.command('share').description('Let the members of your pack use the local model of this computer').option('--stop', 'No longer').action(told(async (o: { stop?: boolean }) => {
     const set = localSettings();
-    if (!set) throw new Error('no local model is set: openrappter local setup');
+    if (!set) throw new Error('no local model is set: raptr local setup');
     if (set.url.startsWith(PACK)) throw new Error('this computer borrows its model itself; share it where it runs');
-    if (process.env.OPENRAPPTER_LOCAL_URL) throw new Error('it is set by OPENRAPPTER_LOCAL_URL; use openrappter local use <url> instead');
+    if (process.env.OPENRAPPTER_LOCAL_URL) throw new Error('it is set by OPENRAPPTER_LOCAL_URL; use raptr local use <url> instead');
     if (o.stop) { saveLocal({ ...set, share: false }); return console.log('It is no longer shared.'); }
     const { model } = await test(set);
     saveLocal({ ...set, model, share: true });
-    console.log(`Every paired member may use ${model} now: openrappter local use <this computer's call sign>. Their questions are read by the model here; their tools run on their side. Stop with: openrappter local share --stop`);
+    console.log(`Every paired member may use ${model} now: raptr local use <this computer's call sign>. Their questions are read by the model here; their tools run on their side. Stop with: raptr local share --stop`);
   }));
   cmd.command('agent').description('Put in the agent that sets up Qwen4 35B on a Mac by itself (M3 or newer, 16 GB of memory, about 37 GB free)').action(told(async () => {
     const folder = join(localHome(), 'agents'), to = join(folder, 'on_device_ai_agent.py');

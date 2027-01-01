@@ -10,6 +10,8 @@ import { BUILD } from '../version.js';
 import { create, get, listOpen, readAnswer, withdraw, type Answer } from '../needs/index.js';
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
+import { followPackage, packageRoot, realShop } from './package.js';
+import { databaseState } from '../storage/native.js';
 import { says } from './says.js';
 import { choose, decide, follows, isInstalled, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type Settings, type State } from './state.js';
 
@@ -64,7 +66,7 @@ export const buildLines = (all: Build[], now = Date.now()) => [
   ...(all.length < 2 || all.some(m => m.first) ? [] : all.some(m => m.follows === undefined) ? ['Which one goes first is not known:', 'not every machine says.']
     : ['No machine tries a new build by itself.', all.some(m => m.follows) ? 'Update one by hand; the others follow.' : 'Update each by hand; none follows.'])];
 
-/** Start `openrappter update` in a process of its own: it restarts the gateway. It takes the build that was decided on,
+/** Start `raptr update` in a process of its own: it restarts the gateway. It takes the build that was decided on,
  * not one that came out since. */
 export const startUpdate = (home: string, to: string) => detach(home, 'update', ['update', '--to', to]);
 const start = startUpdate;
@@ -88,6 +90,7 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   const settings = updateSettings(home);
   let { mode, soakMinutes, onlyProven } = settings;
   if (mode === 'off' || !deps.installed) return [];
+  if (packageRoot()) return followPackage(home, deps.start, realShop(databaseState).latest, spare);
   const now = deps.now();
   const soakMs = soakMinutes * 60_000;
   let s = updateState(home);

@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { ClientRequest, ServerResponse } from 'node:http';
-import { randomUUID, X509Certificate } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer, type Socket } from 'node:net';
@@ -40,7 +40,7 @@ import { config, homeDir, localPeer, peers, remember, setCallsign, turnAway, tur
 import { complete, directTask, enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, noteDirect, outbox, savedAnswer, tooLarge, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
-import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, release, serveHoldings, useVersion } from './holdings.js';
+import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, inventory, key, listDigest, localAbilities, quickHoldings, release, serveHoldings, useVersion, verify, type Inventory } from './holdings.js';
 import { invalidate, scanStatus } from './inventory-cache.js';
 import { log } from './fold.js';
 import { addRepo, cap, discoverRepos, importBundle, isBundleOf, permissions } from './repos.js';
@@ -492,6 +492,24 @@ describe('LAN peers', () => {
     expect(permissions(home).discovery).toBeUndefined();
   });
 
+  it('leaves what holds a key where it is: it works there, is not sent, and is not taken from an older version', () => {
+    const { home } = b.local, text = `S = "xox${'b-'}${createHash('sha256').update('x').digest('base64').replace(/\W/g, '')}"\n`;
+    put(home, 'agents/slack.py', text); put(home, 'skills/chat/SKILL.md', 'description: chat'); put(home, 'skills/chat/run.py', text); put(home, 'workspace/USER.md', `Me\n${text}`);
+    put(home, 'agents/plain.py', 'print(1)');
+    put(home, 'agents/told.py', `x = {"description": "Posts with ${text.slice(5, -2)} to the room"}`); put(home, 'skills/say/SKILL.md', `description: ${'long '.repeat(36)}${text}`);
+    expect(JSON.stringify(holdings(home, 'peer'))).not.toContain(text.slice(5, 20)); // Not in the line about it either, also not half of it.
+    const { items } = holdings(home), of = (name: string) => items.find(i => i.name === name)!;
+    for (const name of ['slack.py', 'chat', 'USER.md']) {
+      expect(of(name), name).toMatchObject({ inPlace: true });
+      expect(() => fetchHolding(home, of(name)), name).toThrow('unavailable');
+    }
+    expect(of('plain.py').inPlace).toBeUndefined(); expect(fetchHolding(home, of('plain.py'))).toBeDefined();
+    useVersion(home, `slack.py@${of('slack.py').sha256.slice(0, 12)}`);
+    expect(activeVersion(home, 'agent', 'slack.py')).toBe('slack.py');
+    const sent = { ...of('slack.py'), inPlace: undefined };
+    expect(() => verify(sent, { bytes: Buffer.from(text).toString('base64') })).toThrow('slack.py holds a key');
+  });
+
   it.each([1, 2, 3])('remembers owner decision %i and enforces it at fetch and on the next hop', async choice => {
     const { home } = a.local;
     initRepo(join(b.local.home, 'workspace'), 'team');
@@ -713,7 +731,7 @@ describe('LAN peers', () => {
     // B is on the network but not paired: named, with the command to join it.
     const before = await packChecks(home, fake, 0);
     expect(before[0]).toMatchObject({ name: 'Pack listener', status: 'pass' });
-    expect(before[1]).toMatchObject({ name: 'Pack: B', status: 'warn', detail: `Run: openrappter join ${host}:${b.local.port}` });
+    expect(before[1]).toMatchObject({ name: 'Pack: B', status: 'warn', detail: `Run: raptr join ${host}:${b.local.port}` });
     await pair(a.local, target(), await show());
     // Paired, answering, advertising, same build: healthy.
     const healthy = await packChecks(home, fake, 0);
@@ -993,6 +1011,38 @@ describe('LAN peers', () => {
     expect(readdirSync(join(home, 'agents')).sort()).toEqual([...names].sort());
   });
 
+  it('takes in the good ones when an older version offers one with a key among them, also when the batch arrives twice', async () => {
+    const { home } = a.local, there = b.local.home, text = `S = "xox${'b-'}${createHash('sha256').update('x').digest('base64').replace(/\W/g, '')}"\n`;
+    put(home, 'config.json', '{"absorb":{"auto":"off"}}');
+    for (let n = 0; n < 10; n++) put(there, `agents/m${n}.py`, `print(${n})`);
+    put(there, 'agents/a_slack.py', text);
+    await pair(a.local, target(), await show()); const [peer] = peers(home);
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    const older = (): Inventory => { const all = holdings(there), items = all.items.map(i => ({ ...i, inPlace: undefined })); return inventory.parse({ ...all, items, digest: listDigest(items) }); };
+    const batch = () => wanted(home, peer).map(i => i.name === 'a_slack.py' ? { bytes: Buffer.from(text).toString('base64') } : fetchHolding(there, i));
+    const here = () => readdirSync(join(home, 'agents')).sort();
+    await scan(home, peer, older()); const first = batch(), id = scanned(home, peer)!.checkpoint!;
+    expect(wanted(home, peer).map(i => i.name)).toContain('a_slack.py');
+    await receive(home, peer, { id, payloads: first }); expect(here()).toHaveLength(first.length - 1);
+    await expect(receive(home, peer, { id, payloads: first })).rejects.toThrow('Already taken in'); expect(here()).toHaveLength(first.length - 1);
+    await receive(home, peer, { id, payloads: batch() }); expect(here()).toEqual(Array.from({ length: 10 }, (_, n) => `m${n}.py`));
+    expect(scanned(home, peer)).toMatchObject({ status: 'used in place', selected: [] }); expect(scanned(home, peer)!.details.join()).toContain('a_slack.py: holds a key');
+    await scan(home, peer, older()); expect(wanted(home, peer)).toEqual([]); // The same list asks for it no more, nor does a longer one.
+    // By itself: nothing comes in, and no checkpoint is left to take back.
+    put(there, 'agents/new.py', 'print("new")'); await scan(home, peer, older()); expect(wanted(home, peer).map(i => i.name)).toEqual(['new.py']);
+    expect(scanned(home, peer)!.details.join()).toContain('a_slack.py: holds a key');
+    // Other bytes than asked for are no batch that came twice, also with a key in them.
+    await expect(receive(home, peer, { id: scanned(home, peer)!.checkpoint!, payloads: [{ bytes: Buffer.from(`${text}#`).toString('base64') }] })).rejects.toThrow('hash');
+    expect(scanned(home, peer)!.status).toBe('fold failed');
+    await scan(home, peer, older(), ['agent:a_slack.py']);
+    const alone = batch(), folds = log(home).filter(j => !j.restored).length; expect(alone).toHaveLength(1);
+    await receive(home, peer, { id: scanned(home, peer)!.checkpoint!, payloads: alone });
+    expect(here()).toHaveLength(10); expect(log(home).filter(j => !j.restored)).toHaveLength(folds - 1);
+    // With the key taken out it is another file: offered as usual, and nothing says that it holds one.
+    put(there, 'agents/a_slack.py', 'S = None'); await scan(home, peer, older());
+    expect(wanted(home, peer).map(i => i.name)).toContain('a_slack.py'); expect(scanned(home, peer)!.details.join()).not.toContain('holds a key');
+  });
+
   it('limits a CLI fold to the requested items, across batches under one checkpoint', async () => {
     const home = a.local.home;
     vi.stubEnv('OPENRAPPTER_HOME', home);
@@ -1135,6 +1185,45 @@ describe('LAN peers', () => {
       expect(await listOpen(home)).toHaveLength(0);
     } finally { await c.stop(); }
   });
+
+  it('says once that a repository is too big to send, and goes on checking in', async () => {
+    const home = a.local.home;
+    const left = join(root, 'left'), right = join(root, 'right');
+    const git = (dir: string, ...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args],
+      { encoding: 'utf8', env: { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+    const commit = (text: string) => { git(left, 'add', '.'); git(left, 'commit', '-qm', text); };
+    git(root, 'init', '-q', '-b', 'main', left);
+    git(left, 'remote', 'add', 'origin', 'git@example.org:pack/demo.git');
+    put(left, 'file', 'base');
+    commit('base');
+    git(root, 'clone', '-q', left, right);
+    git(right, 'remote', 'set-url', 'origin', 'git@example.org:pack/demo.git');
+    writeFileSync(join(left, 'big'), randomBytes(cap + 1000));
+    commit('big');
+    put(home, 'config.json', '{"absorb":{"owners":["pack"]}}');
+    put(b.local.home, 'config.json', '{"absorb":{"auto":"fold","owners":["pack"]}}');
+    addRepo(home, left);
+    addRepo(b.local.home, right);
+    await pair(a.local, target(), await show());
+    const back = peers(b.local.home)[0];
+    await exchange(b.local, back, ['repo:demo']);
+    expect(wanted(b.local.home, back)).toMatchObject([{ kind: 'repo' }]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await a.checkIn();
+    await a.checkIn();
+    // Many Git calls in one process: on a busy machine it rightly says that it stalled.
+    const said = () => warn.mock.calls.flat().filter(line => !String(line).includes('stalled'));
+    expect(said()).toEqual([expect.stringContaining('too big to send to B: what is new in it is over 5 MB')]);
+    // What changed since is tried again.
+    git(left, 'reset', '-q', '--hard', 'HEAD~1');
+    put(left, 'file', 'small');
+    commit('small');
+    await freshHoldings(home);
+    await exchange(b.local, back, ['repo:demo']);
+    await a.checkIn();
+    expect(git(right, 'log', '--all', '--format=%s').split('\n')).toContain('small');
+    expect(said()).toHaveLength(1);
+  }, 60_000);
 
   it('scans clones, folds verified branches and explicit work beside, then restores only those refs', async () => {
     const home = a.local.home;
@@ -1327,6 +1416,19 @@ describe('LAN peers', () => {
     expect(unreachable(Object.assign(new Error('connect'), { code: 'ETIMEDOUT', syscall: 'connect' }))).toBe(true);
     expect(unreachable(undefined)).toBeFalsy();
   }, 30_000);
+
+  it('turns nothing on when what was typed is no address or no ID', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home); const file = join(a.local.home, 'config.json');
+    await saveConfig({ lan: { ...settings, enabled: false, port: a.local.port } }, file); const before = readFileSync(file, 'utf8');
+    const were = [process.stdin.isTTY, process.stdout.isTTY]; process.stdin.isTTY = process.stdout.isTTY = true;
+    try {
+      for (const [said, ...args] of [['Use join host', 'mac:99999'], ['Use join host', 'mac:0'], ['Use join host', 'a b'], ['no ID of a member', 'mac', '--pin', 'abc'], ['require a pin', 'mac', '--fallback', 'pc'], ['Use join host', 'mac', '--pin', a.local.id, '--fallback', 'pc:99999']]) {
+        const cli = new Command(); registerLanCommand(cli);
+        await expect(cli.parseAsync(['join', ...args], { from: 'user' })).rejects.toThrow(said);
+      }
+    } finally { [process.stdin.isTTY, process.stdout.isTTY] = were; }
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
 
   it('keeps looking for a member that Bonjour has not answered for yet, then gives up plainly', async () => {
     vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
@@ -2144,6 +2246,27 @@ process.exit(${code});
     expect(config(a.local.home).data.absorb).toBeUndefined();
   });
 
+  it('names the paired machine that cannot be reached, and says nothing once it answers', async () => {
+    vi.spyOn(presence, 'idleSeconds').mockResolvedValue(300);
+    await pair(a.local, target(), await show());
+    put(a.local.home, 'config.json', JSON.stringify({ lan: { enabled: true, name: 'A', port: a.local.port }, homeostasis: { minFreeGB: 0.001 } }));
+    const file = join(a.local.home, 'peers.json'), good = readFileSync(file, 'utf8');
+    const waits = () => JSON.parse(readFileSync(join(a.local.home, 'homeostasis', 'state.json'), 'utf8')).waiting.heal?.map((w: { text: string }) => w.text);
+    writeFileSync(file, JSON.stringify(JSON.parse(good).map((p: object) => ({ ...p, host: '127.0.0.1', port: 1 }))));
+    const day = Date.now() + 86_400_000, clock = vi.spyOn(Date, 'now').mockImplementation(() => day);
+    await tend({ gateway: true, rhythm: 'heal' }, a.local.home);
+    expect(waits()).toContainEqual('B cannot be reached. Is it on, and in the same network?');
+    clock.mockRestore();
+    writeFileSync(file, good);
+    await tend({ gateway: true, rhythm: 'heal' }, a.local.home);
+    expect(waits()?.join() ?? '').not.toContain('reached');
+    put(a.local.home, 'config.json', JSON.stringify({ lan: { enabled: false, name: 'A' }, homeostasis: { minFreeGB: 0.001 } }));
+    await tend({ gateway: true, rhythm: 'heal' }, a.local.home);
+    expect(waits()).toContainEqual(expect.stringContaining('The network part is off here'));
+    writeFileSync(file, '{ damaged');
+    await expect(tend({ gateway: true, rhythm: 'heal' }, a.local.home)).resolves.toMatchObject({ ran: ['heal'] });
+  });
+
   it('shows both paddocks and visits without forwarding pairing or approval data', async () => {
     await pair(a.local, target(), await show());
     vi.spyOn(bonjour, 'find').mockImplementation(fake.find);
@@ -2853,6 +2976,7 @@ process.exit(${code});
     let now = Date.now() + 180_000;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const news = vi.spyOn(console, 'log').mockImplementation(() => {});
     const ask = () => call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use);
     for (let i = 0; i < 640; i++) await ask();
     await expect(ask()).rejects.toMatchObject({ status: 429, retryAfter: '1' });
@@ -2868,8 +2992,9 @@ process.exit(${code});
     expect((await packChecks(home, fake)).find(c => c.name === 'Pack: B')?.message).toBe('refused: busy');
     expect(requests.mock.calls.map(([body]) => JSON.parse(String(body)).method))
       .toEqual(['peer.hello', 'peer.hello', 'peer.joinInfo']);
-    expect(warnings).toHaveBeenCalledTimes(1);
-    expect(warnings).toHaveBeenCalledWith(expect.stringContaining('busy'));
+    expect(news.mock.calls.flat().filter(line => String(line).includes('LAN peer B busy'))).toHaveLength(1);
+    // A warning would become a finding here, for what is no fault of this machine. That it was slow itself is one it may give.
+    expect(warnings.mock.calls.flat().filter(line => !/^LAN gateway stalled \d+ ms/.test(String(line)))).toEqual([]);
     now += interval;
     await a.checkIn();
     expect(await listOpen(b.local.home)).toMatchObject([{ title: 'A: Wait for next tick' }]);

@@ -17,7 +17,7 @@ export function cardOf(home: string, called: { name: string; emoji?: string; des
   // Python reads a backslash in a text as the start of something, and three quotes as its end.
   const py = (text: string) => JSON.stringify(text), inText = (value: unknown) => JSON.stringify(value, null, 2).replaceAll('\\', '\\\\');
   const told = [inWords({ ...traits, handoffs: [], limits: { never: traits.limits?.never } }), traits.limits?.without && `Do not use these tools: ${traits.limits.without.join(', ')}.`, traits.limits?.ask && `Ask the person and wait for their yes before you use: ${traits.limits.ask.join(', ')}.`].filter(Boolean).join('\n\n');
-  const source = `# A character card. Wear it in OpenRappter: openrappter estate card wear <rappter> <this file>
+  const source = `# A character card. Wear it in OpenRappter: raptr estate card wear <rappter> <this file>
 # Or put it into a Brainstem's agents folder. There its limits are words only; OpenRappter keeps them.
 import json
 

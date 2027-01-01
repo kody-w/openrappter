@@ -5,6 +5,7 @@
 
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { fields } from './fields.js';
 import { gateway } from '../services/gateway.js';
 import type { EventCallback } from '../services/gateway.js';
 
@@ -16,7 +17,7 @@ interface EventLogEntry {
 
 @customElement('openrappter-debug')
 export class OpenRappterDebug extends LitElement {
-  static styles = css`
+  static styles = [css`
     :host {
       display: flex;
       flex-direction: column;
@@ -28,7 +29,7 @@ export class OpenRappterDebug extends LitElement {
 
     .cards-row {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
       gap: 1.5rem;
     }
 
@@ -220,7 +221,7 @@ export class OpenRappterDebug extends LitElement {
       font-size: 0.875rem;
       padding: 0.5rem 0;
     }
-  `;
+  `, fields];
 
   @state() private statusJson = '';
   @state() private statusLoading = false;

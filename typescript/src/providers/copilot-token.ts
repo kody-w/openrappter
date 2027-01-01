@@ -20,6 +20,14 @@ const TOKEN_SAFETY_MARGIN_MS = 5 * 60 * 1000;
 
 export class CopilotAccessDenied extends Error {}
 
+/** Was it the sign-in that was refused? Only then does a new one help: not when GitHub is out, a model is gone, or a number such as 403
+ * stands in what the service sent back with it. */
+export function signInRefused(error: unknown): boolean {
+  if (error instanceof CopilotAccessDenied) return true;
+  const said = (error instanceof Error ? error.message : String(error)).split(' \u2014 ')[0];
+  return !/local model/i.test(said) && /\bHTTP 40[13]\b|does not have Copilot/.test(said);
+}
+
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export interface CachedCopilotToken {
@@ -169,6 +177,9 @@ function authHeaderForGithubToken(token: string): string {
  * - Caches the result locally
  * - Extracts the API base URL from the token's `proxy-ep` field
  */
+/** On a network that takes the question and never answers, whoever is next would wait for minutes. */
+const LONGEST_WAIT_MS = 10_000;
+
 export async function resolveCopilotApiToken(params: {
   githubToken: string;
   cachePath?: string;
@@ -210,6 +221,7 @@ export async function resolveCopilotApiToken(params: {
       'Editor-Plugin-Version': 'copilot/1.0.0',
       'User-Agent': 'GitHubCopilotChat/0.22.2024',
     },
+    signal: AbortSignal.timeout(LONGEST_WAIT_MS),
   });
 
   if (!res.ok) {

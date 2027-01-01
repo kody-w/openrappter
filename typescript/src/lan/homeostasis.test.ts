@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DreamAgent } from '../agents/DreamAgent.js';
 import * as visits from '../visits/index.js';
 import * as following from '../update/follow.js';
+import * as building from '../builder/watch.js';
 import { create } from '../needs/index.js';
 import { withGatewayLease } from '../cli/lease.js';
 import { bestMember } from './abilities.js';
@@ -17,7 +18,8 @@ import { checkpoint, log, restore } from './fold.js';
 import { dig, eligible, harvest, harvestList, job } from './harvest.js';
 import { freshHoldings, hash, holdingFacts, holdings, quickHoldings, serveHoldings } from './holdings.js';
 import { floor } from './inventory-cache.js';
-import { availableMemory, ladder, restState, tend, watchHomeostasis } from './homeostasis.js';
+import { availableMemory } from '../infra/memory.js';
+import { ladder, restState, tend, watchHomeostasis } from './homeostasis.js';
 import { runCommand, runIsolated, sandbox, scratch } from './judge-runner.js';
 import { append, changes, history, merge } from './ledger.js';
 import { resting } from './pack.js';
@@ -105,6 +107,14 @@ it('takes a build with less free memory than the other steps need, by a limit of
   };
   expect(await spare({ minFreeGB: 0.001 })).toBe(true);
   expect(await spare({ minFreeGB: 1e9 })).toBe(false);
+});
+
+it('lets the builder see a task that began while it looked for something to do', async () => {
+  const tendAll = vi.spyOn(building, 'tendAll').mockResolvedValue([]);
+  await tend({ gateway: true });
+  const ready = tendAll.mock.calls[0][5]!;
+  expect(ready()).toBe(true);
+  await duringTask(async () => expect(ready()).toBe(false));
 });
 
 it('saves nothing an older build cannot read while the builder is off', async () => {
@@ -212,6 +222,7 @@ it('does not raise a card, install, select or write outside homeostasis; repeats
   expect(snapshot()).toEqual(after);
   expect(history(home).find(d => d.name === item.name)?.change).toBe('new');
   expect(vitals(home)?.level).toBe('safe');
+  expect(resting(home, [], s => s).waiting.map(w => w.text)).not.toContainEqual(expect.stringMatching(/pair|reached/i)); // One computer alone lacks nothing.
 });
 
 it('keeps ask and automatic folds out of a tending pass', async () => {

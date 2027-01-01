@@ -12,6 +12,28 @@ const same = process.platform === 'win32' || process.platform === 'darwin' ? (p:
 const within = (file: string, root: string) => file === root || file.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 const tilde = (p: string) => p.replace(/^~(?=[/\\]|$)/, os.homedir());
 
+/** A path of Windows that does not say plainly where it lies: a device, a stream of a file, this same computer as if it were another one, a file
+ *  on its way out. No name there has a question mark, and only the drive has a colon. */
+export function unplaced(file: string): boolean {
+  const share = /^\\\\([^\\]*)/.exec(file)?.[1].toLowerCase();
+  if (share === undefined && !/^[a-z]:/i.test(file)) return false;
+  return /\?/.test(file) || file.slice(2).includes(':') || /^[a-z]:\\\$extend(?:\\|$)/i.test(file) || share !== undefined && (['.', 'localhost', os.hostname().toLowerCase()].includes(share) || share.startsWith('127.'));
+}
+/** Zero and all ones say that there is no number. */
+export function numbered(dev: bigint, ino: bigint): string | undefined { const n = BigInt.asUintN(64, ino); return n && n !== BigInt.asUintN(64, -1n) ? `${BigInt.asUintN(32, dev)}:${n}` : undefined; }
+/** Which file or folder it is, however it is reached. Over a share Windows tells only the lower part of both numbers. */
+const which = (file: string) => fs.stat(file, { bigint: true }).then(s => numbered(s.dev, s.ino), () => undefined);
+/** The nearest folder above a path that is one of these. */
+async function liesIn(file: string, folders: string[]): Promise<string | undefined> {
+  const known = new Map<string, string>();
+  for (const folder of [...folders].reverse()) { const it = await which(folder); if (it) known.set(it, folder); }
+  for (let up = path.dirname(file); known.size; up = path.dirname(up)) {
+    const it = await which(up);
+    if (it && known.has(it)) return known.get(it);
+    if (path.dirname(up) === up) return;
+  }
+}
+
 /** The real place a path leads to, links included, also when the file itself does not exist yet. */
 async function real(file: string): Promise<string> {
   try { return await fs.realpath(file); }
@@ -39,9 +61,11 @@ export const inGitFolder = (file: string) => file.split(/[/\\]/).some(part => /^
 export async function holdsProtected(folder: string): Promise<boolean> {
   try {
     const at = same(await real(path.resolve(folder)));
+    if (unplaced(at)) return true;
     const home = path.resolve(process.env.OPENRAPPTER_HOME || path.join(os.homedir(), '.openrappter'));
     const places = [home, code, ...(process.env.OPENRAPPTER_NEEDS_DIR ? [path.resolve(tilde(process.env.OPENRAPPTER_NEEDS_DIR))] : [])];
-    return (await Promise.all(places.map(real))).some(place => within(same(place).replace(/[/\\]$/, ''), at));
+    for (const place of await Promise.all(places.map(real))) if (within(same(place).replace(/[/\\]$/, ''), at) || await liesIn(`${place}${path.sep}.`, [at])) return true;
+    return false;
   } catch { return true; }
 }
 
@@ -49,7 +73,7 @@ export async function holdsProtected(folder: string): Promise<boolean> {
 export async function isProtectedFile(file: string): Promise<boolean> {
   try {
     const at = same(await real(path.resolve(file)));
-    if (inGitFolder(at) || inGitFolder(path.resolve(file))) return true;
+    if (unplaced(at) || inGitFolder(at) || inGitFolder(path.resolve(file))) return true;
     const home = path.resolve(process.env.OPENRAPPTER_HOME || path.join(os.homedir(), '.openrappter'));
     const root = same(await real(home));
     const { OPENRAPPTER_NEEDS_DIR: needs, OPENRAPPTER_NEEDS_NOTIFY: notify } = process.env;
@@ -60,9 +84,13 @@ export async function isProtectedFile(file: string): Promise<boolean> {
     for (const word of named([settings, notify])) {
       if (word.includes('\0') || !word.trim()) continue;
       const place = await real(path.resolve(home, tilde(word)));
-      if (same(place) === at && !(await fs.stat(place).then(s => s.isDirectory(), () => false))) return true;
+      const one = same(place) === at ? '' : await which(place);
+      if ((one === '' || one && one === await which(at)) && !(await fs.stat(place).then(s => s.isDirectory(), () => false))) return true;
     }
     if (within(at, root)) return !within(at, path.join(root, 'workspace')) || at === path.join(root, 'workspace');
-    return within(at, same(await real(code)).replace(/[/\\]$/, ''));
+    const own = same(await real(code)).replace(/[/\\]$/, ''), workspace = path.join(root, 'workspace');
+    if (within(at, own)) return true;
+    const near = await liesIn(at, [root, path.join(root, 'needs'), own, workspace, ...(needs ? [await real(path.resolve(tilde(needs)))] : [])]);
+    return near !== undefined && near !== workspace;
   } catch { return true; }
 }

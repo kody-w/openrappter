@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { delimiter, dirname } from 'node:path';
 import type { Command } from 'commander';
 import { check, realDeps, rollbackNow, short, tried as triedHere, update, updateSettings, updateState } from '../update/index.js';
+import { packageNews, packageRoot, realShop } from '../update/package.js';
 import { homeDir } from '../lan/peers.js';
 import { gatewaysNode } from './gateway.js';
 
@@ -40,6 +41,7 @@ export function registerUpdateCommand(program: Command): void {
         process.exitCode = done.status === 'rolled-back' ? 0 : 1;
         return;
       }
+      if (opts.check && packageRoot()) return console.log((await packageNews(home, realShop(deps.database))).message);
       if (opts.check) {
         const found = await check(home, undefined, opts.to);
         const { channel, mode } = updateSettings(home);
@@ -49,7 +51,7 @@ export function registerUpdateCommand(program: Command): void {
         console.log(named && found.status === 'current' ? `This copy has build ${short(found.target)} already; it runs ${short(found.current)}.` : found.status === 'current' ? `On the newest build (${short(found.current)}, ${found.label}).`
           : found.status === 'diverged' ? `Build ${short(found.target)} is out; this copy has ${found.ahead} commit(s) of its own and stays as it is.`
             : `Build ${short(found.target)} is out: ${found.behind} commit(s) newer than ${short(found.current)}.` +
-              (tried ? ` It was tried here and put back: ${tried.reason}.` : ` Run: openrappter update${named}`));
+              (tried ? ` It was tried here and put back: ${tried.reason}.` : ` Run: raptr update${named}`));
         console.log(`Channel ${channel}; when a paired machine has run a new build safely this one ${
           mode === 'auto' ? 'updates by itself' : mode === 'ask' ? 'asks you first' : 'does nothing (updates are off)'}.`);
         return;

@@ -26,12 +26,16 @@ from concurrent.futures import ThreadPoolExecutor
 BROKEN = ("failure", "timed_out", "startup_failure", "action_required")
 NIGHT, ON_A_MAC = "mac-proof.yml", "TypeScript (Node 22, macos-latest)"
 STEP = 15  # Merges asked at once.
+PATTERN = "matrix."
+UNNAMED = "the checks that only have a name once a run gets that far"
 
 
 def answers(jobs):
     """One (name, conclusion) for each job of a run: its newest real answer. A check that is being run again has none yet,
     so what it said before still stands."""
     said = {}
+    # A matrix that is cancelled before it is spread out leaves one job under the pattern of its names. Nobody ever answers to that.
+    jobs = [job for job in jobs if not (job["conclusion"] == "cancelled" and PATTERN in job["name"])]
     for job in sorted(jobs, key=lambda job: job["attempt"]):
         if job["conclusion"] in ("success", *BROKEN) or job["name"] not in said:
             said[job["name"]] = job["conclusion"]
@@ -73,11 +77,12 @@ def look(base, most):
     """Ask the newest merges first, and older ones only while a check has no good answer."""
     # CI's own runs on main, newest first. The tidy job and the like are not about the code.
     runs = gh(f"{base}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page={most}",
-              ".workflow_runs[]|{id,sha:.head_sha,title:.display_title}")
+              ".workflow_runs[]|{id,sha:.head_sha,title:.display_title,status}")
     # The Macs' turn: by the clock, or started by hand. Those of pull requests are not about main.
     nights = gh(f"{base}/actions/workflows/{NIGHT}/runs?branch=main&per_page={most}",
                 '.workflow_runs[]|select(.event=="schedule" or .event=="workflow_dispatch")|{id,sha:.head_sha}')
     titles, checks, names, found = {}, {}, None, {}
+    named = False  # Whether a run was seen that shows what all checks are called. One that goes on may not list them all yet.
 
     def jobs_of(run):
         return gh(f"{base}/actions/runs/{run['id']}/jobs?filter=all&per_page=100", ".jobs[]|{name,conclusion,attempt:.run_attempt}")
@@ -88,6 +93,7 @@ def look(base, most):
             for run, jobs in zip(some, pool.map(jobs_of, some)):
                 titles.setdefault(run["sha"], run["title"])
                 checks.setdefault(run["sha"], []).extend(answers(jobs))
+                named = named or run["status"] == "completed" and bool(jobs) and not any(PATTERN in job["name"] for job in jobs)
             for sha in {run["sha"] for run in some}:
                 # Newest first. Only the newest real answer about a commit counts: a good one clears a failure by chance.
                 said = [end for night in nights if night["sha"] == sha for name, end in answers(jobs_of(night)) if name == ON_A_MAC]
@@ -95,7 +101,9 @@ def look(base, most):
                 checks[sha] += [(ON_A_MAC, end) for end in (real or said)[:1]]
             # A check that only older merges had is gone or has another name.
             names = names or {name for said in checks.values() for name, _ in said} | ({ON_A_MAC} if nights else set())
-            found = verdicts(list(titles), checks, names)
+            found = verdicts(list(titles), checks, names | (set() if named else {UNNAMED}))
+            if not named:
+                names = None
             # For a broken one that is the merge where it was last good: any since then may have done it.
             if all(state == "well" or state == "broken" and any((name, "success") in said for said in checks.values())
                    for name, (state, _) in found.items()):

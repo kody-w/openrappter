@@ -1,0 +1,16 @@
+{
+  "name": "GitHub Copilot CLI",
+  "what": "GitHub's helper that writes code with you in the terminal.",
+  "detect": {
+    "commands": [
+      "copilot"
+    ],
+    "processes": [
+      "copilot"
+    ]
+  },
+  "signed_in": {
+    "file": "~/.copilot/config.json",
+    "has": "loggedInUsers"
+  }
+}

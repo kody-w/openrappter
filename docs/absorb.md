@@ -13,10 +13,10 @@ outbound connection is enough.
 ## Scan and use in place
 
 ```sh
-openrappter absorb scan Studio
-openrappter --list-agents
-openrappter absorb where Rain
-openrappter --task "Ask Rain for tomorrow's forecast" --on Studio
+raptr absorb scan Studio
+raptr --list-agents
+raptr absorb where Rain
+raptr --task "Ask Rain for tomorrow's forecast" --on Studio
 ```
 
 Scan records a private inventory and comparison, not code. Omit the peer
@@ -25,6 +25,8 @@ to check all pairings. A pull-only peer may show its last check-in.
 `where` looks up names; it doesn't choose a destination or run a task.
 The remote task still uses Studio's own approval and agent matching.
 The remote chat prompt mentions this lookup, not peer-supplied text.
+
+The agents and skills that lie all over a computer, outside `~/.openrappter`, are found and shared by [the estate](estate.md) instead.
 
 ## Safekept bodies
 
@@ -57,9 +59,9 @@ processes answers at check-in. The second records remote use; the third
 defers. Neither installs anything. To reconsider, request a fold.
 
 ```sh
-openrappter absorb auto ask
-openrappter absorb auto off
-openrappter absorb auto fold
+raptr absorb auto ask
+raptr absorb auto off
+raptr absorb auto fold
 ```
 
 `absorb.auto` in local `config.json` applies to **all paired peers** on
@@ -70,11 +72,11 @@ to run code as you. A matching hash proves integrity, not safety.
 ## Brainstem, workspace and memory
 
 ```sh
-openrappter absorb scan RAPPTER-2
-openrappter --task "brainstem-agent:rain_agent.py Forecast for tomorrow?" --on RAPPTER-2
-openrappter absorb fold RAPPTER-2 --only brainstem-agent:rain_agent.py
-openrappter absorb fold RAPPTER-2 --only workspace-doc:SOUL.md
-openrappter absorb fold RAPPTER-2 --only memory-store:memory.json
+raptr absorb scan RAPPTER-2
+raptr --task "brainstem-agent:rain_agent.py Forecast for tomorrow?" --on RAPPTER-2
+raptr absorb fold RAPPTER-2 --only brainstem-agent:rain_agent.py
+raptr absorb fold RAPPTER-2 --only workspace-doc:SOUL.md
+raptr absorb fold RAPPTER-2 --only memory-store:memory.json
 ```
 
 **Brainstem agents** default to use there. After the usual remote task
@@ -119,11 +121,11 @@ The Git install is included automatically. Add other checkouts individually
 on each machine. `absorb.repos` in local `config.json` starts empty unless the installer registered a safekept body.
 
 ```sh
-openrappter absorb repos discover
-openrappter absorb repos add ~/work/weather
-openrappter absorb scan Studio
-openrappter absorb fold Studio --only repo:weather@0123456789ab
-openrappter absorb fold Studio --only repo:weather@0123456789ab:wip
+raptr absorb repos discover
+raptr absorb repos add ~/work/weather
+raptr absorb scan Studio
+raptr absorb fold Studio --only repo:weather@0123456789ab
+raptr absorb fold Studio --only repo:weather@0123456789ab:wip
 ```
 
 `repos discover` looks only at immediate child directories of your home.
@@ -191,17 +193,17 @@ Holdings show one entry per hash with a `copies` count. The view does
 not move or remove the originals. Two contents under one name mean
 **2 versions, both available**. An explicit fold stores another version
 at `<name>@<short-hash>` without switching the active one. List the
-choices with `openrappter absorb where rain_agent.js`, then select one
-with `openrappter absorb use rain_agent.js@0123456789ab`. The choice
+choices with `raptr absorb where rain_agent.js`, then select one
+with `raptr absorb use rain_agent.js@0123456789ab`. The choice
 applies at discovery, without rewriting the original file.
 
 ## Collapse on merit
 
 ```sh
-openrappter absorb versions rain_agent.js
-openrappter absorb collapse rain_agent.js --plan
-openrappter absorb collapse rain_agent.js --judge "node ./weather-check.cjs"
-openrappter absorb collapse rain_agent.js --reconsider
+raptr absorb versions rain_agent.js
+raptr absorb collapse rain_agent.js --plan
+raptr absorb collapse rain_agent.js --judge "node ./weather-check.cjs"
+raptr absorb collapse rain_agent.js --reconsider
 ```
 
 Collapse is on demand, for agent files only. Use the exact holding name.
@@ -302,11 +304,11 @@ be combined into one transferable child.
 ## Fold and restore
 
 ```sh
-openrappter absorb fold Studio --only agent:rain_agent.js skill:weather
-openrappter absorb fold Studio
-openrappter absorb log
-openrappter absorb restore
-openrappter absorb restore <id>
+raptr absorb fold Studio --only agent:rain_agent.js skill:weather
+raptr absorb fold Studio
+raptr absorb log
+raptr absorb restore
+raptr absorb restore <id>
 ```
 
 Even an explicit fold needs approval or `auto fold`. A fold starts a
@@ -322,6 +324,11 @@ refuses to erase edited files or overwrite a newer lock; restore newer
 skill folds first. A restored inventory stays deferred until it changes
 or you explicitly fold again. Restore cannot reverse side effects of
 code that has already run.
+
+What you took back is remembered for good in `absorb/taken-back.json`, by kind and name. A later version of it, offered
+by a member or winning a collapse, waits for you: neither the pack nor auto-approve nor a stand-in you named says yes to it (with `absorb.auto: "fold"` nothing asks). A fold that only
+failed to install isn't a no and isn't on that list. If the file can't be read, everything waits for you until you
+repair or remove it; `restore` still works, and the file is never written over.
 
 ## What travels
 
@@ -351,7 +358,10 @@ loose runtime records when the checkout is also the private home. Git history an
 snapshots are not secret-scanned. For `agents/` and `skills/`, no home
 backup, config, credentials, tokens, peer records, memory, environment
 or logs are requested. Hidden and private paths, links, unsafe paths
-and recognizable embedded secrets are excluded. Don't embed secrets
+and files that speak of a password or a token are excluded. A file with
+a key of a known shape in it, such as one for Slack or Google, is used in
+place: it works where it is and is not copied, and one that an older version
+still offers is left out of the fold. Don't embed secrets
 in code: pattern checks cannot recognize arbitrary private text.
 Single files above 1 MiB get a separate **Large** line and require a
 card even in automatic mode. The hard transfer limit is 5 MiB. Skills
@@ -366,9 +376,9 @@ and `peer.pull` from the last finished scan. A scan runs at start, after anythin
 an undo, a version pick), and otherwise every 15 seconds or five times the last scan's duration, whichever is longer.
 Something you add by hand is seen on the next scan. Before the first scan ends the gateway answers with no digest,
 which members read as "holdings unknown". `peer.holdings` and a fold wait for a current scan without holding up other
-requests. The CLI scans inline, so `openrappter absorb scan` always reads the disk.
+requests. The CLI scans inline, so `raptr absorb scan` always reads the disk.
 
-`openrappter doctor` reports the last scan time and any stall over one second in the last hour.
+`raptr doctor` reports the last scan time and any stall over one second in the last hour.
 A stall is named after what ran for most of the time the gateway did not answer: `check-in` when a check-in was in
 progress, otherwise `between check-ins`. What is running when the stall is reported, just after, does not count.
 On macOS and Windows, whose clocks run on during sleep, the time the system says it slept is taken off (on Windows for

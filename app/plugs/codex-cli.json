@@ -1,0 +1,6 @@
+{
+  "name": "Codex CLI",
+  "what": "OpenAI's helper that writes code with you in the terminal.",
+  "detect": { "commands": ["codex"], "apps": ["/Applications/Codex.app"], "processes": ["codex"] },
+  "signed_in": { "command": ["codex", "login", "status"], "contains": "Logged in" }
+}

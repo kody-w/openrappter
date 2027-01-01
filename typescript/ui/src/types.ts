@@ -218,6 +218,7 @@ export interface ConnectionInfo {
   authenticated: boolean;
   deviceId?: string;
   deviceType?: string;
+  client?: { id?: string; name?: string; platform?: string; version?: string };
   metadata?: Record<string, unknown>;
 }
 

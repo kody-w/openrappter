@@ -9,9 +9,9 @@ runs on. Schedulers, watchers, backup scripts and helpers pile up there over the
 notices when one stops.
 
 ```sh
-openrappter device          # which of them fail or hang
-openrappter device --all    # everything that runs here by itself
-openrappter device --json
+raptr device          # which of them fail or hang
+raptr device --all    # everything that runs here by itself
+raptr device --json
 ```
 
 | System | Where it looks | What it can tell |
@@ -35,21 +35,29 @@ paths are private, stay on this machine and go into no finding, message or pull 
 
 ## Keeping its body well
 
-The computer is the body a rappter lives on. Four small `agent.py` files look after it. Each has one job, needs no AI, and also
+The computer is the body a rappter lives on. Five small `agent.py` files look after it. Each has one job, needs no AI, and also
 looks in any Brainstem. What changes something works only in OpenRappter, which shows you the card. Name one and say what to do:
 
 ```sh
-openrappter --task "Health look"                    # disk, load, memory, jobs that fail
-openrappter --task "Jobs restart"                   # start what failed again
-openrappter --task "CleanUp clear"                  # old download caches, from its own short list
-openrappter --task "ColdStore store old-films"      # to your own private GitHub repository, then the Trash
-openrappter --task "ColdStore restore old-films"
-openrappter --task "Health look" --on RAPPTER-3     # the same on another computer of the pack
+raptr --task "Health look"                    # disk, load, memory, jobs that fail
+raptr --task "Network look"                   # does the internet answer, which part of the way fails, which drops there were
+raptr --task "Jobs restart"                   # start what failed again
+raptr --task "CleanUp clear"                  # old download caches, from its own short list
+raptr --task "ColdStore store old-films"      # to your own private GitHub repository, then the Trash
+raptr --task "ColdStore restore old-films"
+raptr --task "Health look" --on RAPPTER-3     # the same on another computer of the pack
 ```
 
 - **They ask first.** Restarting, clearing and storing show you a card on that computer, every time. The yes stands for exactly
   what the card names (for caches: which ones, not their size to the byte): when that changes, nothing is done. A model cannot give
   it. In a plain Brainstem it could, so there these three only look.
+- **"Tidy my computer"** means the whole of it. Without an AI the answer is how it is, how its way to the internet is, and what can go
+  from the disk.
+- **Network** tells apart whether this computer, your router or what lies behind it (the router itself or the provider) is the cause. To see
+  whether somebody answers it opens a connection to `1.1.1.1`, `8.8.8.8` and `github.com` and closes it again. It remembers drops only when
+  something looks regularly: add the ready-made job **Is the internet there?** on the Scheduled jobs page and switch it on. It looks every
+  minute, during a drop every five seconds, and speaks up after it. Shorter ones than a minute can fall between two looks. `raptr "Network mend"` turns a Mac's Wi-Fi off
+  and on after your yes, and only when that can help. It never touches the router.
 - **ColdStore** needs the GitHub command (`gh`), signed in. It checks that the repository is private, stores in pieces, fetches
   everything back and compares each file. Only then does the folder go to the Trash, and the room comes free when you empty that.
   It holds folders in which something changed in the last 14 days, Git work that is only here, and files that look like a key or a
@@ -61,8 +69,15 @@ openrappter --task "Health look" --on RAPPTER-3     # the same on another comput
 - **So is what came built in.** An `agent.py` in `~/.openrappter/agents/` whose metadata says `"replaces": "Shell"` and whose name is
   `Shell` takes that agent's place. Take the file out and the built-in one is back.
 
+An agent that watches by a schedule answers with `"quiet": true` when there is nothing to tell. That run then leaves no line in the list of runs
+and sends no message. In a job of several steps, all are told.
+
 For your own agent files: `"asks_first": ["clear"]` in the metadata turns an answer with `"status": "asks"`, a `title`, a `detail`
 and a code in `approved` into such a card. `"takes_seconds"` allows more than two minutes, up to two hours.
+`"says": {"open the notice board": {"action": "open"}}` names sentences that mean exactly one thing. They then work without an AI too, and stand in
+the answer to `raptr "what can you do?"`. Each begins with "open", "show", "start", "play", "read", "check" or "close" and
+goes on with the agent's own name in words (`NoticeBoard`: "notice board"), and none with a word that something built in listens to ("memory", "weather",
+"timer") or with another agent's name beside its own is taken, so that no file gets a sentence that is meant for something else.
 
 ## Scheduled jobs without an AI
 
@@ -76,6 +91,14 @@ A job must not stop because an account has nothing left. So OpenRappter does eac
    something, are never repeated this way.
 4. **It waits.** It counts as waiting, not as failed; it stays switched on, and is done once an AI answers (looked for every
    five minutes). Several missed times are made up for once. What an AI had begun and could not finish is not begun again by itself.
+
+**You hear what came of it where you asked for it:** on the screen when you asked in the window, in the chat when you asked there
+(on the screen too once that chat is deleted).
+A job that goes wrong each morning is not told each morning: the first time, the second, then every seventh, and when it works
+again. A job asked for in somebody else's chat, such as Telegram, tells nobody there, as it runs as a job of this computer.
+
+**One that came due while this computer slept or was off is done once it is back,** half a minute after, and only once however many
+times were missed. Jobs that come more than once an hour are not made up for after it was off.
 
 A step that needs your yes puts up its card, and the job goes on from there. When OpenRappter starts anew before you answered,
 that card no longer counts, and the job asks again at its next time. The steps lie in `~/.openrappter/cron-steps.json`,

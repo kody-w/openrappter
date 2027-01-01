@@ -1,11 +1,9 @@
 import { statfsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { freemem, totalmem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { promisify } from 'node:util';
 import { z } from 'zod';
 import { gatewayHealth } from '../cli/lan.js';
+import { availableMemory } from '../infra/memory.js';
 import { VERSION } from '../version.js';
 import { idleSeconds, loadVisits } from '../visits/index.js';
 import { busy, working } from './activity.js';
@@ -22,8 +20,10 @@ import { checkShelf, heal, tidy } from './upkeep.js';
 import { heal as healPacks, healers } from './healers.js';
 import { deviceNeeds } from '../device/index.js';
 import { follow } from '../update/follow.js';
+import { renew } from '../update/renew.js';
+import { keepWindow } from '../cli/window.js';
 import { updateSettings } from '../update/state.js';
-import { askPack, tendBuilder } from '../builder/watch.js';
+import { askPack, tendAll } from '../builder/watch.js';
 
 export const rhythm = z.enum(['pulse', 'heal', 'update', 'build', 'sense', 'tidy', 'digest', 'harvest']);
 type Rhythm = z.infer<typeof rhythm>;
@@ -72,23 +72,6 @@ async function probe(local: LocalPeer, cached: Pulse[]) {
       return { peer, live: recentlySeen(local.home, peer, seen), inbound: false, last: prior };
     }
   }));
-}
-
-/**
- * Memory a program could still get. macOS keeps next to nothing "free": it fills memory with cached files and gives them
- * up when asked. Counted as free pages, a Mac with 6 GB to spare shows 1.5, and never once did a resting pass. What the
- * system itself calls its level (kern.memorystatus_level) is no use: it counts memory programs are using as well.
- */
-const pages = ['hw.pagesize', 'vm.page_free_count', 'vm.page_pageable_external_count', 'vm.page_purgeable_count'];
-export async function availableMemory(platform = process.platform, ask: () => string | Promise<string> = async () =>
-  (await promisify(execFile)('/usr/sbin/sysctl', ['-n', ...pages], { timeout: 5000 })).stdout) {
-  if (platform !== 'darwin') return freemem();
-  try {
-    const [size, ...counts] = (await ask()).trim().split(/\s+/).map(text => /^\d+$/.test(text) ? Number(text) : NaN);
-    const bytes = size * counts.reduce((sum, n) => sum + n, 0);
-    if (counts.length === pages.length - 1 && bytes <= totalmem()) return Math.max(freemem(), bytes);
-  } catch { /* Then only what is free is sure. */ }
-  return freemem();
 }
 
 export async function resources(home: string) {
@@ -158,7 +141,10 @@ async function pass(home: string, opts: Options) {
   const packsDue = packHealers && (!s.last.heal || now - s.last.heal >= cadence.sense);
   if (wants('heal', symptom || packsDue || !!s.waiting.heal?.length) && !v.active) {
     const issues = dry ? [] : await heal(home, v.gateway, local);
-    if (!v.paired) issues.push('Check LAN pairing');
+    // Somebody with one computer has nobody to reach, and nothing to look at.
+    issues.push(...remote.filter(m => !m.live).map(m => `${m.peer.name} cannot be reached. Is it on, and in the same network?`));
+    const others = () => { try { return peers(home).length; } catch { return 0; } }; // A damaged list must not end the pass before the update step.
+    if (!local && others()) issues.push('The network part is off here, so your other computers are not reached: raptr lan on');
     // A pack's own healer may restart a room that a long task is using.
     const packs = busy() ? undefined : await healPacks(home, dry);
     issues.push(...packs?.issues ?? []);
@@ -169,15 +155,19 @@ async function pass(home: string, opts: Options) {
   const ready = () => !v.active && !busy() && !opts.stopped?.() && v.memory && v.gateway;
   // Keep the pack on one build: one member at a time, each proven before the next (update/follow.ts).
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
-    record('update', await follow(home, local, undefined, v.memoryGB >= updateSettings(home).minFreeGB).catch(() => ['Check the update step: openrappter update --check']));
+    const spare = v.memoryGB >= updateSettings(home).minFreeGB;
+    // First what needs no restart: agent files are read anew for every message.
+    const renewed = await renew(home).catch(() => ['Check the agent files: raptr "Renew look"']);
+    record('update', [...renewed, ...await follow(home, local, undefined, spare).catch(() => ['Check the update step: raptr update --check']),
+      ...await keepWindow(home, () => spare && !v.active && !busy() && !opts.stopped?.()).catch(() => ['Check the window: raptr window'])]);
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {
     let lines: string[];
     try {
       await askPack(home, local);
-      lines = tendBuilder(home);
-    } catch { lines = ['Check the builder: openrappter builder']; }
+      lines = await tendAll(home, undefined, undefined, undefined, undefined, ready);
+    } catch { lines = ['Check the builder: raptr builder']; }
     // Kept out of the saved state while there is nothing to say: a build from before this step refuses a state that
     // names it, and a member put back to one would stop resting.
     if (lines.length) record('build', lines);

@@ -5,13 +5,15 @@ import type { Plan } from './build.js';
 import type { Found } from './find.js';
 
 export interface Place { name: string; kind: Found['kind']; rappter: string; description: string; /** The version that counts. */ path: string; /** The very same file. */ copies: string[]; /** Other versions of the name. */ versions: string[] }
+/** Of another computer only the project is known, not the place. */
+export const where = (f: Found) => f.on ? `on ${f.on}${f.project ? `, in ${f.project}` : ''}` : f.path;
 export function places(p: Plan): Place[] {
   const by = new Map<string, Found[]>(), key = (f: Found) => `${f.kind}:${f.name.toLowerCase()}`;
   for (const f of p.search.found) by.set(key(f), [...by.get(key(f)) ?? [], f]);
   return p.rappters.flatMap(r => [...r.agents, ...r.skills].map(f => {
-    const others = by.get(key(f))!.filter(o => o.path !== f.path);
-    return { name: f.name, kind: f.kind, rappter: r.id, description: f.description, path: f.path,
-      copies: others.filter(o => o.sha256 === f.sha256).map(o => o.path), versions: others.filter(o => o.sha256 !== f.sha256).map(o => o.path) };
+    const others = by.get(key(f))!.filter(o => o !== f);
+    return { name: f.name, kind: f.kind, rappter: r.id, description: f.description, path: where(f),
+      copies: others.filter(o => o.sha256 === f.sha256).map(where), versions: others.filter(o => o.sha256 !== f.sha256).map(where) };
   }));
 }
 const plain = (text: string) => text.replace(/[\\`*_[\]<>|]/g, c => `\\${c}`);

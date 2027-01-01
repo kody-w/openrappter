@@ -111,6 +111,14 @@ export interface AgentRequest {
   options?: AgentOptions;
   /** What was said before, for a conversation the assistant does not have in mind (any more). */
   history?: { role: 'system' | 'user' | 'assistant'; content: string }[];
+  /** `history` is all that was said before, whatever the assistant has in mind. */
+  exact?: boolean;
+  /** The AI that the call named by its guid (gateway/named.ts): it answers, and not the assistant. */
+  ai?: string;
+  /** The end of it, answered by the program that asks: an assistant that has the rest in mind does not know it yet. */
+  missed?: { role: 'user' | 'assistant'; content: string }[];
+  /** What the program that asks can do itself (agents/hands.ts). */
+  hands?: { name: string; description: string }[];
   /** Stopped by the person: the answer is not remembered, and a question that could not be answered is not kept for later. */
   signal?: AbortSignal;
   /** One question on its own: forget it once it is answered. */
@@ -183,6 +191,8 @@ export interface ChatMessage {
   model?: string;
   /** Given late, when an AI was there again: the question it answers. */
   answers?: string;
+  /** Asked and answered by the program that asks, which keeps it: here only so that the talk goes on from it. */
+  elsewhere?: true;
   timestamp: string;
 }
 

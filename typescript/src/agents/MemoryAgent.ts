@@ -7,13 +7,15 @@
  * Mirrors Python agents/manage_memory_agent.py and context_memory_agent.py
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import { HOME_DIR } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata, MemoryEcho } from './types.js';
-import { memoryTurn, readMemories, writeMemories } from '../memory/memory-file.js';
+import { memoryFileIn, ownHere, thisIsMe } from '../gateway/whose-memory.js';
+import { memoryTurn, readMemories, removedFile, wordForWord, writeMemories } from '../memory/memory-file.js';
 
 interface MemoryEntry {
   id?: string;
@@ -25,6 +27,8 @@ interface MemoryEntry {
   time?: string;
   timestamp: string;
   accessed?: number;
+  /** Who said it, and who may hear it (python/openrappter/agents/manage_memory_agent.py). */
+  trust?: unknown;
 }
 
 /** Words that stand in nearly every memory or question, and so find nothing. */
@@ -32,9 +36,18 @@ const everywhere = new Set(('the a an and or of to in on at for with from by as 
   'i me my mine you your they them their he she his her we us our user s t what who whom whose which when where why how ' +
   'about all any everything anything something know known remember remembered memory memories tell').split(' '));
 
+/** "Everything", "it all", "all my memories", "everything I told you", also with "please": that is about no single memory. */
+const EVERYTHING = /^(?:everything|it all|all|(?:(?:all|every) )?(?:of )?(?:my |your |the |our )?memor(?:y|ies))(?: (?:that )?(?:you|we|i)(?:['’]ve| have| had| ever)? (?:know|knew|remember|remembered|saved|stored|learned|learnt|noted|told|said|heard)(?: you| to you)?)?(?: (?:about|of|from) (?:me|us))?(?:,? please)?(?:,? now)?$/;
+
+/** Words of the asking, not of what it is about. Found by these alone, a memory is not taken away without asking back. */
+const ASKING = new Set('please thanks thank kindly told said saved stored learned learnt noted heard now ok okay just'.split(' '));
+
 /** The words that say what a text is about. */
-const wordsOf = (text: string) => new Set((text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
+const wordsOf = (text: string) => new Set((text.replace(/\bto(?:-| (?=do lists?\b))do\b/gi, 'todo').match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
   .filter(word => /^(IT|US)$/.test(word) || !everywhere.has(word.toLowerCase())).map(word => word.toLowerCase()));
+
+/** The file that an action works on. */
+const inFile = new AsyncLocalStorage<string>();
 
 export class MemoryAgent extends BasicAgent {
   private memoryDir: string;
@@ -49,8 +62,8 @@ export class MemoryAgent extends BasicAgent {
         properties: {
           action: {
             type: 'string',
-            description: 'The action to perform.',
-            enum: ['remember', 'recall', 'list', 'forget'],
+            description: 'The action to perform. mine: somebody in a chat app says that they are the owner of this OpenRappter; the owner is then asked on the computer.',
+            enum: ['remember', 'recall', 'list', 'forget', 'mine'],
           },
           message: {
             type: 'string',
@@ -87,8 +100,37 @@ export class MemoryAgent extends BasicAgent {
     this.memoryFile = path.join(this.memoryDir, 'memory.json');
   }
 
-  perform(kwargs: Record<string, unknown>): Promise<string> {
-    return memoryTurn(this.memoryFile, () => this.act(kwargs));
+  async perform(kwargs: Record<string, unknown>): Promise<string> {
+    if (kwargs.action === 'mine') return thisIsMe(() => this.takeOver());
+    for (;;) {
+      const file = this.theirs; let moved = false;
+      // One file from beginning to end. A chat that became the owner's while this waited for its turn has another one now.
+      const did = await memoryTurn(file, async () => (moved = this.theirs !== file) ? '' : inFile.run(file, () => this.act(kwargs)));
+      if (!moved) return did;
+    }
+  }
+
+  /** The memory of whoever asks: the owner's, or that of one other person in a chat. */
+  private get theirs(): string { return inFile.getStore() ?? memoryFileIn(this.memoryDir, this.memoryFile); }
+
+  /** What the owner told in a chat before it was known to be theirs goes to their own memory. Gives back what empties the other one, for when all is well. */
+  private async takeOver(): Promise<() => Promise<void>> {
+    const theirs = this.theirs, own = this.memoryFile;
+    // A turn tells of a file that cannot be read instead of throwing. Then nothing may go on.
+    const turn = async (file: string, work: () => Promise<void>) => { const wrong = await memoryTurn(file, async () => { await work(); return ''; }); if (wrong) throw new Error((JSON.parse(wrong) as { message: string }).message); };
+    const bring = (some: Record<string, MemoryEntry>) => turn(own, async () => {
+      const memory = await readMemories<MemoryEntry>(own), there = new Set(Object.values(memory).map(entry => entry.message)), more = Object.entries(some).filter(([, entry]) => !there.has(entry.message));
+      for (const [key, entry] of more) { let free = key; for (let n = 1; memory[free]; n++) free = `${key}_${n}`; memory[free] = entry; }
+      if (more.length) await writeMemories(own, memory);
+    });
+    let all: Record<string, MemoryEntry> = {};
+    await turn(theirs, async () => { all = await readMemories<MemoryEntry>(theirs); });
+    await bring(all);
+    return () => turn(theirs, async () => {
+      const now = await readMemories<MemoryEntry>(theirs), late = Object.fromEntries(Object.entries(now).filter(([key]) => !all[key])); // Told while the rest was brought over.
+      if (Object.keys(late).length) await bring(late);
+      if (Object.keys(now).length) await writeMemories(theirs, {});
+    });
   }
 
   private async act(kwargs: Record<string, unknown>): Promise<string> {
@@ -141,7 +183,7 @@ export class MemoryAgent extends BasicAgent {
 
   /** Load all memory entries — used by Assistant for context injection */
   static async loadAllMemories(): Promise<Record<string, MemoryEntry>> {
-    const memFile = path.join(HOME_DIR, 'memory.json');
+    const memFile = memoryFileIn(HOME_DIR, path.join(HOME_DIR, 'memory.json'));
     try {
       const data = await fs.readFile(memFile, 'utf-8');
       return JSON.parse(data);
@@ -151,11 +193,11 @@ export class MemoryAgent extends BasicAgent {
   }
 
   private loadMemory(): Promise<Record<string, MemoryEntry>> {
-    return readMemories<MemoryEntry>(this.memoryFile);
+    return readMemories<MemoryEntry>(this.theirs);
   }
 
   private saveMemory(memory: Record<string, MemoryEntry>): Promise<void> {
-    return writeMemories(this.memoryFile, memory);
+    return writeMemories(this.theirs, memory);
   }
 
   private async remember(message: string, theme: string, importance?: number, tags?: string[]): Promise<string> {
@@ -223,7 +265,7 @@ export class MemoryAgent extends BasicAgent {
     if (entries.length === 0) {
       return JSON.stringify({
         status: 'info',
-        message: 'No memories stored yet.',
+        message: `No memories stored yet.${ownHere()}`,
         matches: [],
       });
     }
@@ -270,17 +312,21 @@ export class MemoryAgent extends BasicAgent {
       return JSON.stringify({
         status: 'info',
         // "Everything about the user" matches no word of what is stored, and is still no reason to say that nothing is.
-        message: `No memories found matching "${query}". What was stored last is in recent (${recent.length} of ${entries.length}); it may be about something else.${entries.length > recent.length ? ' The action list gives more.' : ''}`,
+        message: `No memories found matching "${query}". What was stored last is in recent (${recent.length} of ${entries.length}); it may be about something else.${entries.length > recent.length ? ' The action list gives more.' : ''}${ownHere()}`,
         matches: [],
         recent,
       });
     }
 
+    // Five are enough of what only touches on it. What has every word, such as each thing on a shopping list, is told up to fifty, or 6,000 letters.
+    let long = 0;
+    const told = matches.filter((m, i) => (long += m.message.length) && i < 5 || (queryWords.size > 1 && m.relevance === 1 && i < 50 && long <= 6000)), more = matches.filter(m => m.relevance === 1).length - told.length;
     return JSON.stringify({
       status: 'success',
       // Whoever asks without a model sees only this.
-      message: matches.length === 1 ? `I remember: "${matches[0].message}"` : `I remember ${matches.length} things about that:\n${matches.slice(0, 5).map(m => `• ${m.message}`).join('\n')}`,
-      matches: matches.slice(0, 5),
+      message: matches.length === 1 ? `I remember: "${matches[0].message}"` : `I remember ${matches.length} things about that:\n${told.map(m => `• ${m.message}`).join('\n')}${matches.length > told.length ? `\nand ${matches.length - told.length} more` : ''}`,
+      matches: told,
+      ...(more > 0 ? { more } : {}),
       words: queryWords.size,
     });
   }
@@ -292,7 +338,7 @@ export class MemoryAgent extends BasicAgent {
     if (entries.length === 0) {
       return JSON.stringify({
         status: 'info',
-        message: 'No memories stored yet.',
+        message: `No memories stored yet.${ownHere()}`,
         count: 0,
         memories: [],
       });
@@ -334,32 +380,54 @@ export class MemoryAgent extends BasicAgent {
 
     // By its key or its whole text it is that one. Otherwise all words that say something have to be in it, as words: "it" is
     // in nearly every one.
-    const plain = (text: string) => text.toLowerCase().replace(/[.!?\s]+$/, '').trim(), asked = plain(searchQuery), words = [...wordsOf(searchQuery)], entries = Object.entries(memory);
-    const exact = entries.filter(([key, entry]) => key === searchQuery || plain(entry.message) === asked);
-    const found = exact.length ? exact : words.length ? entries.filter(([, entry]) => { const has = wordsOf(entry.message); return words.every(w => has.has(w)); }) : [];
+    const plain = (text: string) => text.toLowerCase().replace(/[.!?\s]+$/, '').replace(/\s+/g, ' ').trim(), asked = plain(searchQuery), words = EVERYTHING.test(asked) ? [] : [...wordsOf(searchQuery)];
     // "I like coffee" is not "I don't like coffee".
-    const says = (text: string) => /\b(?:not|no|never|cannot)\b|n['’]t\b/i.test(text), other = !exact.length && found.length === 1 && words.length > 1 && says(found[0][1].message) !== says(searchQuery);
+    const says = (text: string) => /\b(?:not|no|never|cannot)\b|n['’]t\b/i.test(text);
+    const look = (entries: [string, MemoryEntry][]) => {
+      const exact = entries.filter(([key, entry]) => key === searchQuery || plain(entry.message) === asked);
+      const found = exact.length ? exact : words.length ? entries.filter(([, entry]) => { const has = wordsOf(entry.message); return words.every(w => has.has(w)); }) : [];
+      return { found, other: !exact.length && found.length > 0 && words.every(w => ASKING.has(w)) || !exact.length && found.length === 1 && words.length > 1 && says(found[0][1].message) !== says(searchQuery) };
+    };
+    // What a clean-up took out is forgotten as well: by the same rules when the memory itself has nothing, else what is the same.
+    const removed = await readMemories<MemoryEntry>(removedFile(this.theirs)), out = Object.entries(removed).filter(([, entry]) => typeof entry?.message === 'string');
+    let { found, other } = look(Object.entries(memory));
+    const from = found.length ? memory : removed;
+    if (!found.length) ({ found, other } = look(out));
     if (found.length > 1 && !all || other) {
       return JSON.stringify({
         status: 'info',
-        message: `${other ? 'One memory is' : `${found.length} memories are`} about that, and I forgot none yet. Say which one, in its own words:\n${found.slice(0, 10).map(([, entry]) => `• ${entry.message}`).join('\n')}`,
+        message: `${found.length === 1 ? 'One memory is' : `${found.length} memories are`} about that, and I forgot none yet. Say which one, in its own words:\n${found.slice(0, 10).map(([, entry]) => `• ${entry.message}`).join('\n')}`,
         matches: found.slice(0, 10).map(([key, entry]) => ({ key, message: entry.message })),
       });
     }
     const toDelete = found.map(([key]) => key);
 
-    if (toDelete.length === 0) {
+    // "Forget everything": no memory says that, and "none found" would sound as if there were none. One sentence takes nothing away for good.
+    if (!found.length && EVERYTHING.test(asked)) {
+      const there = Object.values(memory).sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+      const short = (text: string) => text.length > 100 ? `${text.slice(0, 100)}...` : text;
       return JSON.stringify({
         status: 'info',
-        message: `No memories found matching "${searchQuery}"`,
+        message: !there.length ? 'There is nothing to forget: no memories are stored.'
+          : `I forgot nothing yet, because it cannot be brought back. ${there.length === 1 ? 'I remember one thing' : `I remember ${there.length} things`}. To take one away, say "forget" and its own words:\n${there.slice(0, 10).map(it => `• ${short(it.message)}`).join('\n')}${there.length > 10 ? `\nand ${there.length - 10} more` : ''}`,
       });
     }
 
-    for (const key of toDelete) {
-      delete memory[key];
+    if (toDelete.length === 0) {
+      return JSON.stringify({
+        status: 'info',
+        message: `No memories found matching "${searchQuery}"${ownHere()}`,
+      });
     }
 
-    await this.saveMemory(memory);
+    const whose = (entry: MemoryEntry) => JSON.stringify([wordForWord(entry.message), (entry.trust as { custodians?: unknown } | undefined)?.custodians ?? null]);
+    const gone = from === removed ? toDelete : out.filter(([, entry]) => found.some(([, one]) => whose(one) === whose(entry))).map(([key]) => key);
+    for (const key of gone) delete removed[key];
+    if (gone.length) await writeMemories(removedFile(this.theirs), removed);
+    if (from === memory) {
+      for (const key of toDelete) delete memory[key];
+      await this.saveMemory(memory);
+    }
 
     return JSON.stringify({
       status: 'success',

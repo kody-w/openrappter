@@ -8,6 +8,11 @@ import { customElement, state } from 'lit/decorators.js';
 import { gateway } from '../services/gateway.js';
 import type { ConnectionInfo } from '../types.js';
 
+/** What OpenRappter's own programs call themselves when they connect. */
+const known: Record<string, string> = {
+  'openrappter-ui': 'The dashboard, in another window', 'openrappter-bar': 'The menu bar app', tui: 'raptr in a terminal',
+};
+
 @customElement('openrappter-devices')
 export class OpenRappterDevices extends LitElement {
   static styles = css`
@@ -118,6 +123,7 @@ export class OpenRappterDevices extends LitElement {
 
   @state() private devices: ConnectionInfo[] = [];
   @state() private loading = true;
+  @state() private problem = '';
 
   connectedCallback() {
     super.connectedCallback();
@@ -133,13 +139,23 @@ export class OpenRappterDevices extends LitElement {
   }
 
   private async loadDevices() {
-    this.loading = true;
+    // What is there stays while it looks again: each connection that comes or goes leads here.
     try {
       this.devices = await gateway.call<ConnectionInfo[]>('connections.list');
-    } catch {
-      this.devices = [];
+      this.problem = '';
+    } catch (error) {
+      this.problem = `This cannot be read just now: ${(error as Error).message}`;
     }
     this.loading = false;
+  }
+
+  /** Who it is, in words: what it calls itself, or what kind of program it says it is. */
+  private name({ id, client, deviceId, deviceType }: ConnectionInfo): string {
+    if (id === gateway.connId) return 'This page';
+    const said = client?.id ?? '';
+    if (Object.hasOwn(known, said)) return known[said];
+    const other = client?.name ?? deviceId ?? deviceType ?? said;
+    return other ? `A program that calls itself "${other}"` : 'A page or program that gives no name';
   }
 
   private formatAgo(ts: string): string {
@@ -153,7 +169,7 @@ export class OpenRappterDevices extends LitElement {
   }
 
   render() {
-    if (this.loading) return html`<div class="empty-state">Loading devices…</div>`;
+    if (this.loading) return html`<div class="empty-state">Looking…</div>`;
 
     return html`
       <div class="page-header">
@@ -161,11 +177,11 @@ export class OpenRappterDevices extends LitElement {
       </div>
 
       <div class="toolbar">
-        <span class="count-badge">${this.devices.length} connected</span>
+        ${this.problem ? '' : html`<span class="count-badge">${this.devices.length} connected</span>`}
         <button class="btn" @click=${() => this.loadDevices()}>Refresh</button>
       </div>
 
-      ${this.devices.length === 0
+      ${this.problem ? html`<div class="empty-state" role="alert"><p>${this.problem}</p></div>` : this.devices.length === 0
         ? html`<div class="empty-state"><p>No devices connected.</p></div>`
         : html`
             <div class="devices-list">
@@ -173,7 +189,7 @@ export class OpenRappterDevices extends LitElement {
                 (d) => html`
                   <div class="device-card">
                     <div class="device-main">
-                      <div class="device-title">${d.deviceId ?? d.deviceType ?? 'A page or program that gives no name'}</div>
+                      <div class="device-title">${this.name(d)}</div>
                       <div class="device-sub">${d.id}</div>
                       <div class="chip-row">
                         <span class="chip ${d.authenticated ? 'auth' : 'unauth'}">

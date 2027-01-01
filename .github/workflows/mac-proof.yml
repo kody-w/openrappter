@@ -73,3 +73,25 @@ jobs:
       - run: VERSION=0.0.1 bash scripts/build-mac-app.sh
         working-directory: macos
       - run: bash tests/mac/app-starts.sh "$PWD/macos/dist/OpenRappter.app" "$PWD/typescript"
+
+  window:
+    name: The app on a Mac
+    if: github.repository == 'kody-w/openrappter' && github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked --no-fail-fast
+      - run: cargo build --locked --release --bin openrappter
+      - name: Every line of the menu does something, chosen with real keys
+        run: bash scripts/try-menu.sh target/release/openrappter
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+        working-directory: typescript
+      - name: raptr window fetches it, and it runs in the place of an older one
+        run: bash scripts/try-window.sh

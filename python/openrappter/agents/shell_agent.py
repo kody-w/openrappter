@@ -9,6 +9,8 @@ Actions:
   read  - Read a file's contents
   write - Write content to a file
   list  - List directory contents
+  edit  - Replace one exact text in a file by another
+  search - Look for words in the files of a folder, or in their names
 
 If no explicit action is provided, the agent infers intent from the query:
   "run ls -la" → bash
@@ -18,7 +20,10 @@ If no explicit action is provided, the agent infers intent from the query:
 
 import json
 import os
+import re
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 from openrappter.agents.basic_agent import BasicAgent
@@ -38,12 +43,44 @@ except ModuleNotFoundError:
     def is_protected_file(path) -> bool:
         """Loaded alone, without the rules: nothing in the OpenRappter home may be written, the workspace included."""
         def real(p):
-            return os.path.normcase(os.path.realpath(os.path.expanduser(str(p)))).lower()
+            text = os.path.normcase(os.path.realpath(os.path.expanduser(str(p)))).lower()
+            return re.sub(r'^\\\\\?\\(?:(unc\\)|(?=[a-z]:))', lambda m: '\\\\' if m[1] else '', text)  # Windows can give the long spelling back.
+
+        def which(p):
+            try:
+                it = os.stat(p)
+                number = it.st_ino & 0xFFFFFFFFFFFFFFFF
+                return (it.st_dev & 0xFFFFFFFF, number) if number not in (0, 0xFFFFFFFFFFFFFFFF) else None
+            except (OSError, ValueError):
+                return None
         homes = [real(os.getenv("OPENRAPPTER_HOME") or "~/.openrappter")]
         if os.getenv("OPENRAPPTER_NEEDS_DIR"):
             homes.append(real(os.environ["OPENRAPPTER_NEEDS_DIR"]))
         at = real(path)
+        if re.match(r'[a-z]:|\\\\', at) and ('?' in at or ':' in at[2:] or re.match(r'\\\\(\.|localhost|127\.[^\\]*)\\|[a-z]:\\\$extend(\\|$)', at)):
+            return True  # It does not say plainly where it lies.
+        known, up = {which(home) for home in homes} - {None}, at
+        while os.path.dirname(up) != up:
+            up = os.path.dirname(up)
+            if which(up) in known:
+                return True
         return any(at == home or at.startswith(home + os.sep) for home in homes)
+
+
+# Folders with nothing in them that a person wrote.
+_SKIPPED = {'.git', 'node_modules', 'dist', 'build', '.venv', '__pycache__', '.next', 'target', '.cache'}
+
+
+def _page(content: str, first: int, lines: int, room: int = 40_000) -> dict:
+    """Lines from `first` (counted from 1) and on, as many as fit. The next page is named."""
+    every, first, picked, used = content.split("\n"), max(1, first), [], 0
+    for line in every[first - 1:first - 1 + max(1, lines)]:
+        if picked and used + len(line) > room:
+            break
+        picked.append(line[:room] + "…" if len(line) > room else line)
+        used += len(line) + 1
+    after = first + len(picked)
+    return {"content": "\n".join(picked), "from_line": first, "lines": len(every), **({"next_offset": after} if after <= len(every) else {})}
 
 
 class ShellAgent(BasicAgent):
@@ -51,14 +88,14 @@ class ShellAgent(BasicAgent):
         self.name = 'Shell'
         self.metadata = {
             "name": self.name,
-            "description": "Executes shell commands and file operations. Use this to run commands, read files, write files, or list directories.",
+            "description": "Executes shell commands and file operations. Use this to run commands, read, search, edit or write files, or list directories. To change a file that is there, use edit rather than write.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
                         "description": "The action to perform.",
-                        "enum": ["bash", "read", "write", "list"]
+                        "enum": ["bash", "read", "write", "list", "edit", "search"]
                     },
                     "command": {
                         "type": "string",
@@ -66,12 +103,19 @@ class ShellAgent(BasicAgent):
                     },
                     "path": {
                         "type": "string",
-                        "description": "File or directory path (for read/write/list actions)."
+                        "description": "File or directory path (for read/write/list/edit/search actions)."
                     },
                     "content": {
                         "type": "string",
                         "description": "Content to write (for 'write' action)."
                     },
+                    "offset": {"type": "number", "description": "First line to read, counted from 1 (for 'read' action). A long file names the next one."},
+                    "limit": {"type": "number", "description": "How many lines to read (for 'read' action)."},
+                    "old_text": {"type": "string", "description": "The exact text to replace, with its spaces (for 'edit' action). It must stand there once."},
+                    "new_text": {"type": "string", "description": "What comes in its place (for 'edit' action)."},
+                    "replace_all": {"type": "boolean", "description": "Replace every place where old_text stands (for 'edit' action)."},
+                    "pattern": {"type": "string", "description": "Words to look for in the files under path (for 'search' action)."},
+                    "names": {"type": "boolean", "description": "Look in the names of files instead of what is in them (for 'search' action)."},
                     "query": {
                         "type": "string",
                         "description": "Natural language query that may contain the command or path."
@@ -112,7 +156,11 @@ class ShellAgent(BasicAgent):
         if action == 'bash' or (command and not action):
             return self._execute_bash(command or query, approval_id)
         elif action == 'read':
-            return self._read_file(path or query)
+            return self._read_file(path or query, kwargs.get('offset'), kwargs.get('limit'))
+        elif action == 'edit':
+            return self._edit_file(path, str(kwargs.get('old_text') or ''), str(kwargs.get('new_text') or ''), kwargs.get('replace_all') is True)
+        elif action == 'search':
+            return self._search_files(path or '.', str(kwargs.get('pattern') or query or ''), kwargs.get('names') is True)
         elif action == 'write':
             return self._write_file(path, content)
         elif action == 'list':
@@ -123,7 +171,7 @@ class ShellAgent(BasicAgent):
                 return self._execute_bash(query, approval_id)
             return json.dumps({
                 "status": "error",
-                "message": "No action specified. Use: bash, read, write, or list"
+                "message": "No action specified. Use: bash, read, write, edit, search, or list"
             })
     
     def _parse_query(self, query: str) -> tuple:
@@ -152,6 +200,13 @@ class ShellAgent(BasicAgent):
         # Default to bash
         return 'bash', query, '', ''
     
+    @staticmethod
+    def _own_programs_only(safety, place):
+        """Windows looks in the folder before it looks where its programs are. Not for a command nobody was asked about."""
+        if sys.platform != 'win32' or not safety.safe or safety.requires_approval or place:
+            return None
+        return {**os.environ, 'NoDefaultCurrentDirectoryInExePath': '1'}
+
     def _execute_bash(self, command: str, approval_id: str = None) -> str:
         """Execute a shell command, enforcing safety checks and approval tokens first."""
         if not command:
@@ -168,6 +223,7 @@ class ShellAgent(BasicAgent):
             })
 
         normalized = self._exec_safety.normalize_command(command)
+        command = normalized  # These words are checked, and these run.
         safety = self._exec_safety.check_command(normalized)
 
         git = safety.binary == 'git'
@@ -208,7 +264,7 @@ class ShellAgent(BasicAgent):
                 text=True,
                 timeout=30,
                 cwd=Path.cwd(),
-                env=git_env(command) if unasked else None
+                env=git_env(command) if unasked else self._own_programs_only(safety, place)
             )
             
             output = result.stdout or result.stderr
@@ -230,7 +286,7 @@ class ShellAgent(BasicAgent):
                 "message": str(e)
             })
     
-    def _read_file(self, path: str) -> str:
+    def _read_file(self, path: str, offset=None, limit=None) -> str:
         """Read a file's contents."""
         if not path:
             return json.dumps({
@@ -251,6 +307,8 @@ class ShellAgent(BasicAgent):
                 return self._list_directory(path)
             
             content = p.read_text()
+            if (offset or 0) > 0 or (limit or 0) > 0:
+                return json.dumps({"status": "success", "path": str(p), **_page(content, int(offset or 1), int(limit or 2000)), "size": len(content)})
             truncated = len(content) > 5000
             
             return json.dumps({
@@ -258,6 +316,7 @@ class ShellAgent(BasicAgent):
                 "path": str(p),
                 "content": content[:5000] if truncated else content,
                 "truncated": truncated,
+                **({"message": f"Only the beginning. Go on with offset {len(content[:5000].split(chr(10)))}."} if truncated else {}),
                 "size": len(content)
             })
             
@@ -267,6 +326,94 @@ class ShellAgent(BasicAgent):
                 "message": str(e)
             })
     
+    @staticmethod
+    def _closed(p) -> str:
+        """What must not be written, whichever way."""
+        return json.dumps({
+            "status": "error",
+            "blocked": True,
+            "message": f"Not written: {p} belongs to OpenRappter itself (approvals, settings, "
+                       "sign-ins, code) or is in a repository's own .git folder. Only the owner "
+                       "changes that; use the workspace folder, or git commands."
+        })
+
+    def _edit_file(self, path: str, old: str, new: str, every: bool) -> str:
+        """Replace one exact text by another. Nothing is guessed."""
+        def wrong(message):
+            return json.dumps({"status": "error", "message": message})
+        if not path:
+            return wrong("No file path provided")
+        try:
+            p = Path(path).expanduser()
+            if is_protected_file(p):
+                return self._closed(p)
+            if not p.is_file():
+                return wrong(f"File not found: {path}")
+            content = p.read_bytes().decode("utf-8")
+            if not old:
+                return wrong("Say which text to replace (old_text).")
+            if old == new:
+                return wrong("old_text and new_text are the same.")
+            # A file from Windows ends its lines otherwise than a model writes them.
+            if old not in content and "\r\n" in content and "\r" not in old:
+                old, new = old.replace("\n", "\r\n"), new.replace("\r\n", "\n").replace("\n", "\r\n")
+            count = content.count(old)
+            if not count:
+                return wrong("old_text does not stand in the file. Read it again and copy the lines exactly, with their spaces.")
+            if count > 1 and not every:
+                return wrong(f"old_text stands there {count} times. Give more of the lines around it, or set replace_all.")
+            p.write_bytes(content.replace(old, new).encode("utf-8"))
+            where = "one place" if count == 1 else f"{count} places"
+            return json.dumps({"status": "success", "path": str(p), "message": f"Changed {where} in {p}"})
+        except Exception as e:
+            return wrong(str(e))
+
+    def _search_files(self, path: str, words: str, names: bool) -> str:
+        """Look for words in the files of a folder, or in their names."""
+        if not words:
+            return json.dumps({"status": "error", "message": "Say what to look for (pattern)."})
+        root, want, found, whole, looked, until = Path(path).expanduser(), words.lower(), [], True, 0, time.monotonic() + 15
+        if not root.exists():
+            return json.dumps({"status": "error", "message": f"Not found: {path}"})
+
+        def files():
+            if root.is_file():
+                yield root, str(root)
+                return
+            for folder, inside, there in os.walk(root):  # Links to folders are not followed.
+                inside[:] = sorted(name for name in inside if name not in _SKIPPED)
+                for name in sorted(there):
+                    file = Path(folder) / name
+                    if not file.is_symlink():
+                        yield file, file.relative_to(root).as_posix()
+
+        for file, name in files():
+            if len(found) >= 100 or time.monotonic() > until:
+                whole = False
+                break
+            if names:
+                if want in name.lower():
+                    found.append(name)
+                continue
+            try:
+                if not file.is_file() or file.stat().st_size > 2_000_000:
+                    continue
+                text = file.read_bytes().decode("utf-8", "replace")
+            except OSError:
+                continue
+            if "\0" in text:
+                continue  # No text.
+            looked += 1
+            for at, line in enumerate(text.split("\n"), 1):
+                if want in line.lower():
+                    if len(found) >= 100:
+                        whole = False
+                        break
+                    found.append(f"{name}:{at}: {line.strip()[:200]}")
+        return json.dumps({"status": "success", "path": str(root), "output": "\n".join(found) or "Nothing found.", "count": len(found),
+                           **({} if names else {"files_read": looked}),
+                           **({} if whole else {"message": "There can be more: look in a smaller folder or for more exact words."})})
+
     def _write_file(self, path: str, content: str) -> str:
         """Write content to a file."""
         if not path:
@@ -284,13 +431,7 @@ class ShellAgent(BasicAgent):
         try:
             p = Path(path).expanduser()
             if is_protected_file(p):
-                return json.dumps({
-                    "status": "error",
-                    "blocked": True,
-                    "message": f"Not written: {p} belongs to OpenRappter itself (approvals, settings, "
-                               "sign-ins, code) or is in a repository's own .git folder. Only the owner "
-                               "changes that; use the workspace folder, or git commands."
-                })
+                return self._closed(p)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content)
             
@@ -322,7 +463,8 @@ class ShellAgent(BasicAgent):
                 return self._read_file(path)
             
             items = []
-            for item in sorted(list(p.iterdir())[:50]):
+            entries = sorted(p.iterdir())
+            for item in entries[:50]:
                 items.append({
                     "name": item.name,
                     "type": "directory" if item.is_dir() else "file",
@@ -333,7 +475,9 @@ class ShellAgent(BasicAgent):
                 "status": "success",
                 "path": str(p),
                 "items": items,
-                "count": len(items)
+                "count": len(items),
+                # Only the first ones are listed.
+                **({"total": len(entries)} if len(entries) > len(items) else {})
             })
             
         except Exception as e:

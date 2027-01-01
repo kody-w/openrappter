@@ -1,9 +1,9 @@
 import { createHash, randomUUID, X509Certificate } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { z } from 'zod';
-import { HOME_DIR } from '../env.js';
+import { asItStood, HOME_DIR, readSettings } from '../env.js';
 
 export const homeDir = () => process.env.OPENRAPPTER_HOME || HOME_DIR;
 export const defaultPort = 18791;
@@ -31,7 +31,8 @@ export type Settings = z.infer<typeof settings>;
 
 function readConfig(home: string) {
   const path = join(home, 'config.json');
-  const data = existsSync(path) ? z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(path, 'utf8'))) : {};
+  const { data, fault } = existsSync(path) ? readSettings(readFileSync(path, 'utf8')) : { data: {} as Record<string, unknown>, fault: undefined };
+  if (fault) throw new SyntaxError(`The settings cannot be read (${path}): ${fault}. Mend that file; nothing in it was changed.`);
   return { path, data };
 }
 
@@ -76,10 +77,16 @@ export function setCallsign(home: string, requested?: string, minimum?: string) 
   return callsign;
 }
 
-export function save(path: string, value: string) {
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(tmp, value, { mode: 0o600, flag: 'wx' });
-  renameSync(tmp, path);
+export function save(path: string, value: string | Buffer) {
+  const stood = basename(path) === 'config.json' ? asItStood(path) : undefined;
+  if (stood?.foreign) return writeFileSync(path, value);
+  // A link stays a link, as in saveConfig: a stand-in's command does not count from one.
+  const file = stood ? realpathSync(path) : path, tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, value, { mode: 0o600, flag: 'wx' });
+    if (stood) chmodSync(tmp, stood.mode);
+    renameSync(tmp, file);
+  } catch (error) { rmSync(tmp, { force: true }); throw error; } // On a full disk an empty one would stay behind each time.
 }
 
 // The random certificate doubles as a stable identity. Pin it before sending paired requests.

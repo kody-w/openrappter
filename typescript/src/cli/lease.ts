@@ -75,23 +75,27 @@ export function allowGateway(action: string, force = false) {
 }
 
 export function registerLeaseCommand(program: Command) {
-  const cmd = program.command('lease').description('Reserve a live resource on this machine');
-  cmd.command('take <thing>').requiredOption('--who <worker>').requiredOption('--for <minutes>').option('--why <reason>')
+  const cmd = program.command('lease').description('Tell the others that you are using something on this computer, such as the gateway');
+  cmd.command('take <thing>').description('Reserve it for some minutes').requiredOption('--who <worker>').requiredOption('--for <minutes>').option('--why <reason>')
     .action((thing: string, opts) => {
       const minutes = z.coerce.number().positive().max(1e8).parse(opts.for);
       change(thing, lease.parse({ thing, who: opts.who, why: opts.why, until: Date.now() + Math.ceil(minutes * 60_000) }));
     });
-  cmd.command('release <thing>').option('--who <worker>', 'Only release this worker’s lease')
+  cmd.command('release <thing>').description('Give it back (with --who: only if it is yours)').option('--who <worker>', 'Only release this worker’s lease')
     .action((thing: string, opts) => { change(thing, undefined, opts.who); });
-  cmd.command('list').action(() => {
-    if (!existsSync(folder())) return;
-    for (const file of readdirSync(folder()).sort()) {
+  cmd.command('list').description('What is reserved, by whom and until when').action(() => {
+    let any = false;
+    for (const file of existsSync(folder()) ? readdirSync(folder()).sort() : []) {
       if (!file.endsWith('.json')) continue;
-      const l = held(file.slice(0, -5));
-      if (l) line(reason(l));
+      try {
+        const l = held(file.slice(0, -5));
+        if (l) line(reason(l)); else continue;
+      } catch { process.exitCode = 1; console.error(`This one cannot be read, so treat it as reserved: ${join(folder(), file)}`); }
+      any = true;
     }
+    if (!any) console.error('Nothing is reserved.'); // Beside the list, which a script finds empty.
   });
-  cmd.command('wait <thing>').requiredOption('--timeout <seconds>').action(async (thing: string, opts) => {
+  cmd.command('wait <thing>').description('Wait until it is free, or the time is up').requiredOption('--timeout <seconds>').action(async (thing: string, opts) => {
     const deadline = Date.now() + z.coerce.number().nonnegative().parse(opts.timeout) * 1000;
     for (;;) {
       const current = held(thing);

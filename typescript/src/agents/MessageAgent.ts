@@ -145,7 +145,7 @@ export class MessageAgent extends BasicAgent {
     if (!token) {
       return JSON.stringify({
         status: 'error',
-        message: 'No TELEGRAM_BOT_TOKEN set. Run: openrappter onboard',
+        message: 'No TELEGRAM_BOT_TOKEN set. Run: raptr onboard',
       });
     }
 
@@ -217,7 +217,7 @@ export class MessageAgent extends BasicAgent {
       count: available.length,
       note: available.length > 0
         ? 'Direct API mode — channels can send messages without the gateway.'
-        : 'No channel tokens configured. Run: openrappter onboard',
+        : 'No channel tokens configured. Run: raptr onboard',
     });
   }
 

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CopilotProvider, ModelClosedError } from '../copilot.js';
-import { ASK_CLOUD_AGAIN_MS, cloudIsOut } from '../local-model.js';
+import { ASK_CLOUD_AGAIN_MS, cloudIsOut, LocalModel, talkers } from '../local-model.js';
 import { localSettings, saveLocal } from '../local-settings.js';
 import { modelUnavailable } from '../../gateway/later.js';
 import { download, pick } from '../../local-setup.js';
@@ -25,6 +25,25 @@ const provider = (only = false) => new CopilotProvider({ githubToken: 'gh', fetc
 
 beforeEach(() => { asked = []; sent = []; tokens = 32_000; cloud = () => says('from the cloud'); local = () => says('from here'); vi.spyOn(console, 'warn').mockImplementation(() => {}); vi.spyOn(console, 'log').mockImplementation(() => {}); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it('with only an address, takes a model that runs there and can talk, and no cloud one', async () => {
+  const asks = async (names: string[], model?: string) => {
+    let took = '';
+    const at = (async (to: string, init: RequestInit = {}) => String(to).endsWith('/models') ? json({ data: names.map(id => ({ id })) }) : (took = JSON.parse(String(init.body)).model, says('Hi'))) as unknown as typeof fetch;
+    await new LocalModel({ url, model, fetchImpl: at }).request(name => JSON.stringify({ model: name }), false);
+    return took;
+  };
+  expect(await asks(['gpt-oss:120b-cloud', 'nomic-embed-text', 'qwen3:4b'])).toBe('qwen3:4b');
+  expect(await asks(['gpt-oss:120b-cloud', 'qwen3:4b'], 'gpt-oss:120b-cloud')).toBe('gpt-oss:120b-cloud');
+  await expect(asks(['gpt-oss:120b-cloud'])).rejects.toThrow(`To send your questions there: raptr local use ${url} --model gpt-oss:120b-cloud`);
+  expect(await asks(['gpt-oss:120b-cloud', 'deepseek-ocr:3b'])).toBe('deepseek-ocr:3b'); // The only one that runs there.
+});
+
+it('knows by its name what cannot hold a conversation, by whole words and not by folders', () => {
+  const no = ['nomic-embed-text', 'mxbai-embed-large:latest', 'bge-reranker-v2-m3', 'whisper-large-v3', 'olmOCR-7b', 'deepseek-ocr:3b', 'me/kokoro-tts', 'clip-vit', 'LongCLIP-L', 'XTTS-v2', 'OuteTTS-0.2-500M-GGUF', 'deepseek-ocr@8bit', 'text-embedding-3', 'qwen3.5:cloud', 'gpt-oss:120b-cloud'];
+  const yes = ['eclipse-7b', 'democracy-7b', 'socratic-llama-3:8b', '/Users/me/clips/qwen3-4b.gguf', 'D:\\ocr\\llama.gguf', 'x/Qwen4-35B-A3B-Uncensored-GGUF:IQ3_XXS', 'cloud-llama:7b', 'qwen3:4b'];
+  expect(talkers(no)).toEqual([]); expect(talkers(yes)).toEqual(yes);
+});
 
 describe('a local model as the backup', () => {
   it('leaves the cloud its work while that answers', async () => {
@@ -49,6 +68,26 @@ describe('a local model as the backup', () => {
     expect(asked).toEqual(['cloud', 'local', 'local']);
     cloud = () => says('from the cloud'); vi.setSystemTime(Date.now() + ASK_CLOUD_AGAIN_MS + 1);
     expect((await p.chat(hello)).content).toBe('from the cloud');
+  });
+
+  it('asks once more when an answer breaks off, and then the local model', async () => {
+    const torn = () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"choices":')); c.error(new TypeError('terminated')); } }));
+    let n = 0; cloud = () => n++ ? says('from the cloud') : torn();
+    expect((await provider().chat(hello)).content).toBe('from the cloud'); expect(asked).toEqual(['cloud', 'cloud']);
+    asked = []; cloud = torn; let by;
+    expect((await provider().chat(hello, { answered: b => { by = b; } })).content).toBe('from here'); expect(asked).toEqual(['cloud', 'cloud', 'local']); expect(by).toEqual({ model: 'small', why: 'its answer broke off' });
+    asked = []; await expect(new CopilotProvider({ githubToken: 'gh', fetchImpl, local: null }).chat(hello)).rejects.toThrow('terminated'); expect(asked).toEqual(['cloud', 'cloud']);
+    asked = []; const stop = new AbortController(); cloud = () => { stop.abort(); return torn(); };
+    await expect(provider().chat(hello, { signal: stop.signal })).rejects.toThrow(); expect(asked).toEqual(['cloud']);
+  });
+
+  it('blames nobody else when the local model breaks off', async () => {
+    const torn = () => new Response(new ReadableStream({ start(c) { c.error(new TypeError('terminated')); } }));
+    const until = Date.now() + 3_600_000; cloud = () => json({}, 429, { 'Retry-After': '3600' }); local = torn;
+    const p = provider(); await expect(p.chat(hello)).rejects.toMatchObject({ name: 'ModelClosedError' }); expect(asked).toEqual(['cloud', 'local']);
+    await expect(p.chat(hello)).rejects.toSatisfy(e => Math.abs((e as ModelClosedError).until - until) < 5000); // Still known until when.
+    const q = provider(); cloud = torn; await expect(q.chat(hello)).rejects.toThrow('terminated');
+    cloud = () => says('from the cloud'); expect((await q.chat(hello)).content).toBe('from the cloud'); // Well again: asked again.
   });
 
   it('streams too', async () => {
@@ -112,6 +151,9 @@ describe('setting it up', () => {
       saveLocal({ url, only: true, share: true });
       expect(localSettings()).toEqual({ url, model: undefined, only: true, share: true });
       expect((await p.chat(hello)).content).toBe('from here');
+      // The command it gives keeps "only my own model", and a shell takes it.
+      const only = (async () => json({ data: [{ id: 'gpt-oss:120b-cloud' }] })) as unknown as typeof fetch;
+      await expect(new LocalModel({ url: "pack:Kim's Mac", fetchImpl: only }).request(() => '', false)).rejects.toThrow(`raptr local use "pack:Kim's Mac" --model gpt-oss:120b-cloud --only`);
       saveLocal(null); expect((await p.chat(hello)).content).toBe('from the cloud');
       writeFileSync(join(home, 'local-model.json'), 'not json'); expect(localSettings()).toBeUndefined();
       expect(localSettings(home, { OPENRAPPTER_LOCAL_URL: url, OPENRAPPTER_LOCAL: 'only' })).toEqual({ url, model: undefined, only: true });
@@ -119,6 +161,7 @@ describe('setting it up', () => {
   });
   it('knows when the cloud is out', () => {
     expect(cloudIsOut(new Error('No GitHub token found. Set GITHUB_TOKEN'))).toMatch(/signed in/); expect(cloudIsOut(new Error('Copilot API error: HTTP 403'))).toMatch(/sign in again/); expect(cloudIsOut(new Error('cannot be compacted safely'))).toBeNull();
+    expect(cloudIsOut(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))).toMatch(/reached/); expect(cloudIsOut(new DOMException('This operation was aborted', 'AbortError'))).toBeNull();
   });
   it('picks the largest model that leaves room', () => {
     expect(pick(17, 100)?.model).toBe('qwen3:8b'); expect(pick(17, 13)?.model).toBe('qwen3:4b'); expect(pick(4, 100)?.model).toBe('qwen3:1.7b'); expect(pick(64, 100)?.model).toBe('qwen4:35b-a3b'); expect(pick(64, 5)).toBeNull();

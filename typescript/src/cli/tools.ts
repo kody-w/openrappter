@@ -5,13 +5,14 @@ import type { Command } from 'commander';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { wait as answered } from '../needs/index.js';
 import { canCross, forPack, TAKES_CALLS } from '../lan/call.js';
+import { slip } from '../words.js';
 import { answerUsed, waitsForCard, type Waiting } from '../security/ask-first.js';
 
 type Tools = Map<string, BasicAgent>;
 type Parameter = { type?: string; enum?: unknown[] };
 /** `bad_call`: nothing was done, and `use` says how. `not_allowed`: the owner said no, or nobody answered; nothing was done either. */
 export type Why = 'unknown_tool' | 'bad_call' | 'not_allowed' | 'failed';
-export type Outcome = { ok: true; tool: string; on?: string; result: unknown } | { ok: false; tool: string; on?: string; why: Why; error: string; use?: unknown; parts?: Outcome[] };
+export type Outcome = { ok: true; tool: string; on?: string; result: unknown } | { ok: false; tool: string; on?: string; why: Why; error: string; use?: unknown; parts?: Outcome[]; /** Its card is still out. */ waits?: true };
 const CODES: Record<Why, number> = { failed: 1, unknown_tool: 2, bad_call: 2, not_allowed: 75 };
 export const exitCode = (o: Outcome) => o.ok ? 0 : CODES[o.why] ?? 1;
 
@@ -20,6 +21,10 @@ export const describe = (name: string, agent: BasicAgent) => {
   return { name, description: agent.metadata.description, parameters: agent.metadata.parameters, ...(asks_first ? { asks_owner_first: asks_first } : {}), ...(takes_seconds ? { takes_seconds } : {}) };
 };
 const find = (name: string, tools: Tools) => tools.has(name) ? name : [...tools.keys()].find(n => n.toLowerCase() === name.toLowerCase());
+const unknownTool = (name: string, tools: Tools): Outcome => {
+  const near = [...tools.keys()].find(n => slip(name.toLowerCase(), n.toLowerCase()));
+  return { ok: false, tool: name, why: 'unknown_tool', error: `There is no tool "${name}" here.${near ? ` Did you mean ${near}?` : ''}`, use: [...tools.keys()].sort() };
+};
 const fits = (value: unknown, type?: string) => !type || (type === 'array' ? Array.isArray(value) : type === 'integer' ? Number.isInteger(value) : type === 'object' ? !!value && typeof value === 'object' && !Array.isArray(value) : typeof value === type);
 
 /** `status`, `times=3 dry_run=true`: an action first, then values. `properties` undefined: nobody here knows this tool. */
@@ -74,7 +79,7 @@ export function outcome(tool: string, text: string): Outcome {
 /** Run one tool. Where the owner is asked first, it waits for their answer: nobody would do it after this command ended. */
 export async function runTool(name: string, given: string[], tools: Tools, tell: (text: string) => void = () => {}, seconds = 300): Promise<Outcome> {
   const tool = find(name, tools);
-  if (!tool) return { ok: false, tool: name, why: 'unknown_tool', error: `There is no tool "${name}" here.`, use: [...tools.keys()].sort() };
+  if (!tool) return unknownTool(name, tools);
   const agent = tools.get(tool)!, it = input(tool, agent, given);
   if ('error' in it) return { ok: false, tool, why: 'bad_call', error: it.error, use: agent.metadata.parameters };
   const waiting: Waiting[] = [], done: Outcome[] = [], until = Date.now() + seconds * 1000;
@@ -90,9 +95,9 @@ export async function runTool(name: string, given: string[], tools: Tools, tell:
   for (let at = 0; at < waiting.length; at++) {
     const { card, again } = waiting[at];
     if (answerUsed(card)) continue;
-    tell('This needs the owner\'s yes. A card is out (openrappter needs list), and I wait for the answer.');
+    tell('This needs the owner\'s yes. A card is out (raptr needs list), and I wait for the answer.');
     if (await answered(card, Math.max(0, (until - Date.now()) / 1000))) await go(again);
-    else done.push({ ok: false, tool, why: 'not_allowed', error: 'Nobody answered the card in time, so what it asks for was not done.' });
+    else done.push({ ok: false, tool, why: 'not_allowed', error: 'Nobody answered the card in time, so what it asks for was not done.', waits: true });
   }
   if (done.length < 2) return done[0] ?? { ok: false, tool, why: 'failed', error: 'It said nothing.' };
   const wrong = done.find(d => !d.ok);
@@ -125,7 +130,7 @@ async function onMember(name: string, given: string[], on: string, seconds: numb
   }
   try {
     const { paired, remoteTask } = await import('./lan.js'), { lastAdvert } = await import('../lan/carrier-state.js'), { homeDir } = await import('../lan/peers.js'), peer = paired(on);
-    if (!lastAdvert(homeDir(), peer)?.advert?.abilities.includes(TAKES_CALLS)) return { ok: false, tool, on: peer.name, why: 'failed', error: `${peer.name} has not said yet that it takes such calls, so nothing was sent. It does after "openrappter update" there and its next check-in.` };
+    if (!lastAdvert(homeDir(), peer)?.advert?.abilities.includes(TAKES_CALLS)) return { ok: false, tool, on: peer.name, why: 'failed', error: `${peer.name} has not said yet that it takes such calls, so nothing was sent. It does after "raptr update" there and its next check-in.` };
     return { ...heard(tool, await remoteTask(on, forPack(tool, kwargs), { ttl: seconds })), on: peer.name };
   } catch (error) { return { ok: false, tool, on, why: 'failed', error: (error as Error).message }; }
 }
@@ -133,7 +138,7 @@ async function onMember(name: string, given: string[], on: string, seconds: numb
 const stdin = async () => { let all = ''; for await (const part of process.stdin) all += part; return all; };
 
 /** Nothing but the answer may stand on stdout: agents and what they use write there as they like. */
-async function apart<T>(work: () => Promise<T>): Promise<T> {
+export async function apart<T>(work: () => Promise<T>): Promise<T> {
   const { write } = process.stdout;
   process.stdout.write = process.stderr.write.bind(process.stderr) as typeof write;
   try { return await work(); } finally { process.stdout.write = write; }
@@ -146,30 +151,35 @@ export function registerToolsCommand(program: Command, agents: () => Promise<Too
     await new Promise<void>(r => { process.stdout.write(`${JSON.stringify(value)}\n`, () => r()); });
     process.exit();
   };
-  const show = async (name: string) => {
+  const which = () => print({ ok: false, tool: '', why: 'bad_call', error: 'Which tool? raptr tools list --json has them all.' }, 2);
+  /** An AI that mistypes something reads JSON too. */
+  const inJson = (error: { exitCode: number; message: string }): never => {
+    if (!error.exitCode) process.exit(0);
+    writeSync(1, `${JSON.stringify({ ok: false, tool: '', why: 'bad_call', error: error.message })}\n`); process.exit(2);
+  };
+  const show = async (name?: string) => {
+    if (!name) return which();
     const tools = await apart(agents), tool = find(name, tools);
     if (tool) return print(describe(tool, tools.get(tool)!));
-    return print({ ok: false, tool: name, why: 'unknown_tool', error: `There is no tool "${name}" here.`, use: [...tools.keys()].sort() }, 2);
+    return print(unknownTool(name, tools), 2);
   };
-  cmd.command('list [tool]', { isDefault: true }).description('What there is, for a person; --json for an AI, with what goes into each. With a name: that one').option('--json', 'All of it, as JSON').action(async (one: string | undefined, o: { json?: boolean }) => {
+  cmd.command('list [tool]', { isDefault: true }).description('What there is, for a person; --json for an AI, with what goes into each. With a name: that one').option('--json', 'All of it, as JSON').exitOverride(inJson).action(async (one: string | undefined, o: { json?: boolean }) => {
     if (one) return show(one);
     const all = [...await apart(agents)].sort(([a], [b]) => a.localeCompare(b));
     if (o.json) return print(all.map(([name, agent]) => describe(name, agent)));
     for (const [name, agent] of all) { const d = agent.metadata.description.split(/(?<=[.!?])\s/)[0]; console.log(`  ${name.padEnd(18)}${d.length > 90 ? `${d.slice(0, 89)}…` : d}`); }
-    console.log('\nOne of them:  openrappter tools show Git\nRun it:       openrappter tools run Git \'{"action":"status"}\'');
+    console.log('\nOne of them:  raptr tools show Git\nRun it:       raptr tools run Git \'{"action":"status"}\'');
     process.exit(0);
   });
-  cmd.command('show <tool>').description('What goes into one, as JSON').action(show);
+  cmd.command('show [tool]').description('What goes into one, as JSON').option('--json', 'Nothing more: the answer always is JSON').exitOverride(inJson).action(name => show(name));
   cmd.command('run [tool] [input...]').description('Run one: input as JSON, as name="value", or - to read JSON from stdin')
     .option('--on <member>', 'On another computer of the pack; its owner is asked there')
     .option('--wait <seconds>', 'How long to wait for the owner where a tool asks first', '300')
-    .exitOverride(error => { // An AI that mistypes an option reads JSON too.
-      if (!error.exitCode) process.exit(0);
-      writeSync(1, `${JSON.stringify({ ok: false, tool: '', why: 'bad_call', error: error.message })}\n`); process.exit(2);
-    })
+    .option('--json', 'Nothing more: the answer always is JSON')
+    .exitOverride(inJson)
     .action(async (name: string | undefined, given: string[], o: { on?: string; wait: string }) => {
       const seconds = Number(o.wait);
-      if (!name) return print({ ok: false, tool: '', why: 'bad_call', error: 'Which tool? openrappter tools list --json has them all.' }, 2);
+      if (!name) return which();
       if (!(seconds > 0 && seconds <= 86_400)) return print({ ok: false, tool: name, why: 'bad_call', error: '--wait takes seconds, from 1 to 86400.' }, 2);
       const words = given.length === 1 && given[0] === '-' ? [await stdin()] : given;
       const done = await apart(async () => o.on ? onMember(name, words, o.on, seconds, await agents()) : runTool(name, words, await agents(), text => console.error(text), seconds));

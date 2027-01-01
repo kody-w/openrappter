@@ -4,15 +4,20 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build, MOST_TOOLS, plan, tidy, undo } from './build.js';
 import { search } from './find.js';
+import { fitting, rappters } from '../agents/RappterAgent.js';
 import { places, writeMap } from './map.js';
 import { EstateAgent } from '../agents/EstateAgent.js';
 import { answer, listOpen } from '../needs/index.js';
-import { told } from '../cli/estate.js';
+import { estateTour, told } from '../cli/estate.js';
+import { askedIn } from '../gateway/reminders.js';
+import { used } from './use.js';
 import { unchosen } from '../agents/python.js';
 import { checkpoint } from '../lan/fold.js';
 import { hash } from '../lan/repos.js';
 import { save } from '../lan/peers.js';
 
+const pack = vi.hoisted(() => ({ asks: false }));
+vi.mock('../security/ask-first.js', async real => ({ ...await real<object>(), forMember: () => pack.asks }));
 let root: string, home: string;
 const agent = (name: string, description: string, extra = '') => `from agents.basic_agent import BasicAgent\nclass ${name}(BasicAgent):\n    def __init__(self):\n        self.name = '${name}'\n        self.metadata = {"name": "${name}", "description": "${description}"}\n${extra}`;
 const put = (path: string, text: string, day = 1) => { const p = join(root, path); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); utimesSync(p, day, day); return p; };
@@ -34,6 +39,51 @@ it('finds agents and skills, and leaves out copies, builds, tests, links and wha
   expect(p.search).toMatchObject({ copies: 1, whole: true }); expect(p.search.private).toHaveLength(1);
   expect(p.rappters.map(r => [r.id, r.agents.length, r.skills.length]).sort()).toEqual([['maker', 1, 0], ['organizer', 0, 1]]);
   expect(told(p)).toContain('may hold a password'); expect(existsSync(home)).toBe(false);
+});
+
+it('finds an agent whatever its file is called, and gives its copy a name that a Brainstem loads', async () => {
+  const tip = agent('TipAgent', 'Works out the tip');
+  for (const file of ['tip_agent.py', 'tip_agent (1).py', 'tip_agent(2).py', 'tip_agent copy.py', 'tip_agent copy 2.py', 'tip_agent 3.py', 'tip_agent - Copy (2).py']) put(`Downloads/${file}`, tip);
+  put('garden/agent.py', agent('HousePlantsAgent', 'Says when to water')); put('tides/agent.py', agent('Agent', 'Knows the tide'));
+  put('work/BirthdayAgent.py', agent('BirthdayAgent', 'Knows the birthdays')); put('work/RSSNewsAgent.py', agent('RSSNewsAgent', 'x'));
+  put('work/BasicAgent.py', agent('BasicAgent', 'x')); put('work/agent copy of mine.py', tip); put('other/agent.py', '# no agent at all'); put('work/TestAgent_notes.py', tip);
+  const p = await look(), names = p.search.found.map(f => f.name);
+  expect(names.filter(n => n === 'tip_agent')).toHaveLength(7); expect(p.search.copies).toBe(6);
+  expect([...new Set(names)].sort()).toEqual(['birthday_agent', 'house_plants_agent', 'rss_news_agent', 'tides_agent', 'tip_agent']);
+  build(home, p);
+  const has = p.rappters.flatMap(r => readdirSync(join(home, 'rappters', r.id, 'agents'))).sort();
+  expect(has).toEqual(['birthday_agent.py', 'house_plants_agent.py', 'rss_news_agent.py', 'tides_agent.py', 'tip_agent.py']);
+});
+
+it('keeps different agents apart, prefers the one that is called so, and tidies nothing that a script can import', async () => {
+  const plain = (what: string) => agent('Agent', what);
+  put('tides/src/agent.py', plain('tides')); put('bees/src/agents/agent.py', plain('bees')); put('Café Mitte/2025/agent.py', plain('coffee')); put('7/agent.py', plain('seven')); put('8/agent.py', plain('eight'));
+  put('invoices/invoice_agent.py', agent('InvoiceAgent', 'mine'), 1); put('tutorial/agent.py', agent('InvoiceAgent', 'a lesson'), 9);
+  const tip = agent('TipAgent', 'Works out the tip'), script = put('Desktop/TipAgent.py', tip), copy = put('Desktop/rate_agent (1).py', agent('RateAgent', 'Rates')); put('work/rate_agent.py', agent('RateAgent', 'Rates')); put('work/tip_agent.py', tip);
+  const p = await look(), names = p.rappters.flatMap(r => r.agents.map(f => f.name)).sort();
+  expect(names.filter(n => !/^agent_[\da-f]{8}_agent$/.test(n))).toEqual(['bees_agent', 'cafe_mitte_agent', 'invoice_agent', 'rate_agent', 'tides_agent', 'tip_agent']); expect(names).toHaveLength(8);
+  expect(p.rappters.flatMap(r => r.agents).find(f => f.name === 'invoice_agent')!.description).toBe('mine');
+  expect(p.tidy.map(f => f.path)).toEqual([copy]); expect(existsSync(script)).toBe(true);
+});
+
+it('takes the own file before one of another computer, also when only its name was made, and finds every way to write a name', async () => {
+  put('a/WeatherAgent.py', agent('WeatherAgent', 'mine')); put('b/SQLAgent.py', agent('SQLAgent', 'sql')); put('crm/Agent.py', agent('Agent', 'customers'));
+  put('Downloads/agent.py', agent('Agent', 'one')); put('Downloads/agent (1).py', agent('Agent', 'two'));
+  const s = await search(root, { skip: [home], home: root }), own = s.found.find(f => f.name === 'weather_agent')!;
+  expect(s.found.map(f => f.name).filter(n => !/^agent_[\da-f]{8}_agent$/.test(n)).sort()).toEqual(['crm_agent', 'sql_agent', 'weather_agent']); expect(new Set(s.found.map(f => f.name)).size).toBe(5);
+  const p = plan({ ...s, found: [{ ...own, derived: undefined, path: '/there/weather_agent.py', on: 'studio', sha256: 'f'.repeat(64), changed: 1 }, ...s.found] });
+  expect(p.rappters.flatMap(r => r.agents).find(f => f.name === 'weather_agent')!.path).toBe(own.path);
+});
+
+it('knows by its words which agent or skill a question is for, and lets small talk be', async () => {
+  put('a/tip_agent.py', agent('TipAgent', 'Works out the tip for a restaurant bill')); put('b/agent.py', agent('PlantsAgent', 'Says how often a house plant needs water'));
+  put('c/stock_agent.py', agent('StockAgent', 'Counts bolts')); put('d/report_agent.py', agent('ReportAgent', 'Reads a table'));
+  put('.claude/skills/thank-you-note/SKILL.md', '---\nname: thank-you-note\ndescription: Write a short note after a gift\n---\nx');
+  build(home, await look());
+  const first = (question: string) => fitting(question, rappters(home)).map(it => it.name);
+  expect(first('What is the tip for a bill of 50?')).toEqual(['tip']); expect(first('how often does my cactus need watering')).toEqual(['plants']);
+  expect(first('a thank-you note to Ada')).toEqual(['thank-you-note']); expect(first('two reports please')).toEqual(['report']);
+  for (const other of ['hello', 'thanks', 'fix the failing test', 'what can you do for me?', 'house', '', '___']) expect(first(other)).toEqual([]);
 });
 
 it('takes the newest version, and touches none of them', async () => {
@@ -105,10 +155,10 @@ it('a second build takes the newer version, keeps the number at hand, moves what
   const newer = agent('V3', 'video, better'); put('b/video3_agent.py', newer, 90);
   for (let n = 0; n < 5; n++) put(`b/film${n}_agent.py`, agent(`F${n}`, 'film'), 80 + n);
   const { changed } = build(home, await look(), new Date(2));
-  expect(list('agents')).toHaveLength(MOST_TOOLS + 1); // The one the person changed stays at hand.
+  expect(list('agents')).toHaveLength(MOST_TOOLS); // The one the person changed stays at hand, and takes one of the places.
   expect(list('agents')).toEqual(expect.arrayContaining(['film0_agent.py', 'film4_agent.py', 'video5_agent.py']));
   expect(readFileSync(join(dir, 'agents/video3_agent.py'), 'utf8')).toBe(newer); expect(readFileSync(join(dir, 'agents/video5_agent.py'), 'utf8')).toBe('mine');
-  expect(changed).toEqual([]);
+  expect(changed).toEqual([join(dir, 'agents/video5_agent.py')]);
   expect(undo(home, new Date(3))).toMatchObject({ what: 'build', kept: [] });
   expect(list('agents')).toEqual(before); expect(list('more')).toEqual([]); expect(readFileSync(join(dir, 'agents/video3_agent.py'), 'utf8')).toBe(text);
   // A search of one folder only makes room too.
@@ -187,12 +237,94 @@ it('does all of it as an agent without a model, and changes something only after
     put('work/film_agent.py', agent('Film', 'Makes a video')); const loose = put('Downloads/film_agent.py', agent('Film', 'Makes a video'));
     const estate = new EstateAgent(root), ask = async (action: string) => JSON.parse(await estate.perform({ action })) as { status: string; message: string; approval?: string };
     const yes = async () => { const [card] = await listOpen(); await answer(card.id, 1, 'test'); };
-    expect((await ask('look')).message).toMatch(/2 agents and skills, 1 of them exact copies[\s\S]*Maker: 1 agents/);
+    expect((await ask('look')).message).toMatch(/2 agents and skills, 1 of them an exact copy: [\s\S]*Maker: 1 agent$/m);
     expect((await ask('map')).message).toContain('MAP.md');
+    put('work/login_agent.py', agent('Login', 'x', 'password = input()\n')); expect((await ask('look')).message).not.toContain('looks like a real one');
+    const real = put('work/pay_agent.py', agent('Pay', 'x', `api_key = "${[...'q7Rz9KdLw2Vx8Bn4Mc6Tf'].reverse().join('')}"\n`)); expect((await ask('look')).message).toContain('pay_agent.py:');
+    await ask('build'); const [shown] = await listOpen(); expect(JSON.stringify(shown)).toContain('may hold a password'); expect(JSON.stringify(shown)).not.toContain('pay_agent.py:'); await answer(shown.id, 2, 'test');
+    pack.asks = true; const member = (await ask('look')).message; pack.asks = false; expect(member).not.toContain('looks like a real one');
+    expect((await askedIn.run({ channel: 'telegram', conversationId: '7', sessionId: 't' }, () => ask('look'))).message).not.toContain('looks like a real one'); rmSync(real); rmSync(join(root, 'work/login_agent.py'));
     expect(await ask('build')).toMatchObject({ approval: 'pending' }); expect(existsSync(join(home, 'rappters'))).toBe(false);
     await yes(); expect(await ask('build')).toMatchObject({ status: 'success', message: expect.stringContaining('Maker') });
     expect(await ask('tidy')).toMatchObject({ approval: 'pending' }); await yes();
     expect((await ask('tidy')).message).toContain('1 moved aside'); expect(existsSync(loose)).toBe(false);
     expect(await ask('undo')).toMatchObject({ approval: 'pending' }); await yes(); await ask('undo'); expect(existsSync(loose)).toBe(true);
   } finally { vi.unstubAllEnvs(); }
+});
+
+it('a room for any folder name, with no more at hand than at home, by whom the person gave it to, and with what they put beside it', async () => {
+  for (const project of ['constructor', 'zoo']) {
+    put(`work/${project}/.git/HEAD`, 'x'); for (let n = 0; n < 5; n++) put(`work/${project}/${project}_odd${n}_agent.py`, agent(`${project}Odd${n}`, 'x')); put(`work/${project}/${project}_Mail_agent.py`, agent(`${project}Mail`, 'Sorts the e-mail'));
+  }
+  for (let n = 0; n < 30; n++) put(`work/zoo/video${n}_agent.py`, agent(`Video${n}`, 'Cuts a video'), n + 1);
+  const p = await look(), dirs = (id: string, at = 'agents') => { const dir = join(home, 'rappters', id, at); return existsSync(dir) ? readdirSync(dir).filter(n => n !== 'room_agent.py').sort() : []; };
+  build(home, { ...p, rooms: [] }); expect(dirs('maker')).toHaveLength(MOST_TOOLS);
+  mkdirSync(join(home, 'rappters/maker/agents/lib')); writeFileSync(join(home, 'rappters/maker/agents/lib/help.py'), 'x = 1\n'); writeFileSync(join(home, 'rappters/maker/agents/mine_agent.py'), 'own'); // An own agent is no part of the project.
+  writeFileSync(join(home, 'rappters/maker/agents/zoo_mail_agent.py'), readFileSync(join(home, 'rappters/organizer/agents/zoo_Mail_agent.py'))); rmSync(join(home, 'rappters/organizer/agents/zoo_Mail_agent.py'));
+  expect(build(home, p).rooms.map(r => r.id).sort()).toEqual(['constructor-room', 'zoo-room']);
+  expect(dirs('zoo-room.maker').filter(n => n.endsWith('_agent.py'))).toHaveLength(MOST_TOOLS); expect(dirs('zoo-room.maker', 'more')).toHaveLength(7); expect(dirs('zoo-room.maker')).toContain('lib'); expect(dirs('zoo-room.maker')).not.toContain('mine_agent.py');
+  expect([...dirs('zoo-room.maker'), ...dirs('zoo-room.maker', 'more')]).toContain('zoo_Mail_agent.py'); expect(dirs('zoo-room.organizer')).toEqual([]); expect(dirs('constructor-room.organizer')).toEqual(['constructor_Mail_agent.py']);
+});
+it('the same rappter has other agents in another room: what that project uses, in its own version', async () => {
+  const mail = (words: string) => agent('Mail', 'Sorts the e-mail', `# ${words}\n`);
+  for (const [project, n] of [['film', 1], ['shop', 2]] as const) {
+    put(`work/${project}/mail_agent.py`, mail(project), n); put(`work/${project}/.git/HEAD`, 'x');
+    put(`work/${project}/${project}_video_agent.py`, agent(`${project}Video`, 'Cuts a video')); put(`work/${project}/${project}_invoice_agent.py`, agent(`${project}Invoice`, 'Writes an invoice'));
+  }
+  put('work/film/skills/budget/SKILL.md', '---\nname: budget\ndescription: Sort the invoices and the money\n---\nx'); put('Downloads/mail_agent.py', mail('downloaded'), 9);
+  const p = await look(), { rooms, rappters } = build(home, p); expect(rooms.map(r => r.id).sort()).toEqual(['film-room', 'shop-room']);
+  const who = rappters.find(r => r.agents.some(f => f.name === 'mail_agent'))!.id, has = (id: string) => readdirSync(join(home, 'rappters', id, 'agents')).filter(n => n !== 'room_agent.py').sort(), text = (id: string) => readFileSync(join(home, 'rappters', id, 'agents/mail_agent.py'), 'utf8');
+  expect([text(who), text(`film-room.${who}`), text(`shop-room.${who}`)].map(t => /# (\w+)/.exec(t)![1])).toEqual(['shop', 'film', 'shop']);
+  for (const project of ['film', 'shop']) { const all = readdirSync(join(home, 'rappters')).filter(id => id.startsWith(`${project}-room.`)).flatMap(has); expect(all.sort()).toEqual([`${project}_invoice_agent.py`, `${project}_video_agent.py`, 'mail_agent.py'].sort()); }
+  // What the person changed at home is theirs in the room as well, and what they took out of a rappter is in no room.
+  undo(home); const again = build(home, p); expect(again.rooms).toHaveLength(2);
+  writeFileSync(join(home, 'rappters', who, 'agents/mail_agent.py'), 'mine'); rmSync(join(home, 'rappters', who, 'agents/film_video_agent.py'), { force: true });
+  for (const at of readdirSync(join(home, 'rappters')).filter(id => id.includes('-room'))) rmSync(join(home, 'rappters', at), { recursive: true }); for (const at of readdirSync(join(home, 'souls')).filter(id => id.includes('-room'))) rmSync(join(home, 'souls', at));
+  build(home, await look()); expect(text(`shop-room.${who}`)).toBe('mine'); expect(text(`film-room.${who}`)).toContain('# film');
+  for (const id of readdirSync(join(home, 'rappters')).filter(one => one.startsWith(`film-room.`) && one.endsWith(who))) expect(has(id)).not.toContain('film_video_agent.py');
+});
+
+it.skipIf(process.platform === 'win32')('names the folder that was looked in when it says how to build', async () => {
+  const root = join(mkdtempSync(join(tmpdir(), 'estate-in-')), "Kim's notes"), lines: string[] = [], tty = process.stdin.isTTY;
+  mkdirSync(join(root, 'tea'), { recursive: true });
+  writeFileSync(join(root, 'tea', 'SKILL.md'), '---\nname: tea\ndescription: How long tea has to draw\n---\n# Tea\n');
+  const log = vi.spyOn(console, 'log').mockImplementation(line => { lines.push(String(line)); });
+  Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+  try {
+    await estateTour(root);
+    expect(lines.at(-1)).toBe(`\nMake them: raptr estate build --in '${root.replace("'", "'\\''")}' --yes`);
+    await expect(estateTour(join(root, 'gone'))).rejects.toThrow('There is no folder ');
+  } finally { log.mockRestore(); Object.defineProperty(process.stdin, 'isTTY', { value: tty, configurable: true }); rmSync(join(root, '..'), { recursive: true, force: true }); }
+});
+
+it('what is used stays at hand or comes there, what never runs makes room, and nothing is copied twice', async () => {
+  for (let n = 0; n < MOST_TOOLS + 3; n++) put(`a/video${n}_agent.py`, agent(`V${n}`, 'video'), n + 1);
+  build(home, await look(), new Date(1));
+  const list = (d: string) => readdirSync(join(home, 'rappters/maker', d)).sort(), before = list('agents');
+  expect(list('more')).toEqual(['video0_agent.py', 'video1_agent.py', 'video2_agent.py']);
+  used(home, 'video0_agent.py'); used(home, 'video3_agent.py');
+  build(home, await look(), new Date(2));
+  expect(list('agents')).toHaveLength(MOST_TOOLS); expect(list('agents')).toEqual(expect.arrayContaining(['video0_agent.py', 'video3_agent.py'])); expect(list('more')).toEqual(['video1_agent.py', 'video2_agent.py', 'video4_agent.py']);
+  const log = readFileSync(join(home, 'estate/log.json'), 'utf8'); build(home, await look(), new Date(3)); expect(readFileSync(join(home, 'estate/log.json'), 'utf8')).toBe(log);
+  // Cut off after it was written down and before it was moved: the next build moves it.
+  const file = join(home, 'estate/log.json'), all = JSON.parse(log) as { steps: { do: string; from: string; to: string; sha256: string }[] }[]; expect(all).toHaveLength(1);
+  const from = join(home, 'rappters/maker/more/video1_agent.py'); used(home, from);
+  writeFileSync(file, JSON.stringify([...all, { at: new Date(3).toISOString(), what: 'build', steps: [{ do: 'moved', from, to: join(home, 'rappters/maker/agents/video1_agent.py'), sha256: hash(readFileSync(from)) }] }]));
+  build(home, await look(), new Date(4)); expect(list('agents')).toContain('video1_agent.py'); expect(list('agents')).toHaveLength(MOST_TOOLS); expect(list('more')).not.toContain('video1_agent.py');
+  while (undo(home).what); expect(existsSync(join(home, 'rappters/maker'))).toBe(false);
+  rmSync(join(home, 'estate'), { recursive: true }); build(home, await look(), new Date(5)); expect(list('agents')).toEqual(before);
+  // Changed by the person: it stays where they have it, and there is one of it.
+  writeFileSync(join(home, 'rappters/maker/agents/video4_agent.py'), 'mine'); used(home, 'video0_agent.py'); build(home, await look(), new Date(6));
+  expect(list('agents')).toHaveLength(MOST_TOOLS); expect(list('agents')).toContain('video4_agent.py'); expect(list('more')).not.toContain('video4_agent.py'); expect(readFileSync(join(home, 'rappters/maker/agents/video4_agent.py'), 'utf8')).toBe('mine');
+});
+
+it('only changing places uses up none of the builds that can be taken back', async () => {
+  for (let n = 0; n < MOST_TOOLS + 30; n++) put(`a/video${n}_agent.py`, agent(`V${n}`, 'video'), n + 1);
+  build(home, await look(), new Date(1));
+  put('a/video50_agent.py', agent('V50', 'video, better'), 90); build(home, await look(), new Date(2));
+  const aside = readdirSync(join(home, 'estate/aside'), { recursive: true }).length, p = await look(), dir = join(home, 'rappters/maker');
+  for (let n = 0; n < 24; n++) { used(home, `video${n}_agent.py`); build(home, p, new Date(3 + n)); }
+  expect(readdirSync(join(dir, 'agents'))).toEqual(expect.arrayContaining(['video0_agent.py', 'video23_agent.py'])); expect(readdirSync(join(dir, 'agents'))).toHaveLength(MOST_TOOLS);
+  expect(readdirSync(join(home, 'estate/aside'), { recursive: true })).toHaveLength(aside); expect(JSON.parse(readFileSync(join(home, 'estate/log.json'), 'utf8'))).toHaveLength(2);
+  undo(home); expect(readFileSync(join(dir, 'agents/video50_agent.py'), 'utf8')).toBe(agent('V50', 'video'));
 });

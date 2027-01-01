@@ -3,13 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { create, get, readAnswer, withdraw } from '../needs/index.js';
-import { call, unreachable } from './client.js';
-import { checkpoint, install, log, restore } from './fold.js';
-import { canFold, freshHoldings, holdings, inventory, key, listDigest, materialOwner, memoryCard, memoryRequest, reference, release, route, stat, verify, type Inventory, type Item } from './holdings.js';
+import { call, ownProgram, unreachable } from './client.js';
+import { checkpoint, install, leaveOut, log, restore } from './fold.js';
+import { canFold, freshHoldings, holdings, inventory, key, KeyHeld, listDigest, materialOwner, memoryCard, memoryRequest, reference, release, route, stat, verify, type Inventory, type Item } from './holdings.js';
 import { openBenches, type Bench } from './benches.js';
 import { brainAgents } from './holding-files.js';
 import { holds } from './pack-types.js';
-import { cap, comparison, decideOwners, discoverRepos, isBundleOf, permissions, sameRepo } from './repos.js';
+import { cap, comparison, decideOwners, discoverRepos, hash, isBundleOf, permissions, sameRepo } from './repos.js';
 import { config, peers, save, type LocalPeer, type Peer } from './peers.js';
 import { isTending, store } from './rest-store.js';
 import { folding, inTurn, type Kind } from './turns.js';
@@ -20,6 +20,8 @@ export const memoryReply = z.object({ ticket: z.string().uuid(), choice: z.numbe
 const state = z.object({
   paired: z.string(), remote: inventory, missing: z.string().array(), versions: z.string().array().default([]),
   details: z.string().array().default([]),
+  /** Refused, because they hold a key: the SHA-256 of each. */
+  held: z.string().array().default([]),
   status: z.enum(['waiting for an answer', 'used in place', 'not now', 'off', 'approved', 'absorbed', 'restored', 'fold failed']),
   card: z.string().optional(), selected: z.string().array(), checkpoint: z.string().optional(),
   memory: memoryRequest.optional(),
@@ -141,13 +143,22 @@ function classify(local: Item[], peer: Peer, remote: Inventory) {
   return { available, summaries, missing, versions, details };
 }
 
+/** The versions that are not offered or fetched again, unless the owner names them. */
+function notAgain(home: string, more: string[] = []) {
+  const path = join(home, 'absorb', 'decisions.json');
+  const all = new Set([...stat(path)?.isFile() ? z.string().array().parse(JSON.parse(readFileSync(path, 'utf8'))) : [], ...more]);
+  if (more.length) save(path, JSON.stringify([...all]));
+  return all;
+}
+const heldLines = (items: Item[], held: string[]) => items.filter(i => held.includes(i.sha256)).map(i => `${key(i)}: holds a key, use there only`);
+
 async function compare(home: string, peer: Peer, remote: Inventory, only?: string[]) {
   const prior = scanned(home, peer);
   const auto = mode(home);
   if (isTending(home)) {
     const { missing, versions, details } = classify(holdings(home).items, peer, remote);
     if (auto === 'ask') store(home, `listed-${peer.id}.json`, { paired: peer.paired_at, missing });
-    return { paired: peer.paired_at, remote, missing, versions, details, selected: [], status: 'off' as const };
+    return { paired: peer.paired_at, remote, missing, versions, details, held: prior?.held ?? [], selected: [], status: 'off' as const };
   }
   await discoverRepos(home, false);
   const local = (await freshHoldings(home)).items;
@@ -160,6 +171,8 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
   for (const i of available) {
     if (!allowed(i) && materialOwner(i)) details.push(`${key(i)}: ${materialOwner(i)}, use there only`);
   }
+  const held = (prior?.held ?? []).filter(h => available.some(i => i.sha256 === h));
+  details.push(...heldLines(available, held));
   // Heartbeats refresh the pack view, not the selection on an approval card.
   const material = (v: Inventory) => listDigest(v.items.filter(i => !i.bench));
   const same = prior && (prior.remote.digest === remote.digest || material(prior.remote) === material(remote));
@@ -169,12 +182,11 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     // The other member's answer may have come in meanwhile, or a pull started on it: go on from what is there now.
     return record(home, peer, { ...(scanned(home, peer) ?? prior), remote, missing, versions, details });
   }
-  const decisions = join(home, 'absorb', 'decisions.json');
-  const deferred = new Set(stat(decisions)?.isFile() ? z.string().array().parse(JSON.parse(readFileSync(decisions, 'utf8'))) : []);
+  const deferred = notAgain(home);
   const answer = prior?.card && prior.status === 'waiting for an answer' ? await readAnswer(prior.card, home) : undefined;
   if (answer && answer.choice !== 1 && prior) {
     for (const h of prior.selected) deferred.add(h);
-    save(decisions, JSON.stringify([...deferred]));
+    notAgain(home, prior.selected);
   }
   const pendingElsewhere = new Set(peers(home).filter(p => p.id !== peer.id).flatMap(p => {
     const other = scanned(home, p);
@@ -193,7 +205,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     return only !== undefined || missing.includes(id) || i.kind === 'workspace-doc' || i.large || group.length > 1;
   });
   const selected = candidates.map(i => i.sha256);
-  const s: Scan = { paired: peer.paired_at, remote, missing, versions, details, selected, status: 'absorbed' };
+  const s: Scan = { paired: peer.paired_at, remote, missing, versions, details, held, selected, status: 'absorbed' };
   if (same && !only && (prior.status === 'restored' || prior.status === 'fold failed')) {
     return record(home, peer, { ...s, status: prior.status });
   }
@@ -240,8 +252,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
       if (i.kind !== 'memory-store' && i.description === 'too large') lines.push(`Large: ${i.name}, use there only`);
     }
     // A change on the other machine asks again. What the owner took back is theirs to decide then, not the pack's.
-    const back = takenBack(home);
-    for (const i of candidates) if (back.has(key(i))) lines.push(`Taken back before: ${i.name}`);
+    lines.push(...backLines(home, candidates));
     if (candidates.some(i => i.kind === 'brainstem-agent') && !brainAgents(home)) lines.push('Keep under absorb/held/ until Brainstem is installed.');
     if (candidates.some(i => i.kind === 'workspace-doc')) lines.push('Keep workspace copies beside yours.');
     if (snapshot) lines.push(`Metadata only: ${snapshot.description}`);
@@ -294,7 +305,7 @@ async function receiveNow(home: string, peer: Peer, input: z.infer<typeof delive
   const s = scanned(home, peer);
   if (!s || s.checkpoint !== input.id) throw new Error('No approved fold');
   const local = (await freshHoldings(home)).items;
-  const items = wanted(home, peer, local);
+  let items = wanted(home, peer, local);
   const j = log(home).find(j => j.id === input.id && !j.restored);
   if (!items.length || !j || j.peer !== peer.id || j.paired !== peer.paired_at) throw new Error('No approved fold');
   // Two pulls can have been given the same batch when gathering it took longer than a check-in. The one that comes second
@@ -310,14 +321,30 @@ async function receiveNow(home: string, peer: Peer, input: z.infer<typeof delive
     const repo = (sha256: string) => j.items.find(i => i.sha256 === sha256)?.repo;
     return !!work && j.refs.some(r => r.tip === work && (!into?.repo || !repo(r.sha256) || sameRepo(repo(r.sha256)!, into.repo)));
   };
+  // One with a key in it is left out, and does not keep the good ones out with it.
+  const refused = (i: Item, payload: unknown) => { try { if (!i.repo) verify(i, payload); return false; } catch (error) { return error instanceof KeyHeld; } };
+  const held = input.payloads.length === items.length ? items.filter((i, n) => refused(i, input.payloads[n])) : [];
+  let { payloads } = input;
+  if (held.length) {
+    payloads = payloads.filter((_, n) => !held.includes(items[n]));
+    items = items.filter(i => !held.includes(i));
+    s.selected = s.selected.filter(h => !held.some(i => i.sha256 === h));
+    s.held = [...new Set([...s.held, ...held.map(i => i.sha256)])];
+    leaveOut(home, j, held);
+    notAgain(home, held.map(i => i.sha256));
+    for (const i of held) console.warn(`${i.name} of ${peer.name} holds a key, so it stays there.`);
+  }
+  const before = s.remote.items.filter(i => s.held.includes(i.sha256));
   const others = j.items.filter(i => !i.repo?.wip && !items.some(w => w.sha256 === i.sha256));
-  const fits = input.payloads.length === items.length && input.payloads.every((p, n) => is(items[n], p) && !workIn(p, items[n]));
-  if (!fits && input.payloads.length && input.payloads.every(p => workIn(p) || others.some(i => is(i, p)))) throw new Error('Already taken in');
+  const fits = payloads.length === items.length && payloads.every((p, n) => is(items[n], p) && !workIn(p, items[n]));
+  if (!fits && payloads.length && payloads.every(p => before.some(i => refused(i, p)) || workIn(p) || others.some(i => is(i, p)))) throw new Error('Already taken in');
   try {
-    await install(home, j, items, input.payloads, s.versions, local);
+    await install(home, j, items, payloads, s.versions, local);
+    if (!j.items.length) restore(home, j.id, true); // Nothing came in, so there is nothing to take back.
     const added = j.items.filter(i => items.some(r => r.sha256 === i.sha256));
     const { missing, versions, details } = classify([...local, ...added], peer, s.remote);
     const selected = s.selected.filter(h => !items.some(i => i.sha256 === h));
+    details.push(...heldLines(s.remote.items, s.held));
     const next = { ...s, selected, missing, versions, details };
     if (!selected.length) {
       delete next.checkpoint;
@@ -327,7 +354,7 @@ async function receiveNow(home: string, peer: Peer, input: z.infer<typeof delive
     }
     record(home, peer, next);
   } catch (error) {
-    restore(home, j.id);
+    restore(home, j.id, true);
     record(home, peer, {
       ...s, checkpoint: undefined, status: 'fold failed', selected: j.items.map(i => i.sha256),
       missing: [...new Set([...s.missing, ...j.items.map(key).filter(k => !s.versions.includes(k))])],
@@ -399,13 +426,31 @@ const backFile = (home: string) => join(home, 'absorb', 'taken-back.json');
 /** What the owner took back, by kind and name: another version of it is theirs to decide too. Tidy removes old checkpoints, not this. */
 function takenBack(home: string) {
   const file = backFile(home);
-  const noted = stat(file)?.isFile() ? z.string().array().parse(JSON.parse(readFileSync(file, 'utf8'))) : [];
-  return new Set([...noted, ...log(home).filter(j => j.restored).flatMap(j => j.items.map(key))]);
+  let noted: string[] = [], damaged = false;
+  try { if (stat(file)) noted = z.string().regex(/^[a-z-]+:/).array().parse(JSON.parse(readFileSync(file, 'utf8'))); }
+  catch { damaged = true; }
+  return { damaged, keys: new Set([...noted, ...log(home).filter(j => j.restored && !j.failed).flatMap(j => j.items.map(key))]) };
+}
+
+const told = new Set<string>();
+/** What a card about these says of it. Either line leaves the card to the owner (needs/stand-in.ts): while the list cannot be read, that is every card. */
+export function backLines(home: string, items: Pick<Item, 'kind' | 'name'>[]) {
+  const { damaged, keys } = takenBack(home), file = backFile(home);
+  if (!damaged) told.delete(file);
+  else if (!told.has(file)) {
+    told.add(file);
+    console.warn(`Cannot read ${file}, the list of what you took back. Until it is repaired or removed, you are asked about everything.`);
+  }
+  return [...damaged ? ['Not known whether you took this back before: absorb/taken-back.json cannot be read'] : [],
+    ...items.filter(i => keys.has(key(i))).map(i => `Taken back before: ${i.name}`)];
 }
 
 export function undo(home: string, id?: string) {
   const j = restore(home, id);
-  save(backFile(home), JSON.stringify([...takenBack(home)]));
+  const { damaged, keys } = takenBack(home);
+  // Not written over: what it still says may be all that is left of an older no.
+  if (damaged) console.warn(`Taken back, but ${backFile(home)} cannot be read, so it is not noted there. Repair or remove that file.`);
+  else save(backFile(home), JSON.stringify([...keys]));
   const peer = peers(home).find(p => p.id === j.peer && p.paired_at === j.paired);
   const s = peer && scanned(home, peer);
   if (peer && s) {
@@ -435,11 +480,23 @@ export async function exchange(local: LocalPeer, peer: Peer, only?: string[], of
 }
 
 export const requestItems = z.object({ id: z.string().uuid(), items: z.union([memoryRequest, reference]).array().max(8) });
+/** What was over the limit for one transfer, with the commits the other had then. It asks again at every check-in. */
+const tooBig = new Set<string>();
 export async function sendItems(local: LocalPeer, peer: Peer, request: z.infer<typeof requestItems>) {
   let size = 0;
   const payloads = [];
   for (const i of request.items) {
-    const payload = await release(local.home, peer, i);
+    // A repository comes alone in its request (wanted), so nothing else waits on this answer.
+    const asked = hash(JSON.stringify([local.home, peer.id, i]));
+    if (tooBig.has(asked)) return;
+    let payload;
+    try { payload = await release(local.home, peer, i); }
+    catch (error) {
+      if (i.kind !== 'repo' || !ownProgram(error) || (error as NodeJS.ErrnoException).code !== 'ENOBUFS') throw error;
+      tooBig.add(asked);
+      console.warn(`${i.name} is too big to send to ${peer.name}: what is new in it is over ${cap / 1024 ** 2} MB. It stays here until one of the two copies changes.`);
+      return;
+    }
     size += JSON.stringify(payload).length;
     if (size > 7_500_000) throw new Error('Transfer too large');
     payloads.push(payload);

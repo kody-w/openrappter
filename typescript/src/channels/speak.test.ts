@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TTSAgent } from '../agents/TTSAgent.js';
-import { appleScript, asText, play, speakAloud, speakToFile } from './speak.js';
+import { appleScript, asText, forSpeech, play, speakAloud, speakToFile } from './speak.js';
 
 // Stand-ins that write down what they were given: no sound is made, and nothing is sent.
 describe.skipIf(process.platform === 'win32')('what an answer says is said, not run', () => {
@@ -54,4 +54,10 @@ describe.skipIf(process.platform === 'win32')('what an answer says is said, not 
     writeFileSync(join(dir, 'say'), '#!/bin/sh\nexit 3\n');
     await expect(speakToFile('Hello', join(dir, 'a.aiff'), join(dir, 'a.ogg'), [])).rejects.toThrow();
   });
+});
+
+it('says no key aloud', () => {
+  const key = ['sk', 'abc12DEF34ghi56JKL78mno'].join('-'), other = ['ghp', 'a1B2c3D4e5F6'.repeat(3)].join('_'), said = forSpeech(`Your key is ${key}, token: ${other}. See test_cart.py, commit ${'a1b2c3d4'.repeat(5)}.`);
+  const code = 'Ab1'.repeat(10); expect(forSpeech(`It is **${code}**, "${code}", (${code}) and token:${code}.`)).toBe('It is a long code, "a long code", (a long code) and token:a long code.');
+  expect(said).toBe('Your key is a key, token: a key. See test cart.py, commit a long code.');
 });

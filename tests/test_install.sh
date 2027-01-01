@@ -255,6 +255,14 @@ assert_eq "$(cat "$TEMP_BIN/fresh-home-path")" "$TEMP_BIN/fresh-join" "fresh joi
 echo custom > "$TEMP_BIN/$BIN_NAME"
 create_launcher "$TEMP_BIN"
 assert_eq "$(cat "$TEMP_BIN/$BIN_NAME"@*)" custom "previous launcher stays beside the new one"
+more_names "$TEMP_BIN"; more_names "$TEMP_BIN"
+assert_eq "$(readlink "$TEMP_BIN/raptr") $(readlink "$TEMP_BIN/airaptr")" "openrappter openrappter" "raptr and airaptr are the same command"
+rm "$TEMP_BIN/raptr"; echo theirs > "$TEMP_BIN/raptr"
+more_names "$TEMP_BIN" >/dev/null 2>&1
+assert_eq "$(cat "$TEMP_BIN/raptr")" theirs "another program called raptr stays as it is"
+mkdir -p "$TEMP_BIN/elsewhere" "$TEMP_BIN/ours"; printf '#!/bin/sh\n' > "$TEMP_BIN/elsewhere/raptr"; chmod +x "$TEMP_BIN/elsewhere/raptr"
+(PATH="$TEMP_BIN/elsewhere:$PATH"; more_names "$TEMP_BIN/ours") >/dev/null 2>&1
+assert_eq "$(ls "$TEMP_BIN/ours")" airaptr "and ours does not stand before one elsewhere in the PATH"
 
 # ── UI Functions ──
 printf "\n\033[1m▸ UI functions\033[0m\n"
@@ -450,14 +458,14 @@ out="$(
 assert_eq "$(echo $out)" "first update no-onboard no-prompt again nothing-asked" "the opening follows a first install with somebody there, and no sign-in comes before it"
 
 join_plan="Install OpenRappter (git)
-openrappter lan on --remote
-openrappter gateway autostart on
-openrappter gateway start
-openrappter join
+raptr lan on --remote
+raptr gateway autostart on
+raptr gateway start
+raptr join
 Install Brainstem
-openrappter login --remote --if-needed --share-brainstem"
+raptr login --remote --if-needed --share-brainstem"
 assert_eq "$(parse_args --join --dry-run; main)" "$join_plan" "join by discovery runs remote steps in order"
-assert_eq "$(parse_args --dry-run --join 192.168.1.20:19000; main)" "${join_plan/openrappter join/openrappter join 192.168.1.20:19000}" "join passes the explicit host and port"
+assert_eq "$(parse_args --dry-run --join 192.168.1.20:19000; main)" "${join_plan/raptr join/raptr join 192.168.1.20:19000}" "join passes the explicit host and port"
 
 # A dry run must show the plan a real run follows: with a Brainstem already here, it is skipped, not installed.
 out="$(
@@ -467,7 +475,7 @@ out="$(
   parse_args --join --dry-run; main
 )"
 assert_contains "$out" "Skipping Brainstem setup; borrowing any existing sign-in read-only." "dry run skips Brainstem setup where one exists"
-assert_contains "$out" "openrappter login --remote --if-needed" "dry run borrows the existing sign-in"
+assert_contains "$out" "raptr login --remote --if-needed" "dry run borrows the existing sign-in"
 case "$out" in *"Install Brainstem"*) fail "dry run must not plan a Brainstem install where one exists" ;; *) pass "dry run plans no Brainstem install where one exists" ;; esac
 case "$out" in *"--share-brainstem"*) fail "dry run must not share a Brainstem it did not install" ;; *) pass "dry run does not share a Brainstem it did not install" ;; esac
 
@@ -904,6 +912,83 @@ living_plan() (
   OPT_JOIN=true DRY_RUN=1
   body_plan
 )
+# A home that only the desktop app has used: it may be running, and nothing of it is moved.
+app_home="$living/app"
+mkdir -p "$app_home/.openrappter/mind" "$app_home/.openrappter/controllers"
+app_plan() ( export HOME="$app_home" USERPROFILE="$app_home" PATH="$bin:$PATH"; INSTALL_DIR="$app_home/.openrappter"; OPT_JOIN=false DRY_RUN=0; body_plan 2>&1 )
+assert_contains "$(app_plan)" "your files stay" "OpenRappter goes beside the desktop app"
+# The app was there first, on a computer without Node.js: one is fetched to look with, and moves in only after the look.
+no_node() (
+  export HOME="$app_home" USERPROFILE="$app_home" PATH="/usr/bin:/bin:/usr/sbin:/sbin"; INSTALL_DIR="$app_home/.openrappter"; OPT_JOIN=false DRY_RUN="${1:-0}"
+  find_node() { return 1; }; command() { if [[ "$*" == "-v node" && ! -e "$app_home/fetched" ]]; then return 1; fi; builtin command "$@"; }
+  install_node_tarball() {
+    [[ "${no_net:-0}" == 1 ]] && return 1
+    [[ "$INSTALL_DIR" == "$app_home"* ]] && echo "fetched into the home before the look"
+    mkdir -p "$INSTALL_DIR/node/bin"; ln -s "$real_node" "$INSTALL_DIR/node/bin/node"; printf '#!/bin/sh\necho 10\n' > "$INSTALL_DIR/node/bin/npm"; chmod +x "$INSTALL_DIR/node/bin/npm"
+    export PATH="$INSTALL_DIR/node/bin:$PATH"; : > "$app_home/fetched"
+  }
+  prepare_body 2>&1 && echo "node: $(builtin command -v node)"
+)
+real_node="$(command -v node)"
+if [[ "$(uname -s)" == Darwin || "$(uname -s)" == Linux ]]; then
+said="$(no_node || true)"
+assert_contains "$said" "your files stay" "a home that the app made is looked at without a Node.js of its own"
+assert_contains "$said" "node: $app_home/.openrappter/node/bin/node" "and that Node.js is kept for the rest"
+assert_eq "$(echo "$said" | grep -c 'before the look' || true)" 0 "nothing goes into the home before the look"
+rm -rf "$app_home/fetched" "$app_home/.openrappter/node"
+assert_contains "$(no_net=1 no_node || true)" "no changes made" "without a connection it says so"
+assert_contains "$(no_node 1 || true)" "no changes made" "a dry run fetches nothing"
+assert_eq "$(ls "$app_home/.openrappter" | tr '\n' ' ')" "controllers mind " "and the home is as it was"
+fi
+(cd "$app_home/.openrappter/mind" && exec sleep 20) & app_job=$!
+assert_contains "$(app_plan)" "your files stay" "also while the app is running"
+kill "$app_job" 2>/dev/null || true
+mkdir "$app_home/.openrappter/source"; echo mine > "$app_home/.openrappter/source/file"
+assert_contains "$(app_plan || true)" "left untouched" "a folder where it would go is still left alone"
+rm -rf "$app_home/.openrappter/source"
+# The same home under another spelling (Tab adds the slash), past the plan and as far as the copy: nothing of the app's is moved.
+echo hers > "$app_home/.openrappter/mind/notes"
+for spelled in "$app_home/.openrappter/" "$app_home//.openrappter/." "./.openrappter" "$app_home/x/../.openrappter"; do
+  (
+    export HOME="$app_home" USERPROFILE="$app_home" PATH="$bin:$PATH"; unset OPENRAPPTER_HOME; cd "$app_home"; parse_args --dir "$spelled" >/dev/null
+    run_quiet_step() { if [[ "$2 $3" == "git clone" ]]; then echo "$5" > "$HOME/copy-goes-to"; exit 0; fi; }
+    install_via_git >/dev/null 2>&1
+  ) || true
+  assert_eq "$(cat "$app_home/copy-goes-to" 2>/dev/null) $(cat "$app_home/.openrappter/mind/notes") $(find "$app_home" -maxdepth 1 -name '*.kept-*')" "$app_home/.openrappter/source hers " "$spelled is the app's own home, and stays"
+  rm -f "$app_home/copy-goes-to"
+done
+# All the way: the program lies in source/, and the home that raptr is told stays the one it shares with the app. The same when that variable names another home.
+for elsewhere in "" "$app_home/another"; do
+  (
+    export HOME="$app_home" USERPROFILE="$app_home" SHELL=/bin/bash PATH="$bin:$PATH"; unset OPENRAPPTER_HOME; if [[ -n "$elsewhere" ]]; then export OPENRAPPTER_HOME="$elsewhere"; fi
+    parse_args --dir "$HOME/.openrappter" >/dev/null
+    run_quiet_step() { if [[ "$2 $3" == "git clone" ]]; then mkdir -p "$5/typescript"; echo '{}' > "$5/typescript/package.json"; fi; }
+    npm() { :; }; get_python_cmd() { :; }; fix_npm_prefix_if_needed() { :; }
+    install_via_git >/dev/null 2>&1; save_github_token_to_env made-up a-test >/dev/null 2>&1
+  ) || true
+  assert_contains "$(grep '^default_home=' "$app_home/.local/bin/openrappter")|" "default_home=$app_home/.openrappter|" "raptr is told the shared home, not the copy in it"
+  assert_eq "$(ls -d "$app_home/.openrappter/.env" "$app_home/.openrappter/source/.env" "$app_home"/.openrappter.kept-* 2>/dev/null)" "$app_home/.openrappter/.env" "the sign-in lies there too, and nothing was moved aside"
+  rm -rf "$app_home/.openrappter/source" "$app_home/.openrappter/.env" "$app_home/.local"
+done
+assert_eq "$( (parse_args --dir "") >/dev/null 2>&1; echo $?)" 2 "an empty --dir is an error, not the folder one stands in"
+# The first try broke off after the copy came: it can be repeated while the app is open. What runs from the copy itself is still in the way.
+git init -q "$app_home/.openrappter/source"
+git -C "$app_home/.openrappter/source" -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m first
+git -C "$app_home/.openrappter/source" update-ref refs/remotes/origin/main HEAD
+(cd "$app_home/.openrappter/mind" && exec sleep 20) & app_job=$!
+assert_contains "$(app_plan)" "ours-and-clean" "a first try that broke off can be repeated while the app is open"
+(cd "$app_home/.openrappter/source" && exec sleep 20) & own_job=$!
+assert_contains "$(app_plan || true)" "Existing body left untouched" "but not under something that runs from it"
+kill "$app_job" "$own_job" 2>/dev/null || true
+# An old copy without its history, and somebody's project that only has folders with such names, are no such home.
+rm -rf "$app_home/.openrappter/source"; mkdir -p "$app_home/.openrappter/typescript"; echo '{}' > "$app_home/.openrappter/typescript/package.json"
+(cd "$app_home/.openrappter/mind" && exec sleep 20) & app_job=$!
+assert_contains "$(app_plan || true)" "left untouched" "an old copy that is in use is not taken for the app's home"
+kill "$app_job" 2>/dev/null || true
+mkdir -p "$app_home/shop/controllers"; echo mine > "$app_home/shop/controllers/file"
+shop_plan() ( export HOME="$app_home/nobody" USERPROFILE="$app_home/nobody" PATH="$bin:$PATH"; INSTALL_DIR="$app_home/shop"; OPT_JOIN=false DRY_RUN=0; mkdir -p "$HOME"; body_plan 2>&1 )
+assert_contains "$(shop_plan || true)" "left untouched" "a project with a folder called controllers is left alone"
+rm -rf "$app_home"
 assert_contains "$(living_plan)" "ours-and-clean" "a clean tracked checkout is reusable"
 if [[ "$(uname -s)" == Darwin ]]; then
   touch "$living/args"

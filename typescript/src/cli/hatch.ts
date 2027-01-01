@@ -111,7 +111,7 @@ export async function atFence(root: string, known: Pick<Peer, 'id' | 'host'>[]) 
       const latest = current && db?.prepare(`SELECT state, invites.expires, pending FROM invites
         JOIN messages USING(channel,role,id) WHERE channel=?
         ORDER BY created DESC LIMIT 1`).get(channel) as { state: string; expires: number; pending: number } | undefined;
-      let invite = stored && !db ? 'invitation unreadable, run openrappter doctor' : 'not invited';
+      let invite = stored && !db ? 'invitation unreadable, run raptr doctor' : 'not invited';
       if (latest) {
         if (['approved', 'declined', 'visit'].includes(latest.state)) invite = latest.state;
         else if (latest.expires <= Date.now() / 1000) invite = 'expired';
@@ -159,7 +159,7 @@ export async function runHatch(action: string, args: string[] = []) {
   const python = interpreter(brainstem, action === 'up');
   if (action === 'install') {
     const bytes = verifiedAgent(join(bundle, 'hatch_agent.py'));
-    if (!existsSync(kernel)) throw new Error('Install the global Brainstem first.');
+    if (!existsSync(join(kernel, 'brainstem.py'))) throw new Error('Install the global Brainstem first.');
     mkdirSync(dirname(agent), { recursive: true });
     if (!existsSync(agent)) writeFileSync(agent, bytes, { flag: 'wx', mode: 0o600 });
     else if (lstatSync(agent).isFile() && previous.has(createHash('sha256').update(readFileSync(agent)).digest('hex'))) {
@@ -180,7 +180,7 @@ export async function runHatch(action: string, args: string[] = []) {
     action = 'init';
     args = [bonjourName()];
   } else {
-    if (!existsSync(agent) || !existsSync(join(root, 'identity/name'))) throw new Error('Run openrappter hatch install first.');
+    if (!existsSync(agent) || !existsSync(join(root, 'identity/name'))) throw new Error('Run raptr hatch install first.');
     verifiedAgent(agent);
   }
   if (action === 'up') return service(root, [process.execPath, join(bundle, 'serve.mjs'), home(), python, agent]);
@@ -204,13 +204,14 @@ export async function runHatch(action: string, args: string[] = []) {
 
 export function registerHatchCommand(program: Command) {
   const hatch = program.command('hatch').description('Pair and exchange text with nearby Brainstems');
-  for (const action of ['install', 'up', 'down', 'status', 'invite']) {
-    hatch.command(action).action(() => runHatch(action));
+  for (const [action, what] of Object.entries({ install: 'Set it up on this computer', up: 'Start it, now and at every login', down: 'Stop it; messages and pairings stay',
+    status: 'Whether it runs, and with whom it is paired', invite: 'Write an invitation file for another computer' })) {
+    hatch.command(action).description(what).action(() => runHatch(action));
   }
-  hatch.command('pair <file>').action((file: string) => runHatch('pair', [file]));
-  hatch.command('send <peer> <text>').action((peer: string, text: string) => runHatch('send', [peer, text]));
-  hatch.command('history <peer>').action((peer: string) => runHatch('history', [peer]));
-  hatch.command('invite-to-pack <peer>').action((peer: string) => runHatch('invite-to-pack', [peer]));
+  hatch.command('pair <file>').description('Accept an invitation file').action((file: string) => runHatch('pair', [file]));
+  hatch.command('send <peer> <text>').description('Send a message').action((peer: string, text: string) => runHatch('send', [peer, text]));
+  hatch.command('history <peer>').description('The messages with one of them').action((peer: string) => runHatch('history', [peer]));
+  hatch.command('invite-to-pack <peer>').description('Ask one that is paired here to join your computers').action((peer: string) => runHatch('invite-to-pack', [peer]));
   hatch.command('approval <id> <title> <context> <expires>', { hidden: true })
     .action(async (id: string, title: string, ctx: string, expires: string) => {
       if (!await get(id)) await create(title, ['Join', 'Not now'], { id, class: 'invite', ctx, source: 'hatch', expires: Number(expires) });

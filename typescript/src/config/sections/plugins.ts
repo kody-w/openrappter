@@ -1,5 +1,5 @@
 /**
- * Plugins configuration schema
+ * Nothing reads this any more: the plugin system was never connected and is gone. It stays so that a config with it loads.
  */
 
 import { z } from 'zod';

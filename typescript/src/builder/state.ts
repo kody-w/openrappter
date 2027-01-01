@@ -5,6 +5,10 @@ import { z } from 'zod';
 import { finding, findingId, kinds, type Finding } from '../findings/index.js';
 import { config, save } from '../lan/peers.js';
 
+/** An app's name as a folder, and as somebody types it: the same in sdk/openrappter.py and sdk/openrappter.mjs. */
+export const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+export const defaultAppModel = 'claude-opus-5.6';
+
 const argv = z.string().min(1).array().min(1).refine(a => a.some(s => s.includes('{prompt}')), 'needs a {prompt} argument');
 export const settings = z.object({
   /** off: nothing by itself. pr: opens pull requests. merge: also merges its own by the merge rule. */
@@ -18,12 +22,19 @@ export const settings = z.object({
   /** Whose faults it works on by itself: those seen here, or also what paired members say is wrong with them. The second
    * lets another member start work here without a card, so it is the owner's to turn on. */
   faults: z.enum(['here', 'pack']).default('here'),
-  /** When no fault is open: also take a step of growth that lies on main (growth.ts). It never merges one by itself. */
+  /** When no fault is open, and after every third fault: also take a step of growth that lies on main (growth.ts). It never merges one by itself. */
   grow: z.boolean().default(false),
   /** More paths it may merge by itself: a file, or a folder ending in "/". The owner's word, given once. */
   mergePaths: z.string().min(2).array().default([]),
   /** With `merge`: also what ran on a live member at exactly the commit to merge, in the places such a run tries. The owner's word. */
   mergeProven: z.boolean().default(false),
+  /** The owner's other apps it may improve (apps.ts), each named by the owner. `appTurns`: also by itself, when nothing of its own waits. */
+  apps: z.object({ name: z.string().refine(name => !!slug(name)), folder: z.string().min(1) }).array().default([]),
+  appTurns: z.boolean().default(false),
+  /** Given to the assistants on their command line: the writer's and the reader's. An app is due again when it changes. */
+  appModel: z.string().regex(/^[\w][\w.:/-]{0,99}$/).default(defaultAppModel),
+  /** Which one works on apps, where both are installed. Without a word the first writes and the other reads. */
+  appAssistant: z.enum(['claude', 'copilot']).optional(),
   /** GitHub accounts whose objection to its own pull request starts the repair. Nobody at first: the owner names them. */
   readers: z.string().regex(/^[A-Za-z\d](?:[A-Za-z\d-]{0,38})$/).array().default([]),
   /** Checks that must have run and passed before it merges by itself. One that is missing or skipped is not a pass. */
@@ -79,6 +90,20 @@ const attempt = z.object({
 export type Attempt = z.infer<typeof attempt>;
 /** What became of each pull request: did it go in as the builder first offered it? `unclear` counts neither way. */
 const scored = z.object({ id: z.string(), pr: z.int(), at: z.number(), asMade: z.enum(['yes', 'no', 'unclear']), why: z.string().default('') });
+/** What the last turn on an app of the owner's came to. What waits to be taken is not here: the app's own repository says that. */
+const appMemory = z.object({
+  at: z.number(), model: z.string(),
+  /** The version it began from, or the one it made. */
+  start: z.string(),
+  outcome: z.enum(['check', 'kept', 'refused', 'nothing', 'stopped']), why: z.string().default(''),
+  /** In a row, for the same model and version. */
+  refusals: z.int().default(0),
+  /** The faults of the app that were there, and those that what waits puts right. */
+  faults: z.string().array().default([]), answered: z.string().array().default([]),
+  patch: z.string().optional(),
+  take: z.object({ from: z.string(), to: z.string(), branch: z.string(), at: z.number(), installed: z.boolean() }).optional(),
+});
+export type AppMemory = z.infer<typeof appMemory>;
 const state = z.object({
   score: scored.array().default([]),
   runs: z.number().array().default([]), followed: z.number().default(0), started: z.number().default(0),
@@ -89,6 +114,7 @@ const state = z.object({
   /** When it last looked. */
   mainLooked: z.number().optional(),
   attempts: z.record(z.string(), attempt).default({}),
+  apps: z.record(z.string(), appMemory).default({}),
 });
 export type State = z.infer<typeof state>;
 /** From the second time on: once can be a moment without the network. */
@@ -165,10 +191,22 @@ export function next<T extends Pick<Job, 'id' | 'kind' | 'subject' | 'count' | '
   }).sort((a, b) => b.count - a.count || a.first - b.first)[0];
 }
 
+/** Whether the day's unasked runs are used up: fixes, repairs, growth and apps count together. */
+export const spent = (set: Settings, s: State, now = Date.now()) => s.runs.filter(at => now - at < day).length >= set.perDay;
+
+/** How many faults it works on before a step of growth has its turn, also while more faults are open. */
+export const mendsPerStep = 3;
+/** Whether growth has its turn. Something is always broken somewhere: with every fault first, no step was ever built. What never began does not count. */
+export function growthsTurn(s: State) {
+  const tried = Object.entries(s.attempts).filter(([, a]) => a.outcome !== 'stopped');
+  const last = Math.max(0, ...tried.filter(([id, a]) => isStep(id, a)).map(([, a]) => a.at));
+  return tried.filter(([id, a]) => !isStep(id, a) && a.at > last).length >= mendsPerStep;
+}
+
 /** Whether an unasked run may start now. A step of growth waits for somebody to merge it, and must not hold up the mending: it is not counted. */
 export function mayStart(set: Settings, s: State, now = Date.now(), repair = false): string | undefined {
   if (set.mode === 'off') return 'the builder is off';
-  if (s.runs.filter(at => now - at < day).length >= set.perDay) return `${set.perDay} builds in the last day`;
+  if (spent(set, s, now)) return `${set.perDay} builds in the last day`;
   if (!repair && openPulls(s).filter(([id, a]) => !isStep(id, a)).length >= set.maxOpen) return `${set.maxOpen} pull requests of its own still open`;
 }
 

@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BasicAgent } from './BasicAgent.js';
+import { atTerminal } from '../providers/claude-code.js';
+import { asksHere } from '../security/ask-first.js';
 import { choices } from '../lan/choices.js';
 import { agentPython, PythonAgent, pythonContext, setAside, takeInPython } from './python.js';
 
@@ -66,6 +68,13 @@ describe('agent.py files', () => {
     expect([...agents.keys()]).toEqual(['Shell']);
   });
 
+  it('says nothing when these agents were handed on with the file already in them', async () => {
+    put('double_agent.py', agent('Double', 'return "2"')); await takeInPython(agents);
+    const more = new Map(agents); await takeInPython(more);
+    expect(await more.get('Double')!.execute({})).toBe('2'); expect(console.warn).not.toHaveBeenCalled(); expect([...setAside.values()].join()).not.toContain('Double');
+    put('double_agent.py', agent('Double', 'return "3"')); await takeInPython(more); expect(await more.get('Double')!.execute({})).toBe('3'); // Edited while it is open.
+  });
+
   it('never runs other bytes than those that were looked at', async () => {
     put('x_agent.py', agent('X', 'return "old"'));
     await takeInPython(agents);
@@ -106,7 +115,7 @@ describe('agent.py files', () => {
     put('later_agent.py', agent('Later', 'async def go():\n    return "awaited"\nreturn go()'));
     await takeInPython(agents);
     expect(JSON.parse(await ask('Loud'))).toEqual({ status: 'ok', 'é': [1] });
-    await expect(ask('Bad')).rejects.toThrow('ValueError: no such thing');
+    await expect(ask('Bad')).rejects.toThrow('no such thing');
     expect(await ask('Later')).toBe('awaited');
   });
 
@@ -119,6 +128,42 @@ describe('agent.py files', () => {
     await new Promise(done => setTimeout(done, 3500));
     expect(existsSync(mark)).toBe(false);
   }, 20_000);
+
+  it('waits for a memory file that somebody has open for a moment, and says so when it stays shut', async () => {
+    put('busy_agent.py', agent('Busy', `real, tries = os.replace, []
+def shut(*a):
+    tries.append(1)
+    if len(tries) <= kwargs["times"]: raise PermissionError("busy")
+    return real(*a)
+os.replace = shut
+try: AzureFileStorageManager().write_json({"a": kwargs["times"]})
+except PermissionError: pass
+finally: os.replace = real
+return json.dumps([AzureFileStorageManager().read_json(), len(tries)])`, 'import json, os\nfrom utils.azure_file_storage import AzureFileStorageManager'));
+    await takeInPython(agents);
+    expect(JSON.parse(await ask('Busy', { times: 3 }))).toEqual([{ a: 3 }, 4]);
+    expect(JSON.parse(await ask('Busy', { times: 99 }))).toEqual([{ a: 3 }, 21]);
+  });
+
+  it('looks again when Windows spells a path otherwise for a moment, and refuses what leads out at every look', async () => {
+    put('spelt_agent.py', agent('Spelt', `real, looks = os.path.realpath, []
+def odd(path, *a, **k):
+    looks.append(1)
+    is_file = str(path).endswith("memory.json")
+    return ("\\\\\\\\?\\\\" if is_file and len(looks) <= kwargs["odd"] else "") + real(path, *a, **k)
+s = AzureFileStorageManager()
+os.path.realpath = odd
+try: s.write_json({"a": 1}); out = s.read_json()
+except ValueError as e: out = str(e)
+finally: os.path.realpath = real
+try: s.read_file("../../outside.txt"); away = "read"
+except ValueError as e: away = str(e)
+return json.dumps([out, away])`, 'import json, os\nfrom utils.azure_file_storage import AzureFileStorageManager'));
+    await takeInPython(agents);
+    const no = 'That path leaves the storage folder';
+    expect(JSON.parse(await ask('Spelt', { odd: 2 }))).toEqual([{ a: 1 }, no]);
+    expect(JSON.parse(await ask('Spelt', { odd: 999 }))).toEqual([no, no]);
+  });
 
   it('keeps memory between runs, tells it before an answer, and keeps two people apart', async () => {
     put('note_agent.py', agent('Note', `s = AzureFileStorageManager()
@@ -249,6 +294,24 @@ return json.dumps(s.update_json(lambda d: {**d, kwargs["who"]: 1}))`, 'import js
     await new Promise(done => setTimeout(done, 2500));
     expect(existsSync(mark)).toBe(false);
   }, 25_000);
+
+  it.skipIf(process.platform === 'win32')('keeps its answer when it stops a child it forked', async () => {
+    put('fork_agent.py', agent('Fork', 'child = os.fork()\nif child == 0:\n    time.sleep(20)\n    os._exit(0)\ntime.sleep(0.2)\nos.kill(child, signal.SIGTERM)\nos.waitpid(child, 0)\nreturn "one answer"', 'import os, signal, time'));
+    await takeInPython(agents); expect(await ask('Fork')).toBe('one answer');
+  });
+
+  it('is stopped by the person at the terminal, with what it started, and only they are told the folder', async () => {
+    const mark = join(home, 'mark'), began = join(home, 'began'), tidy = join(home, 'tidy'), stop = new AbortController();
+    put('slow_agent.py', agent('Slow', `try: subprocess.Popen([sys.executable, "-c", "import time; open(" + repr(${JSON.stringify(began)}) + ", 'w').close(); time.sleep(3); open(" + repr(${JSON.stringify(mark)}) + ", 'w').close()"]).wait()\nfinally: open(${JSON.stringify(tidy)}, "w").close()\nreturn ""`, 'import subprocess, sys'));
+    put('where_agent.py', agent('Where', 'return json.dumps([os.environ.get("OPENRAPPTER_FOLDER"), os.environ.get("OPENRAPPTER_THINKER")])', 'import json, os'));
+    await takeInPython(agents); const from = Date.now(), here = { ask: async () => false, signal: stop.signal };
+    const said = asksHere.run(here, () => ask('Slow')).catch((error: Error) => error.message); await vi.waitFor(() => expect(existsSync(began)).toBe(true), { timeout: 15_000, interval: 50 }); stop.abort();
+    expect(await said).toContain('the person stopped it'); put('new_agent.py', agent('New', 'return "read"')); await asksHere.run(here, () => takeInPython(agents)); expect(await ask('New')).toBe('read'); // Esc while one is read makes none seem broken.
+    expect(await asksHere.run(here, () => ask('Where')).catch((error: Error) => error.message)).toContain('the person stopped it');
+    vi.stubEnv('OPENRAPPTER_FOLDER', '/left/behind'); vi.stubEnv('OPENRAPPTER_THINKER', 'm');
+    try { expect(JSON.parse(await ask('Where'))).toEqual([null, null]); expect(JSON.parse(await atTerminal.run(true, () => ask('Where')))).toEqual([process.cwd(), 'm']); } finally { vi.unstubAllEnvs(); }
+    await new Promise(done => setTimeout(done, Math.max(0, 4500 - (Date.now() - from)))); expect(existsSync(mark)).toBe(false); if (process.platform !== 'win32') expect(existsSync(tidy)).toBe(true);
+  }, 30_000);
 
   it.skipIf(process.platform === 'win32')('uses the Python that was named, and says so when there is none', async () => {
     const fake = join(home, 'python');

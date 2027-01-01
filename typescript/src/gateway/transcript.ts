@@ -1,6 +1,6 @@
 /**
  * Every chat is kept as the file a Brainstem exports (brainstem.json): what was asked, what ran, and the answer. So it can be
- * backed up, opened in a Brainstem, or run again on any of the two (`openrappter rerun`).
+ * backed up, opened in a Brainstem, or run again on any of the two (`raptr rerun`).
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
@@ -34,7 +34,7 @@ function inOrder(messages: ChatMessage[]) {
   return all.filter(m => m.role !== 'assistant' || !putAside(m.content));
 }
 export function asTranscript(id: string, said: ChatMessage[]): Transcript {
-  const messages = inOrder(said);
+  const messages = inOrder(said.filter(m => !m.elsewhere));
   const turns = messages.flatMap(({ role, content, agentLogs, model, timestamp }): Transcript['turns'] => role === 'user' ? [{ role, content, timestamp }]
     : role === 'assistant' ? [{ role, content, agent_logs: agentLogs || null, model: model ?? null, session_id: id, timestamp }] : []);
   return { exported_at: new Date().toISOString(), session_id: id, brainstem_version: `openrappter ${VERSION}`,

@@ -1,0 +1,11 @@
+[
+ {
+  "ask": {
+   "action": "first_look"
+  },
+  "expect": {
+   "ok": false,
+   "state": "needs_yes"
+  }
+ }
+]

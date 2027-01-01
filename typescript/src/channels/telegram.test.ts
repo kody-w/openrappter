@@ -90,3 +90,30 @@ it('stays disconnected when that was asked for while it connected or listened', 
   await new Promise(go => { setTimeout(go, 20); });
   expect(heard).toEqual([]); expect((bot as unknown as { offset: number }).offset).toBe(0);
 });
+
+it('sends plain text only where the formatting was refused, and says when a part went out', async () => {
+  await make(['7']);
+  const texts: string[] = [], answers = (...each: (Response | Error)[]) => vi.stubGlobal('fetch', vi.fn(async (url: string, init: { body?: string }) => {
+    if (!String(url).endsWith('sendMessage')) return new Response('{"ok":true,"result":[]}');
+    texts.push(JSON.parse(init.body!).text);
+    const next = each.shift()!;
+    if (next instanceof Error) throw next;
+    return next;
+  }));
+  const good = () => new Response('{"ok":true,"result":{}}'), gone = () => Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } });
+  answers(new Response('cannot parse entities', { status: 400 }), good());
+  await bot.send('7', { channel: 'telegram', content: 'one. two' });
+  expect(texts).toEqual(['one\\. two', 'one. two']);
+  texts.length = 0; answers(gone());
+  await expect(bot.send('7', { channel: 'telegram', content: 'one' })).rejects.toMatchObject({ cause: { code: 'ENOTFOUND' } });
+  expect(texts).toHaveLength(1);
+  answers(good(), gone());
+  const part = await bot.send('7', { channel: 'telegram', content: 'word '.repeat(1500) }).catch((e: Error) => e) as Error;
+  expect(part.message).toContain('Only a part was sent'); expect(part.cause).toBeUndefined();
+});
+
+it('who writes in the name of a group is that group, not one person in all of them', async () => {
+  await make(['-5', '-6']); const from: string[] = []; bot.onMessage(async m => { from.push(m.sender); });
+  for (const id of [-5, -6]) await bot.handleWebhookUpdate({ message: { message_id: 1, date: 1, text: 'hi', chat: { id, type: 'supergroup' }, from: { id: 1087968824, first_name: 'Group' }, sender_chat: { id, type: 'supergroup' } } });
+  expect(from).toEqual(['-5', '-6']);
+});

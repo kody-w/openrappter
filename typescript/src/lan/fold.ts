@@ -23,6 +23,8 @@ const journal = z.object({
   brainRoot: z.string().optional(),
   weld: z.object({ 'welded-from': z.string().array(), by: z.string(), digest: z.string() }).optional(),
   previous: z.string().optional(), lockHash: z.string().optional(), restored: z.number().optional(),
+  /** Put back because installing it failed. Nobody said no to it. */
+  failed: z.boolean().optional(),
 });
 type Journal = z.infer<typeof journal>;
 
@@ -46,6 +48,12 @@ function write(home: string, j: Journal) {
   invalidate(home);
 }
 
+/** These were refused: the rest of the fold goes on without them. */
+export function leaveOut(home: string, j: Journal, items: Item[]) {
+  j.items = j.items.filter(i => !items.some(o => o.sha256 === i.sha256));
+  write(home, j);
+}
+
 function checkParents(home: string, path: string) {
   let prefix = '';
   for (const part of path.split('/').slice(0, -1)) {
@@ -64,11 +72,11 @@ function contents(home: string, path: string) {
   return readFileSync(file);
 }
 
-export function restore(home: string, id?: string) {
+export function restore(home: string, id?: string, failed = false) {
   const j = log(home).find(j => !j.restored && (!id || j.id === id));
   if (!j) throw new Error('No matching active checkpoint');
   if (j.brainRoot && j.brainRoot !== hash(brainAgents(home) ?? '')) throw new Error('Brainstem directory changed since fold');
-  if (j.refs.some(r => !refExists(home, r))) throw new Error('Repository ref changed since fold');
+  if (!refExists(home, ...j.refs)) throw new Error('Repository ref changed since fold');
   for (const f of j.files) {
     const data = contents(home, f.path);
     if (data && hash(data) !== f.hash) throw new Error(`Changed since fold: ${f.path}`);
@@ -94,6 +102,7 @@ export function restore(home: string, id?: string) {
   }
   clearVersions(home, j.items);
   j.restored = Date.now();
+  if (failed) j.failed = true;
   write(home, j);
   return j;
 }

@@ -69,6 +69,12 @@ def _top(directory: str) -> str:
         at = os.path.dirname(at)
 
 
+def as_place(word: str, windows: bool = os.name == 'nt') -> str:
+    """An address, as in `https://…` or `git@host:…`, is no place on Windows, where no name has a colon or a question mark. Elsewhere it
+    can be the name of a folder."""
+    return re.sub(r'[:?]', '_', word) if windows and re.match(r'[\w+.-]{2,}://|[^/\\:]{2,}:', word) else word
+
+
 def _local(url: str, directory: str) -> bool:
     if re.match(r'^(file:|[./~\\]|[a-z]:[\\/])', url, re.I):
         return True
@@ -97,7 +103,7 @@ def git_place(command: str, cwd: Optional[str] = None) -> Optional[str]:
         for word in given + (['.'] if here else []):
             if _filled(word):
                 return f'the shell would fill in where git {sub} writes'
-            at = _at(directory, word)
+            at = _at(directory, as_place(word))
             if in_git_folder(at):
                 return f"git {sub} would write inside a repository's own .git folder"
             if is_protected_file(at) or (sub == 'init' and holds_protected(at)):

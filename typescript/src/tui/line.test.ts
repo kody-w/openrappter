@@ -160,7 +160,7 @@ it('is not held up by what was pasted, and a changed paste names no file either'
 
 it('keeps the names somebody typed beside a pasted address, and is not held up by much empty space', () => {
   const start = () => { const line = new Line(); return { line, paste: (text: string) => { line.key('', { name: 'paste-start' }); line.key(text, {}); line.key('', { name: 'paste-end' }); } }; };
-  const one = start(); one.line.insert('look at @a.txt and write to '); one.paste('bob@x.org '); one.line.key('', { name: 'backspace' }); expect(one.line.written).toContain('@a.txt');
-  const two = start(); two.line.insert('look at '); two.paste('bob@x.org'); two.line.key('', { name: 'w', ctrl: true }); two.line.insert('@a.txt '); expect(two.line.written).toContain('@a.txt');
+  const one = start(); one.line.insert('look at @a.txt and write to '); one.paste('bob@home '); one.line.key('', { name: 'backspace' }); expect(one.line.written).toContain('@a.txt');
+  const two = start(); two.line.insert('look at '); two.paste('bob@home'); two.line.key('', { name: 'w', ctrl: true }); two.line.insert('@a.txt '); expect(two.line.written).toContain('@a.txt');
   const empty = start(), from = Date.now(); empty.paste(`a${' \n'.repeat(100_000)}b`); empty.line.take(); empty.line.key(undefined, { name: 'up' }); expect(Date.now() - from).toBeLessThan(1000);
 });

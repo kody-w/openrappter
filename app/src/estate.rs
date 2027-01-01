@@ -236,8 +236,11 @@ fn print_of_token(t: &str) -> String {
 /// Whether the creature's own Brainstem has a saved sign-in.
 pub fn own_signed_in(home: &Path) -> bool { [own_folder(home), crate::own_brainstem::folder(home)].iter().any(|d| access_of(d).is_some()) }
 
-/// Write `{"access_token": ...}` into the own Brainstem's folder, private to its owner, whole or not at all.
-pub(crate) fn write_access(own: &Path, token: &str) -> Result<(), String> {
+/// Write `{"access_token": ...}` into the own Brainstem's folder.
+pub(crate) fn write_access(own: &Path, token: &str) -> Result<(), String> { write_sign_in(own, &json!({"access_token": token})) }
+
+/// The one place that writes a sign-in into a Brainstem's folder: private to its owner, whole or not at all.
+pub(crate) fn write_sign_in(own: &Path, body: &Value) -> Result<(), String> {
     // Its own name for each write: two at once would take each other's file away, and the good sign-in would stay unwritten.
     static NTH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = own.join(format!(".copilot_token.{}.{}.tmp", std::process::id(), NTH.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
@@ -248,7 +251,7 @@ pub(crate) fn write_access(own: &Path, token: &str) -> Result<(), String> {
         o.write(true).create_new(true);
         #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; o.mode(0o600); }
         let mut f = o.open(&tmp).map_err(|e| e.to_string())?;
-        f.write_all(json!({"access_token": token}).to_string().as_bytes()).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
+        f.write_all(body.to_string().as_bytes()).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
     }
     // Windows lets nobody take the place of a file while another program reads it. That takes a moment only.
     let mut left = if cfg!(windows) { 50 } else { 0 };

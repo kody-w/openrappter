@@ -122,9 +122,11 @@ pub fn run_known(cmd: &mut Command, limit: Duration, known: impl FnOnce(u32)) ->
 /// Answer on a connection, and then end it for whoever asked. Closing it is not enough: a program that was started in the very moment the connection came in
 /// can hold it too (macOS opens a connection and keeps it from others in two steps), and the one who asked would wait for the end as long as that program runs.
 pub fn and_hang_up(s: std::net::TcpStream, answer: impl FnOnce(std::net::TcpStream)) {
-    let end = s.try_clone();
+    struct End(Option<std::net::TcpStream>);
+    // Also when the answer breaks off half-way.
+    impl Drop for End { fn drop(&mut self) { if let Some(e) = &self.0 { let _ = e.shutdown(std::net::Shutdown::Write); } } }
+    let _end = End(s.try_clone().ok());
     answer(s);
-    if let Ok(e) = end { let _ = e.shutdown(std::net::Shutdown::Write); }
 }
 
 #[cfg(test)]
@@ -139,5 +141,8 @@ mod hang_up_tests {
         and_hang_up(s, |mut s| s.write_all(b"here it is").unwrap());
         asks.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut said = String::new(); asks.read_to_string(&mut said).expect("it ends"); assert_eq!(said, "here it is"); drop(held);
+        let mut asks = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap(); let (s, _) = l.accept().unwrap(); let held = s.try_clone().unwrap();
+        assert!(std::thread::spawn(move || and_hang_up(s, |_| panic!("on purpose"))).join().is_err());
+        asks.set_read_timeout(Some(Duration::from_secs(5))).unwrap(); assert_eq!(asks.read_to_string(&mut said).expect("it ends too"), 0); drop(held);
     }
 }

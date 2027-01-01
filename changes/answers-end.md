@@ -1,3 +1,3 @@
 ### Fixed
 
-- An answer in the window could be there and still look as if it were being waited for, when another part of OpenRappter started in the same moment.
+- A program that asks the app something and reads until the connection ends no longer waits on when another part of OpenRappter started in that same moment.

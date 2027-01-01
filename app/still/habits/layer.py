@@ -23,6 +23,13 @@ def counted(say, n):
     return re.sub(r"\b1 (new )?files\b", lambda m: "1 " + (m.group(1) or "") + "file", text) if n == 1 else text
 
 
+def in_words(r):
+    """A habit as the person reads it, with nothing of how it is written down."""
+    if r["watch"] == "new_files": return f'I tell you when new files land in {r["at"]}'
+    when = f'at {int(r["at"])}:00' if r["watch"] == "hour" else f'after {r["at"]} minutes without a break'
+    return f'{when} I say "{r["say"]}"'
+
+
 def store(home):
     d = Path(home) / "habits"; d.mkdir(parents=True, exist_ok=True); return d
 
@@ -120,7 +127,7 @@ def before_ask(i):
 
 def after_reply(i):
     home, reply = i["home"], i["reply"]
-    changed, kept = None, []
+    changed, same, kept = None, "", []
     for line in reply.splitlines():
         t = line.strip()
         if changed is None and t.startswith("REFLEX "):
@@ -132,16 +139,19 @@ def after_reply(i):
             if ok and r["watch"] == "hour":
                 h = hour_of(r["at"]); ok = h is not None; r["at"] = h
             if ok:
-                rules = [x for x in load(home) if not (x["watch"] == r["watch"] and x["at"] == str(r["at"]))]
+                had = load(home)
+                if any((x["watch"], x["at"], x["say"]) == (r["watch"], str(r["at"]), r["say"]) for x in had):
+                    same = f"That habit is there already: {in_words(r)}."; continue  # Only said again: nothing new to tell.
+                rules = [x for x in had if not (x["watch"] == r["watch"] and x["at"] == str(r["at"]))]
                 if len(rules) >= MAX_RULES: changed = "That would be too many habits; none changed."
                 else:
                     rules.append({"watch": r["watch"], "at": str(r["at"]), "say": r["say"], "by": "mind"}); save(home, rules)
-                    changed = f'New habit: {r["say"]} ({r["watch"]} {r["at"]}).'
+                    changed = f"New habit: {in_words(r)}."
             else: changed = "A habit change was not allowed; none changed."
             continue
         kept.append(line)
     text = "\n".join(kept).strip()
-    return {"reply": f"{text}\n\n{changed}" if changed else text}
+    return {"reply": f"{text}\n\n{changed}" if changed else text or same}  # An answer is never left empty.
 
 def list_(i):
     home = i["home"]; p = store(home) / "log.seen.jsonl"; q = store(home) / "log.jsonl"
@@ -158,7 +168,7 @@ def set_(i):
     line = "REFLEX " + json.dumps({"watch": i.get("watch", ""), "at": i.get("at", ""), "say": i.get("say", "")})
     out = after_reply({"home": i["home"], "reply": line})["reply"]
     out = out.strip()
-    return {"ok": out.startswith("New habit"), "said": out, "habits": load(i["home"])}
+    return {"ok": out.startswith(("New habit", "That habit is there")), "said": out, "habits": load(i["home"])}
 
 
 if __name__ == "__main__":

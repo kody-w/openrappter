@@ -1213,6 +1213,7 @@ export class GatewayServer {
   private modelName: () => string = () => 'unknown';
   setModelName(name: () => string): void { this.modelName = name; }
   private agentNames() { return (this.agentList?.() ?? []).map(agent => agent.id); }
+  hasChat(id: string) { return this.sessionStore.has(id); }
   private keep(session: Pick<ChatSession, 'id' | 'messages'>) { keepTranscript(this.home(), session, id => this.sessionStore.has(id)); }
   private home() { return process.env.OPENRAPPTER_HOME || HOME_DIR; }
 

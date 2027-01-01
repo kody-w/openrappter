@@ -15,7 +15,7 @@ afterEach(() => { vi.useRealTimers(); delete scheduler.jobs; rmSync(home, { recu
 
 const teller = (tell?: string) => {
   const shown: string[][] = [], chat: string[][] = [];
-  const out = { show: async (...a: (string | undefined)[]) => { shown.push(a.map(String)); }, chat: (...a: string[]) => { chat.push(a); }, screen: () => {} };
+  const out = { show: async (...a: (string | undefined)[]) => { shown.push(a.map(String)); }, chat: (...a: string[]) => { chat.push(a); }, screen: () => {}, there: (id: string) => id !== 'deleted' };
   const make = () => new TellJobs(home, id => id === 'gone' ? undefined : { id, name: 'Morning look', tell }, out as never, () => now);
   let it = make();
   const hear = (type: CronEventType, data: object = {}, jobId = 'job_1') => it.hear({ type, jobId, timestamp: '', data });
@@ -72,6 +72,43 @@ it('knows where it was asked for, also after a restart, and never a guest\'s cha
   await jobs.update((service.listJobs()[0]).id, { name: 'window now' });
   const again = new CronService(); await cronJobs(again, file);
   expect(again.listJobs().map(j => [j.name, j.tell])).toEqual([['window now', 'reminders'], ['guest', undefined], ['terminal', undefined]]);
+});
+
+it('hears of a good run with nothing to tell, so that a new fault weeks later is told', async () => {
+  const { shown, hear } = teller(OWN.sessionId);
+  for (const type of ['job:error', 'job:error', 'job:quiet', 'job:quiet', 'job:error'] as const) await hear(type, { error: 'Cold.' });
+  expect(shown.map(s => s[2].split('\n')[0])).toEqual(['Cold.', 'Cold.', 'It works again. There is nothing to tell just now.', 'Cold.']);
+  const gone = teller('deleted'); await gone.hear('job:executed', { result: 'Here.' });
+  expect([gone.chat.length, gone.shown.length]).toEqual([0, 1]); // A deleted chat does not come back for it.
+});
+
+it.each(['0,30 8 * * *', '*/15 9-17 * * *', '*/30 9-17 * * 1-5', '0 8 * * *', '0 9-17 * * *'])('does not do %s again at each start', async schedule => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date(2027, 0, 4, 7, 50));
+  let ran = 0;
+  const start = async () => {
+    const service = new CronService();
+    await service.loadJobs([{ id: 'job_1', name: 'x', schedule, agentId: 'Assistant', message: 'x', enabled: true, createdAt: '' }]);
+    await service.start({ execute: async () => `${++ran}` }, join(home, 'cron-seen.json'));
+    return service;
+  };
+  const day = await start(); await vi.advanceTimersByTimeAsync(11 * 3_600_000); day.stop();
+  const before = ran; expect(before).toBeGreaterThan(0);
+  for (let n = 0; n < 4; n++) { const again = await start(); await vi.advanceTimersByTimeAsync(300_000); again.stop(); }
+  expect(ran).toBe(before);
+});
+
+it('does a late one later when it is stopped while that one waits', async () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date(2027, 0, 4, 7, 0));
+  let ran = 0;
+  const run = async (ms: number) => {
+    const service = new CronService();
+    await service.loadJobs([{ id: 'job_1', name: 'x', schedule: '0 8 * * *', agentId: 'Assistant', message: 'x', enabled: true, createdAt: '' }]);
+    await service.start({ execute: async () => `${++ran}` }, join(home, 'cron-seen.json'));
+    await vi.advanceTimersByTimeAsync(ms); service.stop();
+  };
+  await run(60_000); vi.setSystemTime(new Date(2027, 0, 4, 9, 0));
+  await run(75_000); expect(ran).toBe(0);
+  await run(120_000); await run(120_000); expect(ran).toBe(1);
 });
 
 it('does a job once, late, when this computer slept or was off at its time', async () => {

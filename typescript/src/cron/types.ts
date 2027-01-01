@@ -53,7 +53,7 @@ export interface CronRunLog {
   error?: string;
 }
 
-export type CronEventType = 'job:added' | 'job:updated' | 'job:removed' | 'job:executed' | 'job:error' | 'job:waiting';
+export type CronEventType = 'job:added' | 'job:updated' | 'job:removed' | 'job:executed' | 'job:error' | 'job:waiting' | /** Done, and nothing to tell. */ 'job:quiet';
 
 export interface CronEvent {
   type: CronEventType;

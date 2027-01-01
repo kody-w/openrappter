@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { putInChat, showHere } from '../gateway/later.js';
 import { readable } from '../gateway/plain.js';
@@ -13,13 +13,14 @@ import type { CronEvent, CronJob } from './types.js';
  */
 interface Told { wrong?: number; waits?: boolean; said?: string; at?: number; card?: string }
 const DAY = 86_400_000;
+export const ways = { show: showHere, chat: putInChat, screen: onScreen };
 
 export class TellJobs {
   private readonly file: string;
   private told: Record<string, Told> = {};
   private turn: Promise<unknown> = Promise.resolve();
   constructor(home: string, private readonly job: (id: string) => Pick<CronJob, 'id' | 'name' | 'tell'> | undefined,
-    private readonly out = { show: showHere, chat: putInChat, screen: onScreen }, private readonly now = Date.now) {
+    private readonly out: typeof ways & { there(chat: string): boolean }, private readonly now = Date.now) {
     this.file = join(home, 'cron-told.json');
     try { const kept: unknown = JSON.parse(readFileSync(this.file, 'utf8')); if (kept && typeof kept === 'object' && !Array.isArray(kept)) this.told = kept as Record<string, Told>; } catch { /* Nothing told yet. */ }
   }
@@ -35,6 +36,10 @@ export class TellJobs {
       // One that waits for a card has that card. One that waits for an AI says so once.
       if (!data.result?.startsWith('No AI answers')) return { next: before };
       return before.waits ? { next: before } : { title: `${name}: waits for an AI`, said: data.result, next: { ...before, waits: true } };
+    }
+    if (event.type === 'job:quiet') {
+      const next: Told = { ...before, wrong: 0, waits: false };
+      return (before.wrong ?? 0) > 1 ? { title: name, said: 'It works again. There is nothing to tell just now.', next } : { next };
     }
     if (event.type === 'job:error') {
       const wrong = (before.wrong ?? 0) + 1, next: Told = { ...before, wrong, waits: false };
@@ -54,13 +59,13 @@ export class TellJobs {
   hear(event: CronEvent): Promise<unknown> { return this.turn = this.turn.then(() => this.one(event)).catch(error => console.error(`What came of the job ${event.jobId} could not be told:`, error)); }
   private async one(event: CronEvent) {
     if (event.type === 'job:removed') { if (this.told[event.jobId]) { delete this.told[event.jobId]; this.save(); } return; }
-    if (!['job:executed', 'job:error', 'job:waiting'].includes(event.type)) return;
+    if (!['job:executed', 'job:error', 'job:waiting', 'job:quiet'].includes(event.type)) return;
     const job = this.job(event.jobId);
     if (!job?.tell) return;
     const before = this.told[job.id] ?? {}, it = this.words(event, job.name, before);
-    const keep = (next: Told) => { if (JSON.stringify(next) !== JSON.stringify(before) || !existsSync(this.file)) { this.told[job.id] = next; this.save(); } };
+    const keep = (next: Told) => { if (JSON.stringify(next) !== JSON.stringify(before) ) { this.told[job.id] = next; this.save(); } };
     if (!('said' in it)) return keep(it.next);
-    if (job.tell === OWN.sessionId) {
+    if (job.tell === OWN.sessionId || !this.out.there(job.tell)) { // A chat that was deleted does not come back for this.
       const card = `${job.id.replace(/[^A-Za-z0-9]/g, '-')}-${this.now()}`;
       await this.out.show(card, it.title, it.said, before.card);
       keep({ ...it.next, card });

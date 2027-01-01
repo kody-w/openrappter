@@ -143,6 +143,28 @@ describe('the conversation in the terminal', () => {
     expect(out).not.toContain('❯ yes'); expect(getResponseStreaming).toHaveBeenCalledTimes(1);
   }, 15_000);
 
+  it('on a call that is not ready yet the microphone waits for the work to end, and Esc takes the call back', async () => {
+    const heard = join(home, 'heard.txt'), slow = { command: process.execPath, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(heard)}, ''); setTimeout(() => console.log('{"state":"ready"}'), 300);
+      require('readline').createInterface({ input: process.stdin }).on('line', line => require('fs').appendFileSync(${JSON.stringify(heard)}, line + '|')).on('close', () => process.exit())`] }, voice = { command: process.execPath, args: ['-e', ''] };
+    const lines = () => { try { return readFileSync(heard, 'utf8'); } catch { return ''; } }; let end = () => {};
+    const getResponseStreaming = async () => { await new Promise<void>(done => { end = done; }); return answer('Done.'); };
+    await talk(async type => {
+      await type('/call\r'); await type('typed\r'); await new Promise(done => { setTimeout(done, 900); }); expect(lines()).toBe('stop|');
+      end(); await vi.waitFor(() => { expect(lines()).toBe('stop|listen|'); }, 5000); await type('abc'); await type('\x1b'); await type('\x7f\x7f\x7f');
+    }, { getResponseStreaming }, { call: { ears: slow, voice } });
+    rmSync(heard); let made: (ears: typeof slow) => void = () => {};
+    const { out } = await talk(async (type, seen) => { await type('/call\r'); expect(seen()).toContain('The call begins…'); await type('\x1b'); expect(seen()).toContain('The call is over.'); made(slow); await new Promise(done => { setTimeout(done, 300); }); }, {}, { call: { ears: new Promise(done => { made = done; }), voice } });
+    expect(existsSync(heard)).toBe(false); expect(out).not.toContain('Listening…');
+  }, 15_000);
+
+  it('in auto mode what was heard on a call allows nothing', async () => {
+    const ears = { command: process.execPath, args: ['-e', `let first = true; console.log('{"state":"ready"}'); require('readline').createInterface({ input: process.stdin }).on('line', line => { if (line === 'listen' && first) { first = false; console.log('{"said":"delete notes.txt"}'); } }).on('close', () => process.exit())`] };
+    const asked: string[] = [], askAside = vi.fn(async (messages: { content: string }[]) => { asked.push(messages.at(-1)!.content); return 'ASK it deletes'; });
+    const getResponseStreaming = async () => { void asksHere.getStore()!.ask('node tidy.js', 'It changes something.'); await new Promise(done => { setTimeout(done, 500); }); return answer('Done.'); };
+    await talk(async (type, seen) => { await type('/auto\r'); await type('/call\r'); await vi.waitFor(() => { expect(seen()).toContain('May it run this command?'); }, 5000); }, { getResponseStreaming, askAside }, { call: { ears, voice: { command: process.execPath, args: ['-e', ''] } } });
+    expect(JSON.parse(asked[0])).toMatchObject({ person: ['[said on a call]'], pasted: ['delete notes.txt'] });
+  }, 15_000);
+
   it('leaves only while the hint for it stands there', async () => {
     let end = () => {}, left = true;
     await talk(async (type, seen) => {

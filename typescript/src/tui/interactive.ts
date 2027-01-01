@@ -50,7 +50,7 @@ export interface InteractiveChatOptions {
   /** The commands of this program, so that `/status` is `raptr status`. */
   commands?: string[];
   /** What listens and what speaks on a call, in place of this Mac's own. */
-  call?: { ears: Ears; voice: Ears };
+  call?: { ears: Ears | Promise<Ears | string>; voice: Ears };
   input?: NodeJS.ReadStream;
   output?: NodeJS.WriteStream;
 }
@@ -145,10 +145,11 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   const input = opts.input ?? process.stdin, output = opts.output ?? process.stdout;
   if (!input.isTTY || !output.isTTY || process.env.TERM === 'dumb') return plainLoop(opts);
   const { assistant, emoji = '🦖', name = 'raptr', version = '' } = opts, home = opts.home ?? homeDir(), cwd = process.cwd();
-  const screen = new Screen(output), line = new Line((() => { try { return askedHere(home, cwd); } catch { return []; } })(), (text, before) => dropped(text, cwd, before)), waiting: { said: string; plain: boolean; written: string }[] = [];
+  const screen = new Screen(output), line = new Line((() => { try { return askedHere(home, cwd); } catch { return []; } })(), (text, before) => dropped(text, cwd, before)), waiting: { said: string; plain: boolean; written: string; aloud: boolean }[] = [];
   let chat = opts.chat ?? new Chat(home, cwd), voice = !!kept(home).voice, on = await branch(cwd);
   /** Somebody talks with it aloud. `toSay`: what is said of the last answer. */
-  let call: VoiceCall | undefined, toSay = '';
+  let call: VoiceCall | undefined, calling: { off?: boolean } | undefined, toSay = '';
+  const hangUp = () => { if (calling) { calling.off = true; calling = undefined; say(chalk.dim('The call is over.')); draw(); } call?.end(); };
   let busy: { stop: AbortController; from: number; doing: string; partial: string; /** Letters that came. */ came?: number; /** What it does since it last said something. */ calls?: Call[]; prints?: Prints } | undefined, held = 0, questions = 0, menu: string[] = [], chosen = 0, hidden = '', asked = '', hint = '', beside = '', away = false, turn = 0, /** What came of all it did for the last question. */ got: Call[] = [];
   /** Shift+Tab: it looks and plans, and changes nothing. */
   const plan = { on: false }, auto = { on: !!kept(home).auto }; let finding = false, todo: Step[] = [];
@@ -284,7 +285,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     else {
       const left = stillRunning().length, keys = `${left ? `${left} still running · ` : ''}${busy ? 'esc to interrupt' : '/help'}`, place = `${folderName(cwd)}${on ? ` (${on})` : ''}`;
       const rest = [[called(who()), place, keys], [called(who()), keys], [keys]].map(some => some.join(' · ')).find(some => width(mode()) + width(some) + 20 <= wide) ?? '';
-      const talks = call && !busy ? { starting: 'The call begins…', fetching: 'The Mac fetches what it needs to understand you…', listening: call.words || 'Listening…', working: 'One moment…', speaking: 'Speaking…' }[call.state] : undefined;
+      const talks = calling && !busy ? 'The call begins…' : call && !busy ? { starting: 'The call begins…', fetching: 'The Mac fetches what it needs to understand you…', listening: call.words || 'Listening…', working: 'One moment…', speaking: 'Speaking…' }[call.state] : undefined;
       lines.push(cut(talks && !hint && !command ? `  ${mint(`● ${clean(talks).split('\n').join(' ').slice(-Math.max(10, wide - 24))}`)}${chalk.dim(' · Esc hangs up')}` : hint || command ? chalk.dim(`  ${hint || 'You run this, not the AI'}`) : `  ${mint(plan.on ? `‖ ${mode()}` : `▸▸ ${mode()}`)}${chalk.dim(' (shift+tab)')}${rest ? chalk.dim(` · ${rest}`) : ''}`, wide));
     }
     if (pet) for (const [row, part] of raptor(turn, !!busy, 'raptr', mood && Date.now() < mood.until ? mood.is : undefined, petted).entries()) { const at = first + row, there = lines[at] ?? ''; lines[at] = `${there}${' '.repeat(Math.max(0, all - PET - width(there)))}${part}`; }
@@ -343,12 +344,17 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     const [command = '', ...rest] = words(typed.slice(1)), told = rest.join(' ');
     switch (command.toLowerCase()) {
       case 'call': {
-        if (call) { call.end(); return false; }
+        if (call || calling) { hangUp(); return false; }
         say(chalk.dim('Talk with it, hands-free: it listens, works, says the answer and listens again. What you say becomes words on this Mac. Hang up with Esc, or say goodbye.'));
-        const ears = opts.call?.ears ?? await earsHere(home);
-        if (typeof ears === 'string') { say(chalk.yellow(ears)); return false; }
-        assistant.setCharacter({ voice: true });
-        call = new VoiceCall(ears, { said: text => { void send(text, true, ''); }, changed: draw, over: why => { call = undefined; assistant.setCharacter({ voice }); say(chalk.dim(`The call is over.${why ? ` ${why}` : ''}`)); draw(); } }, opts.call?.voice);
+        const mine: { off?: boolean } = calling = {};
+        void Promise.resolve(opts.call?.ears ?? earsHere(home)).catch((error: Error) => clean(error.message)).then(ears => {
+          if (mine.off) return; // Hung up, or left, before it began.
+          calling = undefined;
+          if (typeof ears === 'string') { say(chalk.yellow(ears)); draw(); return; }
+          assistant.setCharacter({ voice: true });
+          call = new VoiceCall(ears, { said: text => { void send(text, true, '', true); }, changed: draw, over: why => { call = undefined; assistant.setCharacter({ voice }); say(chalk.dim(`The call is over.${why ? ` ${why}` : ''}`)); draw(); } }, opts.call?.voice);
+          if (busy) call.work(); draw();
+        });
         return false;
       }
       case '': case 'help': case '?': say(HELP); return false;
@@ -418,12 +424,14 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     }
   };
 
-  const ask = async (typed: string, written = typed, told = typed) => {
+  /** `aloud`: it was heard on a call. Anybody in the room may have said it, so it counts as what is pasted does: it shows what the work is about, and allows nothing. */
+  const ask = async (typed: string, written = typed, told = typed, aloud = false) => {
+    toSay = '';
     const calls: Call[] = [], mine = busy = { stop: new AbortController(), from: Date.now(), doing: '', partial: '', came: 0, calls, prints: new Map() as Prints }, { signal } = mine.stop;
     const asks: { over?: boolean } = {}, files: Change[] = [], planned = plan.on;
     changes = [...changes.filter(one => one.length).slice(-50), ...changes.filter(one => !one.length).slice(-5), files]; // Now, for something can still write when the answer is there.
     // Somebody else may have written what was pasted.
-    const own = line.typedIn(typed); pasted.push(...own.pasted); wishes.push(own.typed); held = 0; questions++; got = []; todo = []; asked ||= typed;
+    const own = aloud ? { typed: '[said on a call]', pasted: [typed] } : line.typedIn(typed); pasted.push(...own.pasted); wishes.push(own.typed); held = 0; questions++; got = []; todo = []; asked ||= typed;
     const { text, read } = withFiles(told, cwd, written), code = { in: false };
     const { pictures, seen, not: left } = await picturesIn(written, cwd, signal), not = left.filter(({ path }) => !read.includes(path)); // Named as a picture, and a text all the same.
     for (const { path, why } of not) say(chalk.yellow(`  ${clean(near(path))} does not go along: ${clean(why)}.`));
@@ -504,14 +512,15 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
 
   let working = false;
   /** `plain`: these are words for the AI, whatever they begin with. */
-  const send = async (typed: string, plain = false, written = typed) => {
-    if (working) { waiting.push({ said: typed, plain, written }); draw(); return; }
-    working = true; toSay = ''; call?.work();
-    for (let now: typeof waiting[number] | undefined = { said: typed, plain, written }; now; now = waiting.shift()) {
+  const send = async (typed: string, plain = false, written = typed, aloud = false) => {
+    if (working) { waiting.push({ said: typed, plain, written, aloud }); draw(); return; }
+    working = true;
+    for (let now: typeof waiting[number] | undefined = { said: typed, plain, written, aloud }; now; now = waiting.shift()) {
+      call?.work();
       const next = now.said;
       hint = ''; const lines = clean(next).split('\n'); say(`\n${mint('❯')} ${chalk.bold(cut(lines.slice(0, 10).join('\n'), 4000))}${lines.length > 10 ? chalk.dim(`\n  … ${lines.length - 10} more lines`) : ''}`);
       try {
-        if (now.plain || !isCommand(next)) await ask(next, now.written);
+        if (now.plain || !isCommand(next)) await ask(next, now.written, next, now.aloud);
         else if (next[0] === '/') { if (await slash(next)) { leave(); return; } }
         else {
           const quiet = next[1] === '!', command = next.slice(quiet ? 2 : 1).trim();
@@ -574,7 +583,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (!into && key.ctrl && key.name === 'r') { finding = !finding; chosen = 0; hint = ''; draw(); return; }
     if (!into && finding && (key.name === 'escape' || (key.ctrl && key.name === 'c') || (key.name === 'return' && !menu.length))) { finding = false; draw(); return; }
     if (into && key.name !== 'paste-end') { line.key(typed, key); return; } // Letter by letter it comes in, and is drawn when all of it is there.
-    if (!into && call && !busy && !line.value && (key.name === 'escape' || (key.ctrl && key.name === 'c'))) { hint = ''; call.end(); return; }
+    if (!into && (call || calling) && !busy && ((key.name === 'escape' && !menu.length) || (key.ctrl && key.name === 'c' && !line.value))) { hint = ''; hangUp(); return; }
     const again = hint === LEAVE; // Only while it stands there.
     hint = '';
     if (menu.length && !into && !key.ctrl && !key.meta) {
@@ -611,6 +620,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     if (opts.first) void send(opts.first);
     await left;
   } finally {
+    if (calling) calling.off = true; // It may still be made ready.
     call?.end();
     clearInterval(clock); clearTimeout(alone); input.off('keypress', heard); output.off('resize', draw); Object.assign(console, { log, warn, error: err });
     process.off('exit', giveBack); process.off('SIGTERM', killed); process.off('SIGHUP', killed);

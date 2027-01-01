@@ -53,7 +53,7 @@ private func tell(_ what: [String: String]) {
             // Finished: it is quiet, and the words for the last sound are there. They come after the voice, so a sound without any is
             // waited for. In a loud room it never is quiet, and then only the words count.
             let quiet = rappterOverQuiet(), all = still + 0.15 < quiet
-            if (quiet > 1.1 && still > (all ? 0.5 : 2)) || still > 3.5 { on = false; rappterOverDone(); tell(["said": words]) }
+            if (quiet > 1.1 && still > (all ? 1.5 : 2.2)) || still > 4 { on = false; rappterOverDone(); tell(["said": words]) }
         }
     }
 }

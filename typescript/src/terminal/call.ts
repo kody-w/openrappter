@@ -84,7 +84,7 @@ export class VoiceCall {
   private heard(it: Record<string, unknown>) {
     if (it.state === 'denied') { this.end('The Mac does not let this terminal use the microphone. Allow it in System Settings, Privacy & Security, Microphone.'); return; }
     if (it.state === 'no microphone') { this.end('No microphone was found.'); return; }
-    if (it.state === 'ready') { this.listen(); return; }
+    if (it.state === 'ready') { if (this.state === 'starting') this.listen(); return; } // Not when it works already.
     if (it.state === 'fetching' && this.state === 'listening') { this.state = 'fetching'; this.on.changed(); return; }
     if (it.state === 'listening' && this.state === 'fetching') { this.state = 'listening'; this.on.changed(); return; }
     const text = it.said ?? it.words;

@@ -26,7 +26,7 @@ import { askedHere, Chat, kept, setAuto, setClicks, setModel, setVoice } from '.
 import { asClaude, atTerminal, CLAUDE_MODELS, claudeModel } from '../providers/claude-code.js';
 import { placeOf as placeOfRar, rardex } from '../rars/index.js';
 import { isCommand, Line, type Key } from './line.js';
-import { BESIDE, type Mood, change, isChange, lasted, letters, listed, mint, printing, theEnd, type Prints, notRun, raptor, saidNo, something, tally, thousands, whole as allOf, type Call } from './look.js';
+import { BESIDE, PET, PET_ROWS, type Mood, change, isChange, lasted, letters, listed, mint, printing, theEnd, type Prints, notRun, raptor, saidNo, something, tally, thousands, whole as allOf, type Call } from './look.js';
 import { markdownRows, whole as ready } from './markdown.js';
 import { askForNotes, branch, filesLike, folderName, notes, short, withFiles } from '../terminal/place.js';
 import { clean, cut, Screen, width, wrap } from './screen.js';
@@ -161,8 +161,8 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   /** A press on the raptr pets it. Whatever else is done with the mouse is meant for the terminal, which has it back until the next key. */
   const pressedAt = (what: string) => {
     const [, button, x, y, end] = /^<(\d+);(\d+);(\d+)([Mm])$/.exec(what) ?? []; if (end !== 'M') return;
-    if (Number(button) || petAt === undefined || Number(x) < screen.wide - 14) { mouse(false); return; }
-    spot = row => { const line = Number(y) - row + cursorAt; if (line >= petAt! - 1 && line < petAt! + 5) feels('petted'); else mouse(false); };
+    if (Number(button) || petAt === undefined || Number(x) < screen.wide - PET) { mouse(false); return; }
+    spot = row => { const line = Number(y) - row + cursorAt; if (line >= petAt! - 1 && line < petAt! + PET_ROWS) feels('petted'); else mouse(false); };
     output.write('\x1b[6n'); // Where the cursor stands: from there on the lines are counted.
   };
 
@@ -280,7 +280,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       const rest = [[called(who()), place, keys], [called(who()), keys], [keys]].map(some => some.join(' · ')).find(some => width(mode()) + width(some) + 20 <= wide) ?? '';
       lines.push(cut(hint || command ? chalk.dim(`  ${hint || 'You run this, not the AI'}`) : `  ${mint(plan.on ? `‖ ${mode()}` : `▸▸ ${mode()}`)}${chalk.dim(' (shift+tab)')}${rest ? chalk.dim(` · ${rest}`) : ''}`, wide));
     }
-    if (pet) for (const [row, part] of raptor(turn, !!busy, 'raptr', mood && Date.now() < mood.until ? mood.is : undefined, petted).entries()) { const at = first + row, there = lines[at] ?? ''; lines[at] = `${there}${' '.repeat(Math.max(0, all - 14 - width(there)))}${part}`; }
+    if (pet) for (const [row, part] of raptor(turn, !!busy, 'raptr', mood && Date.now() < mood.until ? mood.is : undefined, petted).entries()) { const at = first + row, there = lines[at] ?? ''; lines[at] = `${there}${' '.repeat(Math.max(0, all - PET - width(there)))}${part}`; }
     const gone = Math.max(0, lines.length - (screen.high - 1)); cursorAt = Math.max(0, top + at[0] - gone); petAt = pet ? first - gone : undefined;
     screen.show({ lines: lines.slice(-(screen.high - 1)), at: [cursorAt, at[1] + 2] });
   };

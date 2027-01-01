@@ -370,7 +370,7 @@ export const portHeld = (port: number) => new Promise<boolean>(resolve => {
 function gatewayProcesses(): number[] {
   if (process.platform === 'win32') return [];
   try {
-    const out = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', timeout: 5000 });
+    const out = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', timeout: 5000, maxBuffer: 2 ** 26 });
     return out.split('\n').filter(line => line.includes(' --daemon') && line.includes('dist/index.js'))
       .map(line => Number(line.trim().split(/\s+/)[0])).filter(pid => pid !== process.pid);
   } catch { return []; }

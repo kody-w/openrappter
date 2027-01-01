@@ -24,7 +24,7 @@ import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js'
 import { duringTask } from '../lan/activity.js';
 import { toldOf, wished } from '../estate/wished.js';
 import { asTheySaid } from '../gateway/app-words.js';
-import { writing } from './owner-name.js';
+import { withEarlier, writing } from './owner-name.js';
 import { elsewhere } from '../gateway/elsewhere.js';
 import { failed, lived } from '../lan/life.js';
 import { homeDir } from '../lan/peers.js';
@@ -339,6 +339,7 @@ const now = learn.getLoadedAgents();
 
     let free = 3; // Getting a tool out is no step of the work, but nobody opens for ever.
     const circles = this.circling();
+    const earlier: string[] = []; // What it wrote before it used a tool: who waits for the whole answer has not seen that.
     let hands = offering.getStore() ?? [];
     while (rounds < maxRounds) {
       rounds++;
@@ -377,6 +378,7 @@ const now = learn.getLoadedAgents();
           content: response.content ?? '',
           tool_calls: response.tool_calls,
         });
+        earlier.push(response.content ?? '');
 
         // Execute each tool call
         for (const tc of response.tool_calls) {
@@ -400,10 +402,11 @@ const now = learn.getLoadedAgents();
         history = this.keep(key, history, truncateHistory(history, 40));
       }
 
-      if (onDelta) onDelta(content);
+      const all = withEarlier(earlier, content);
+      if (onDelta) onDelta(all);
 
       return {
-        content,
+        content: all,
         agentLogs: this.logs(), model: this.answeredBy.get(this.agentLogs)?.model,
       };
     }

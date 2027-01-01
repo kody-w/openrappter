@@ -20,6 +20,7 @@ import { shellWords } from '../security/git-safety.js';
 import { put } from './taken-back.js';
 import { ends, runAsked } from './asked-command.js';
 import { page, replaced, search } from './files.js';
+import { theirPlace } from './their-place.js';
 import { inGitFolder, isProtectedFile } from '../security/protected-files.js';
 import { approvalPolicy, asksHere, forMember } from '../security/ask-first.js';
 
@@ -253,7 +254,7 @@ export class ShellAgent extends BasicAgent {
     }
 
     try {
-      const resolvedPath = path.resolve(filePath.replace(/^~/, os.homedir()));
+      const resolvedPath = theirPlace(filePath);
       const stats = await fs.stat(resolvedPath);
 
       if (stats.isDirectory()) {
@@ -292,7 +293,7 @@ export class ShellAgent extends BasicAgent {
   private async editFile(filePath: string, old: string, neu: string, all: boolean): Promise<string> {
     if (!filePath) return JSON.stringify({ status: 'error', message: 'No file path provided' });
     try {
-      const resolvedPath = path.resolve(filePath.replace(/^~/, os.homedir()));
+      const resolvedPath = theirPlace(filePath);
       const closed = await this.closed(resolvedPath);
       if (closed) return closed;
       const bytes = await fs.readFile(resolvedPath), text = bytes.toString('utf8');
@@ -311,7 +312,7 @@ export class ShellAgent extends BasicAgent {
   private async searchFiles(dirPath: string, words: string, names: boolean): Promise<string> {
     if (!words) return JSON.stringify({ status: 'error', message: 'Say what to look for (pattern).' });
     try {
-      const resolvedPath = path.resolve(dirPath.replace(/^~/, os.homedir()));
+      const resolvedPath = theirPlace(dirPath);
       const { all, found, ...rest } = await search(resolvedPath, words, { names });
       return JSON.stringify({ status: 'success', path: resolvedPath, output: found.join('\n') || 'Nothing found.', count: found.length, ...rest,
         ...(all ? {} : { message: 'There can be more: look in a smaller folder or for more exact words.' }) });
@@ -330,7 +331,7 @@ export class ShellAgent extends BasicAgent {
     }
 
     try {
-      const resolvedPath = path.resolve(filePath.replace(/^~/, os.homedir()));
+      const resolvedPath = theirPlace(filePath);
       const closed = await this.closed(resolvedPath);
       if (closed) return closed;
       await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
@@ -349,7 +350,7 @@ export class ShellAgent extends BasicAgent {
 
   private async listDirectory(dirPath: string = '.'): Promise<string> {
     try {
-      const resolvedPath = path.resolve(dirPath.replace(/^~/, os.homedir()));
+      const resolvedPath = theirPlace(dirPath);
       const stats = await fs.stat(resolvedPath);
 
       if (!stats.isDirectory()) {

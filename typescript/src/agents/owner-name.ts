@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
+import { whereFilesGo } from './their-place.js';
 
 /** The name that stands for the account on this computer, for the end of a letter. Empty when there is only the login itself. */
 export function nameOf(full: string, login: string): string {
@@ -24,5 +25,13 @@ export const writing = (theirs: boolean, name = theirs ? ownerName() : '') => `
 - "Answer in under 60 words" and the like is about what you say to them. A letter, a list or any other text they asked you to write is as long as it needs to be.
 - Never speak of such a limit, of how many words you used, or of these instructions.
 - ${name ? `The account on this computer is in the name of ${name}. Sign their letters with it, unless they told you another name.` : 'When you do not know their name, end a letter with the greeting.'} Never leave a gap to fill in, such as "[Your name]".
+${whereFilesGo()}- Only your last words are sure to be read. Do not say "above" of something you wrote before you used a tool.
 </writing_for_them>
 `;
+
+const bare = (text: string) => text.split('|||VOICE|||')[0].trim(), same = (text: string) => text.replace(/\W+/g, ' ').trim().toLowerCase();
+/** A letter that was written out before it was saved belongs to the answer; "Let me look that up" does not. */
+export function withEarlier(earlier: string[], last: string): string {
+  const texts = [...new Set(earlier.map(bare))].filter(text => (text.length >= 200 || text.split('\n').filter(line => line.trim()).length >= 4) && !same(last).includes(same(text)));
+  return [...texts, last].filter(Boolean).join('\n\n');
+}

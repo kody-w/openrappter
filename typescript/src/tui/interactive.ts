@@ -463,6 +463,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       draw();
     };
     try {
+      process.env.OPENRAPPTER_THINKER = assistant.getModel(); // For helpers an agent starts.
       const answer = await atTerminal.run(true, () => changing.run(files, () => planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal, prints: command => { const id = Symbol(), one = { command, text: '' }; mine.prints.set(id, one); return { add: text => { one.text = theEnd(one.text + text, 4000); }, end: () => { mine.prints.delete(id); } }; } }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear, pictures))))));
       signal.throwIfAborted();
       if (!whole.trim()) whole = answer.content;

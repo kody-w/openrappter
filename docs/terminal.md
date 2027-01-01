@@ -54,7 +54,9 @@ The one beside your line is a raptr. Several of them, in more than one window or
 
 ## For scripts and other AIs
 
-`raptr -p "…"` prints the answer and nothing else, and ends with 1 when there was none. `--json` gives one line of JSON with `answer`, `steps`, `model` and `chat`; go on with that one by `-r <chat>`. `-m <model>` chooses who answers. What is piped in is read to its end; a program that keeps the pipe open without using it should start raptr with `< /dev/null`.
+**Helpers** look into several questions at the same time: put `organs/helpers/helpers_agent.py` into `~/.openrappter/agents/` and say "use helpers, one for each folder". Each is a `raptr -p --look` of its own, at most eight, four at once, and 100 seconds for all of them. Take the file out, and raptr is as it was.
+
+`raptr -p "…"` prints the answer and nothing else, and ends with 1 when there was none. `--json` gives one line of JSON with `answer`, `steps`, `model` and `chat`; go on with that one by `-r <chat>`. `-m <model>` chooses who answers. With `--look` it may read, search and open web pages, and cannot change anything; no conversation stays behind. What is piped in is read to its end; a program that keeps the pipe open without using it should start raptr with `< /dev/null`.
 
 ## What it does not do by itself
 

@@ -874,6 +874,7 @@ program
   .option('-t, --task <task>', 'Run a single task')
   .option('-p, --print', 'Do one task with all its tools and print only the answer; takes what is piped in')
   .option('--json', 'With -p: the answer as JSON, with the steps')
+  .option('--look', 'With -p: it may read and search, and can change nothing')
   .option('-m, --model <model>', 'Which model answers')
   .option('-c, --continue', 'Go on with the last conversation of this folder')
   .option('-r, --resume <id>', 'Go on with this conversation')
@@ -940,6 +941,7 @@ program
     if (options.task) stay();
 
     if (options.model) { process.env.OPENRAPPTER_MODEL = asClaude(options.model) ?? options.model; modelNamed = true; }
+    if (options.look && !options.print) throw new Error('--look goes with -p: raptr -p --look "…"');
     if (options.print || options.continue || options.resume) {
       const { Chat } = await import('./terminal/chats.js');
       const before = options.continue || options.resume ? Chat.open(HOME_DIR, process.cwd(), options.resume) : undefined;
@@ -951,7 +953,7 @@ program
       if (!given.trim() && !said) throw new Error('Say what to do: raptr -p "…"');
       stay();
       const { assistant, agents } = await thinker(true, false, true);
-      if (!await printAnswer({ assistant, agents, task: said, given, chat: before ?? new Chat(HOME_DIR, process.cwd()), json: options.json })) process.exitCode = 1;
+      if (!await printAnswer({ assistant, agents, task: said, given, chat: before ?? new Chat(HOME_DIR, process.cwd()), json: options.json, look: options.look })) process.exitCode = 1;
       process.stdout.write('', () => process.exit()); // Not before a slow reader has it all.
       return;
     }

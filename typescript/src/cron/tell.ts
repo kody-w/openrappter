@@ -11,7 +11,7 @@ import type { CronEvent, CronJob } from './types.js';
  * who asked there. Only a job that was asked for in such a chat is told (`tell`): one of a guest's chat would carry what is the owner's out of the house.
  * One that goes wrong each morning isn't told each morning: the first time, the second with what happens now, then each seventh, and when it works again.
  */
-interface Told { wrong?: number; waits?: boolean; said?: string; at?: number; card?: string }
+interface Told { wrong?: number; waits?: boolean; said?: string; at?: number; card?: string; /** The last fault that was told, and when. */ fault?: string; faultAt?: number }
 const DAY = 86_400_000;
 export const ways = { show: showHere, chat: putInChat, screen: onScreen };
 
@@ -45,6 +45,9 @@ export class TellJobs {
       const wrong = (before.wrong ?? 0) + 1, next: Told = { ...before, wrong, waits: false };
       if (wrong > 2 && wrong % 7) return { next };
       const why = data.error?.trim() || 'It did not say why.';
+      // One that comes and goes is not told each time it comes.
+      if (wrong === 1 && before.fault === why.slice(0, 300) && now - (before.faultAt ?? 0) < DAY / 2) return { next };
+      Object.assign(next, { fault: why.slice(0, 300), faultAt: now });
       return { title: `${name}: that did not work`, next, said: wrong === 1 ? why : `${why}\n\nIt has not worked ${wrong} times in a row. I try it again each time it is due, and tell you when it works again.` };
     }
     const result = readable(data.result ?? '').split('|||VOICE|||')[0].trim() || 'Done.', said = createHash('sha256').update(result).digest('hex');

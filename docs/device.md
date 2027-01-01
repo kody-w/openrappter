@@ -92,7 +92,8 @@ A job must not stop because an account has nothing left. So OpenRappter does eac
 4. **It waits.** It counts as waiting, not as failed; it stays switched on, and is done once an AI answers (looked for every
    five minutes). Several missed times are made up for once. What an AI had begun and could not finish is not begun again by itself.
 
-**You hear what came of it where you asked for it:** on the screen when you asked in the window, in the chat when you asked there.
+**You hear what came of it where you asked for it:** on the screen when you asked in the window, in the chat when you asked there
+(on the screen too once that chat is deleted).
 A job that goes wrong each morning is not told each morning: the first time, the second, then every seventh, and when it works
 again. A job asked for in somebody else's chat, such as Telegram, tells nobody there, as it runs as a job of this computer.
 

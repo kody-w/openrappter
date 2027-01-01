@@ -76,7 +76,9 @@ it('knows where it was asked for, also after a restart, and never a guest\'s cha
 
 it('hears of a good run with nothing to tell, so that a new fault weeks later is told', async () => {
   const { shown, hear } = teller(OWN.sessionId);
-  for (const type of ['job:error', 'job:error', 'job:quiet', 'job:quiet', 'job:error'] as const) await hear(type, { error: 'Cold.' });
+  for (const type of ['job:error', 'job:error', 'job:quiet', 'job:quiet'] as const) await hear(type, { error: 'Cold.' });
+  now += 14 * 86_400_000; await hear('job:error', { error: 'Cold.' });
+  for (let n = 0; n < 12; n++) { now += 300_000; await hear(n % 2 ? 'job:error' : 'job:quiet', { error: 'Cold.' }); } // It comes and goes: told once.
   expect(shown.map(s => s[2].split('\n')[0])).toEqual(['Cold.', 'Cold.', 'It works again. There is nothing to tell just now.', 'Cold.']);
   const gone = teller('deleted'); await gone.hear('job:executed', { result: 'Here.' });
   expect([gone.chat.length, gone.shown.length]).toEqual([0, 1]); // A deleted chat does not come back for it.

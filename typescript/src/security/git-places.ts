@@ -38,7 +38,9 @@ export function gitOnlyTells(command: string): boolean {
 export function gitEnv(command = '', env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const at = Number(env.GIT_CONFIG_COUNT) || 0;
   // A folder that only looks like a repository can carry any settings; and "status" starts whatever fsmonitor names.
-  const wins = [['safe.bareRepository', 'explicit'], ['core.fsmonitor', 'false'], ['diff.submodule', 'short']];
+  const wins = [['safe.bareRepository', 'explicit'], ['core.fsmonitor', 'false'], ['diff.submodule', 'short'],
+    // Into a repository inside this one git goes only when told to: what it would read there is hard to know before.
+    ['submodule.recurse', 'false'], ['fetch.recurseSubmodules', 'false'], ['push.recurseSubmodules', 'no']];
   // Even "status" may start a hook. A command that only reads has no use for one.
   if (reads.has(parts(shellWords(command)?.slice(1) ?? [], '').sub)) wins.push(['core.hooksPath', os.devNull]);
   return { ...env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: String(at + wins.length),
@@ -62,16 +64,16 @@ const HARMLESS = new RegExp(`^(?:${[
   'extensions\\.(?:worktreeconfig|objectformat|refstorage|relativeworktrees|noop|preciousobjects|partialclone)',
   'remote\\.(?:.*\\.)?(?:url|pushurl|fetch|push|mirror|prune|prunetags|tagopt|skipdefaultupdate|skipfetchall|promisor|partialclonefilter|followremotehead|gh-resolved|pushdefault)',
   'url\\..*\\.(?:insteadof|pushinsteadof)', 'branch\\..*', 'submodule\\.(?:active|recurse|fetchjobs|.*\\.(?:url|active|ignore|branch|fetchrecursesubmodules))',
-  'user\\..*', 'author\\..*', 'committer\\..*', 'credential\\.(?:.*\\.)?(?:username|usehttppath)', 'http\\.(?:.*\\.)?(?:postbuffer|proxy|sslverify|sslcainfo|extraheader|version|lowspeedlimit|lowspeedtime|useragent|maxrequests|followredirects)', 'lfs\\.(?:repositoryformatversion|.*\\.(?:access|locksverify))',
+  'user\\..*', 'author\\..*', 'committer\\..*', 'credential\\.(?:.*\\.)?(?:username|usehttppath)', 'http\\.(?:.*\\.)?(?:postbuffer|proxy|sslverify|sslcainfo|extraheader|version|lowspeedlimit|lowspeedtime|useragent|maxrequests|followredirects)', 'lfs\\.(?:repositoryformatversion|locksverify|.*\\.(?:access|locksverify))',
   'filter\\..*\\.required', 'diff\\.(?:algorithm|renames|renamelimit|context|interhunkcontext|mnemonicprefix|noprefix|colormoved|colormovedws|tool|ignoresubmodules|wserrorhighlight|suppressblankempty|.*\\.(?:binary|xfuncname|funcname|wordregex|cachetextconv))',
   'merge\\.(?:conflictstyle|ff|log|renames|renamelimit|stat|autostash|tool|.*\\.name)', 'commit\\.(?:gpgsign|cleanup|status|template|verbose)', 'tag\\.(?:gpgsign|sort|forcesignannotated)', 'gpg\\.format',
-  'log\\..*', 'status\\..*', 'color\\..*', 'column\\..*', 'advice\\..*', 'push\\..*', 'pull\\..*', 'fetch\\..*', 'rebase\\.(?:autosquash|autostash|stat|updaterefs)', 'rerere\\..*', 'init\\.defaultbranch',
-  'pack\\..*', 'index\\..*', 'feature\\..*', 'gc\\.(?:auto|autodetach|autopacklimit|pruneexpire|worktreepruneexpire|reflogexpire|reflogexpireunreachable)', 'maintenance\\.(?:auto|strategy)', 'receive\\.denycurrentbranch', 'blame\\..*', 'gitflow\\..*', 'github\\..*', 'gui\\..*', 'i18n\\..*', 'lfs\\.url', 'checkout\\..*', 'stash\\..*', '(?:transfer|fetch|receive)\\.fsckobjects', 'notes\\..*', 'mergetool\\.(?:keepbackup|prompt)',
+  'log\\.(?!diffmerges$).*', 'status\\..*', 'color\\..*', 'column\\..*', 'advice\\..*', 'push\\..*', 'pull\\..*', 'fetch\\..*', 'rebase\\.(?:autosquash|autostash|stat|updaterefs)', 'rerere\\..*', 'init\\.defaultbranch',
+  'pack\\..*', 'index\\..*', 'feature\\..*', 'gc\\.(?:auto|autodetach|autopacklimit|pruneexpire|worktreepruneexpire|reflogexpire|reflogexpireunreachable)', 'maintenance\\.(?:auto|strategy)', 'receive\\.denycurrentbranch', 'blame\\..*', 'gitflow\\..*', 'github\\..*', 'gui\\..*', 'i18n\\..*', 'lfs\\.url', 'checkout\\..*', 'stash\\..*', '(?:transfer|fetch|receive)\\.fsckobjects', 'notes\\..*', 'mergetool\\.(?:.*\\.)?(?:keepbackup|prompt)',
   'include\\.path', 'includeif\\..*\\.path', 'pager\\..*', 'alias\\..*',
 ].join('|')})$`, 's');
 // An alias is an unknown subcommand, which asks by itself, and a pager starts only at a screen. These go online with what is theirs, and count only then.
 const FAR = /^(?:core\.(?:sshcommand|askpass|gitproxy)|credential\.(?:.*\.)?helper|remote\..*\.(?:uploadpack|receivepack|vcs)|ssh\.variant)$/s;
-const WRITING = /^(?:core\.hookspath|core\.editor|sequence\.editor|merge\..*\.driver)$/s;
+const WRITING = /^(?:core\.hookspath|core\.editor|sequence\.editor)$/s;
 const PROGRAMS_OF_THEIRS = /^(?:git-lfs (?:clean|smudge(?: --skip)?) (?:-- )?%f|git-lfs filter-process(?: --skip)?|"?git-crypt"? (?:clean|smudge|diff))$/;
 const harmless = (key: string, value: string) => /^[\w-]+::/.test(value) || key.includes('::') ? false : HARMLESS.test(key) || /^(?:filter|diff)\./.test(key) && (!value || PROGRAMS_OF_THEIRS.test(value))
   || key.startsWith('merge.') && value === 'true' || /^submodule\..*\.update$/s.test(key) && !value.startsWith('!');
@@ -97,7 +99,9 @@ function starts(own: Settings, sub: string, fine: (key: string, value: string) =
   // A repository that lacks objects fetches them whenever one is looked at.
   const far = !stays.has(sub) || own.some(([key]) => /\.(?:promisor|partialclone|partialclonefilter)$/.test(key));
   const bad = own.find(([key, value]) => !(harmless(key, value) || FAR.test(key) && (!far || !value) || WRITING.test(key) && reads.has(sub)
-    || key === 'diff.submodule' && /^(?:short|log)$/.test(value) || fine(key, value)));
+    || key === 'diff.submodule' && /^(?:short|log)$/.test(value) || fine(key, value))
+    // A worktree is made and cleared by a second git, which stands somewhere else and can see more.
+    || sub === 'worktree' && key.startsWith('includeif.'));
   return bad && `this repository's own settings can start a program (${bad.join(': ').replace(/\s+/g, ' ').slice(0, 160)})`;
 }
 /** Every folder below that holds a `name`, or is a folder with a file of that name. A link is not followed, as git does not. */
@@ -105,7 +109,8 @@ async function holding(root: string, name: string): Promise<string[]> {
   const found: string[] = [], open = [root];
   while (open.length) await Promise.all(open.splice(0, 64).map(async at => {
     for (const entry of await readdir(at, { withFileTypes: true }).catch(() => [])) {
-      if (entry.name === name) found.push(at); else if (entry.isDirectory()) open.push(path.join(at, entry.name));
+      // A disk that does not tell .GIT from .git opens both.
+      if (entry.name.toLowerCase() === name && (name === '.git' || !entry.isDirectory())) found.push(at); else if (entry.isDirectory()) open.push(path.join(at, entry.name));
     }
   }));
   return found;
@@ -126,6 +131,9 @@ export async function bringsPrograms(dir: string, sub = 'commit'): Promise<strin
   };
   try {
     const why = await one(top(dir)); if (why) return why;
+    if (sub === 'worktree') for (const line of (await ask('-C', root, 'worktree', 'list', '--porcelain')).split('\n')) {
+      const at = line.startsWith('worktree ') ? line.slice(9) : ''; if (at && existsSync(path.join(at, '.git'))) { const said = await one(at); if (said) return said; }
+    }
     // A repository inside this one has settings of its own, and git looks into it on the way. Those of a submodule may lie there without its folder.
     const kept = path.resolve(root, (await ask('-C', root, 'rev-parse', '--git-common-dir')).replace(/\n$/, ''), 'modules');
     for (const at of await holding(kept, 'config')) { const said = starts(await settings(`--git-dir=${at}`), sub, key => key === 'core.worktree'); if (said) return `${path.relative(kept, at)}: ${said}`; }
@@ -144,7 +152,7 @@ async function pushesHere(dir: string): Promise<string | undefined> {
   const away = (to: string) => /^(?:https?|ssh|git):\/\//i.test(to) || /^[^/\\:]{2,}:(?!:)/.test(to) && !existsSync(path.resolve(root, to));
   for (const [key, value] of own) {
     const to = /^remote\..*\.(?:url|pushurl)$/s.test(key) ? value : /^url\.(.*)\.(?:pushinsteadof|insteadof)$/s.exec(key)?.[1]
-      ?? (/^(?:branch\..*\.(?:push)?remote|remote\.pushdefault)$/s.test(key) && value !== '.' && !names.has(value) && existsSync(path.resolve(root, value)) ? value : undefined);
+      ?? (/^(?:branch\..*\.(?:push)?remote|remote\.pushdefault)$/s.test(key) && value !== '.' && !names.has(value) ? value : undefined);
     if (to !== undefined && !away(to)) return 'git push starts the hooks of a repository on this machine';
   }
 }

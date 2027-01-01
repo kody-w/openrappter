@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { GitAgent } from '../agents/GitAgent.js';
 import { ShellAgent } from '../agents/ShellAgent.js';
 import { bringsPrograms, gitPlace } from './git-places.js';
+import { gitRisk } from './git-safety.js';
 
 let dir: string;
 const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: 'pipe', windowsHide: true });
@@ -76,13 +77,28 @@ it('counts what goes online when something is missing or the command does', asyn
 it('asks before a push to a repository on this disk, however it is named', async () => {
   const push = () => gitPlace(`git -C "${dir}" push`), set = async (key: string, value: string) => { git('config', key, value); const said = await push(); git('config', '--unset', key); return said; };
   git('config', 'remote.origin.url', 'https://h.invalid/x'); git('config', 'branch.main.remote', 'origin'); expect(await push()).toBeUndefined();
-  expect(await set('remote.b.url', 'git@h.invalid:x/y.git')).toBeUndefined(); expect(await set('branch.a.remote', '.')).toBeUndefined(); expect(await set('branch.b.remote', 'removed')).toBeUndefined();
+  expect(await set('remote.b.url', 'git@h.invalid:x/y.git')).toBeUndefined(); expect(await set('branch.a.remote', '.')).toBeUndefined();
   mkdirSync(join(dir, 'bare.git'));
-  for (const [key, value] of [['branch.c.remote', './bare.git'], ['branch.c.pushRemote', dir], ['remote.pushDefault', 'bare.git'], ['url.bare.git.insteadOf', 'https://h.invalid/x'], ['remote.c.url', 'bare.git'], ['remote.c.pushurl', 'file:///x']]) expect(await set(key, value), key).toContain('on this machine');
+  for (const [key, value] of [['branch.c.remote', './bare.git'], ['branch.c.pushRemote', dir], ['branch.c.remote', 'bare'], ['remote.pushDefault', 'bare.git'], ['url.bare.git.insteadOf', 'https://h.invalid/x'], ['remote.c.url', 'bare.git'], ['remote.c.pushurl', 'file:///x']]) expect(await set(key, value), key).toContain('on this machine');
   mkdirSync(join(dir, '.git', 'remotes'), { recursive: true }); writeFileSync(join(dir, '.git', 'remotes', 'old'), 'URL: bare.git\n'); expect(await push()).toContain('.git/remotes');
 });
 
 it('asks for hooks kept anywhere but in their own place', async () => {
   for (const at of ['../hooks', 'hooks', tmpdir()]) { git('config', 'core.hooksPath', at); expect(await gitPlace(`git -C "${dir}" commit -m x`), at).toMatch(/hooks/i); expect(await gitPlace(`git -C "${dir}" status`)).toBeUndefined(); }
   git('config', 'core.hooksPath', join(dir, '.git', 'hooks')); expect(await gitPlace(`git -C "${dir}" commit -m x`)).toBeUndefined();
+});
+
+it('knows what a second git would read, and another way to write .git', async () => {
+  git('config', 'merge.x.driver', 'x'); expect(await gitPlace(`git -C "${dir}" show --remerge-diff`)).toContain('merge.x.driver'); git('config', '--unset', 'merge.x.driver');
+  git('config', 'log.diffMerges', 'remerge'); expect(await gitPlace(`git -C "${dir}" show -m`)).toContain('log.diffmerges'); git('config', '--unset', 'log.diffMerges');
+  git('config', 'includeIf.onbranch:o.path', 'inc'); expect(await gitPlace(`git -C "${dir}" worktree add ../w o`)).toContain('includeif'); expect(await gitPlace(`git -C "${dir}" status`)).toBeUndefined(); git('config', '--unset', 'includeIf.onbranch:o.path');
+  expect(gitRisk('git checkout --recurse-submodules other')).toBeTruthy(); expect(gitRisk('git log --submodule=diff')).toBeTruthy(); expect(gitRisk('git status')).toBeUndefined();
+  const at = join(dir, 'w'); git('worktree', 'add', '-q', at); git('config', 'extensions.worktreeConfig', 'true'); git('-C', 'w', 'config', '--worktree', 'filter.y.clean', 'x');
+  expect(await gitPlace(`git -C "${dir}" worktree remove w`)).toContain('filter.y.clean');
+});
+
+it('takes .GIT for what it is where the disk does', async () => {
+  nest(); inner('config', 'filter.y.clean', 'x'); renameSync(join(dir, 'inner', '.git'), join(dir, 'inner', '.GIT'));
+  const said = await gitPlace(`git -C "${dir}" checkout other`);
+  if (existsSync(join(dir, 'inner', '.git'))) expect(said).toContain('filter.y.clean'); else expect(said).toBeUndefined();
 });

@@ -86,6 +86,18 @@ describe('Assistant streaming tool-call ID handling', () => {
     (assistant as any).provider = mockProvider;
   });
 
+  it('keeps a letter that was written before the tool that saved it, streamed once', async () => {
+    const letter = 'Dear Ms Lind,\n\nthe heating has been broken since Monday.\n\nPlease mend it this week.\n\nKind regards', shown: string[] = [];
+    let turn = 0;
+    mockProvider.chatStream = async function* () {
+      if (turn++ === 0) { yield { content: letter, done: false }; yield { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'TestAgent', arguments: '{"query":"save"}' } }], done: false }; yield { done: true, finish_reason: 'tool_calls' }; }
+      else { yield { content: 'Saved.', done: false }; yield { done: true, finish_reason: 'stop' }; }
+    } as never;
+    const answer = await assistant.getResponseStreaming('Write to my landlord', delta => { shown.push(delta); });
+    expect(answer.content).toBe(`${letter}\n\nSaved.`);
+    expect(shown.join('').split('Kind regards')).toHaveLength(2);
+  });
+
   it('should preserve tool calls with valid IDs from streaming deltas', async () => {
     // Simulate a tool call streaming with valid ID
     const deltas: StreamDelta[] = [

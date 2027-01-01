@@ -13,5 +13,9 @@ it('keeps a letter that was written before it was saved, and no small talk', () 
   const letter = `Dear Ms Lind,\n\nthe heating has been broken since Monday.\n\nPlease mend it this week.\n\nKind regards`;
   expect(withEarlier(['Let me write that.', `${letter}|||VOICE|||I wrote it.`], 'The letter is above.|||VOICE|||Done.')).toBe(`${letter}\n\nThe letter is above.|||VOICE|||Done.`);
   expect(withEarlier([letter, letter], `Here it is:\n\n${letter}`)).toBe(`Here it is:\n\n${letter}`);
+  const again = letter.replace('Monday', 'Tuesday'); expect(withEarlier([letter, again], 'Saved.')).toBe(`${again}\n\nSaved.`); // The last draft counts.
+  const other = 'Уважаемая госпожа Линд,\n\nотопление сломано.\n\nПожалуйста, почините.\n\nС уважением'; expect(withEarlier([other], 'Готово.')).toBe(`${other}\n\nГотово.`);
+  expect(withEarlier(['My plan:\n1. look\n2. write\n3. save\n4. tell'], 'Done.')).toBe('Done.');
+  expect(withEarlier([`${letter}|||TWIN|||x`], 'Saved.|||TWIN|||y')).toBe(`${letter}\n\nSaved.|||TWIN|||y`);
   expect(withEarlier(['I look at the calendar first.'], 'Nothing today.')).toBe('Nothing today.');
 });

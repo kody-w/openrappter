@@ -555,7 +555,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   // Before anybody can ask: a job made while the rest starts must not go to a list nothing runs from.
   const { CronService } = await import('./cron/service.js');
   const cronService = new CronService();
-  const place = await import('./agents/their-place.js'); place.files.folder = place.ownFolder();
+  (await import('./agents/their-place.js')).workWhereTheyLook(HOME_DIR);
   const cronJobList = await (await import('./gateway/cron-jobs.js')).cronJobs(cronService, path.join(HOME_DIR, 'cron.json'));
   server.setCronService(cronJobList);
   (await import('./agents/CronAgent.js')).scheduler.jobs = cronJobList; // The jobs the Cron agent makes are these, and run.

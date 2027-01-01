@@ -1,21 +1,16 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
-import { ShellAgent } from './ShellAgent.js';
-import { files, theirPlace, whereFilesGo } from './their-place.js';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, vi } from 'vitest';
+import { whereFilesGo, workWhereTheyLook } from './their-place.js';
 
-afterEach(() => { delete files.folder; });
-it('puts what has no place where they find it, and only in the gateway', async () => {
-  expect(theirPlace('a.txt')).toBe(resolve('a.txt')); expect(whereFilesGo()).toBe('');
-  const folder = files.folder = join(mkdtempSync(join(tmpdir(), 'their-')), 'OpenRappter Files');
+it('works where they look, and only with the home it has by itself', () => {
+  const theirs = realpathSync(mkdtempSync(join(tmpdir(), 'their-'))), to = vi.spyOn(process, 'chdir').mockImplementation(() => {});
   try {
-    const shell = new ShellAgent(), said = JSON.parse(await shell.execute({ action: 'write', path: 'letter.txt', content: 'Dear Ada' }));
-    expect(said.path).toBe(join(folder, 'letter.txt')); expect(readFileSync(said.path, 'utf8')).toBe('Dear Ada');
-    expect(JSON.parse(await shell.execute({ action: 'read', path: 'letter.txt' })).content).toBe('Dear Ada');
-    expect(theirPlace('package.json')).toBe(resolve('package.json')); // It lies in the working folder already.
-    writeFileSync(join(folder, 'package.json'), '{}'); expect(theirPlace('package.json')).toBe(join(folder, 'package.json'));
-    expect(theirPlace('~/x.txt')).toBe(join(homedir(), 'x.txt')); expect(theirPlace('/tmp/x.txt')).toBe(resolve('/tmp/x.txt'));
-    expect(whereFilesGo()).toContain(folder);
-  } finally { rmSync(resolve(folder, '..'), { recursive: true, force: true }); }
+    expect(workWhereTheyLook(join(theirs, 'trial'), theirs)).toBe(false); expect(to).not.toHaveBeenCalled(); expect(whereFilesGo()).toBe('');
+    mkdirSync(join(theirs, '.openrappter')); expect(workWhereTheyLook(join(theirs, '.openrappter'), theirs)).toBe(true);
+    expect(to).toHaveBeenCalledWith(join(theirs, 'OpenRappter Files'));
+    expect(whereFilesGo()).toContain('OpenRappter Files'); expect(whereFilesGo()).not.toContain(theirs);
+    expect(readFileSync('src/index.ts', 'utf8')).toMatch(/workWhereTheyLook\(HOME_DIR\)/);
+  } finally { to.mockRestore(); rmSync(theirs, { recursive: true, force: true }); }
 });

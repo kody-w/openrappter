@@ -330,9 +330,8 @@ export class RappterSoul {
     let answered: { content: string; agentLogs: string[] };
     const talk = `rappter:${this.id}:${sessionId ?? randomUUID()}`;
     if (history) thinker.recall(talk, history);
-    const along = skills && tools.has(skills.name) && !asksFor(traits.limits, skills.name) ? await skills.along(theirQuestion(message), this.skillOf.get(talk)).catch(() => undefined) : undefined;
-    if (along && sessionId) { this.skillOf.delete(talk); this.skillOf.set(talk, along.name); if (this.skillOf.size > 200) this.skillOf.delete([...this.skillOf.keys()][0]); }
-    try { answered = await thinker.getResponse(along?.text ? asTheAiReads(message) + along.text : message, undefined, undefined, talk, asking.getStore()?.signal); }
+    const along = skills && tools.has(skills.name) && !asksFor(traits.limits, skills.name) ? await skills.along(theirQuestion(message), words => thinker.hasInMind(talk, words)).catch(() => '') : '';
+    try { answered = await thinker.getResponse(along ? asTheAiReads(message) + along : message, undefined, undefined, talk, asking.getStore()?.signal); }
     catch (error) {
       if (!modelUnavailable(error)) throw error;
       const { text, tool, to } = did.length
@@ -358,8 +357,6 @@ export class RappterSoul {
     const others = [...new Set(ways.map(w => w.to))].map(to => `- ${to}: <your question>`);
     return { text: ['No AI answers right now, so I cannot think about that.', tools.size || others.length ? `I can still do these when you name them:\n${[howTo(new Map([...tools].filter(([name]) => name !== 'HandOff'))), ...others].filter(Boolean).join('\n')}` : 'Ask me again later.'].join(' ') };
   }
-  /** Which skill went along last in a session: its words still stand there. */
-  private readonly skillOf = new Map<string, string>();
   /** One for each room: the owner and somebody else never go on from each other's words. */
   private readonly thinkers = new Map<string, Assistant>();
   private readonly asks = new ApprovalSession();

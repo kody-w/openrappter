@@ -654,6 +654,9 @@ const now = learn.getLoadedAgents();
     if (history.length && !this.conversations.has(key)) this.conversations.set(key, [{ role: 'system', content: '' }, ...history]);
   }
 
+  /** Whether something that was said to it still stands in this talk, and was not trimmed or given back. */
+  hasInMind(key: string, words: string): boolean { return !!this.conversations.get(key)?.some(m => m.role === 'user' && typeof m.content === 'string' && m.content.includes(words)); }
+
   private circling() {
     let last = '', times = 0;
     return (calls: { function: { name: string; arguments: string } }[], history: Message[]) => {

@@ -23,6 +23,7 @@ import { existsSync } from 'node:fs';
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
 import { duringTask } from '../lan/activity.js';
 import { toldOf, wished } from '../estate/wished.js';
+import { asTheySaid } from '../gateway/app-words.js';
 import { elsewhere } from '../gateway/elsewhere.js';
 import { failed, lived } from '../lan/life.js';
 import { homeDir } from '../lan/peers.js';
@@ -241,12 +242,13 @@ const now = learn.getLoadedAgents();
 
   /** What can be done for this message without a model, if anything (gateway/plain.ts). */
   plain(message: string): Promise<string | undefined> {
-    return plainChat(message, forChat(this.agents));
+    if (message.includes('\n<window>\n')) return Promise.resolve(undefined); // What stood in their front window is no wish, and nothing to remember.
+    return plainChat(asTheySaid(message), forChat(this.agents));
   }
 
   /** What its memory holds about this question, if it is all in there. */
   recollect(message: string): Promise<string | undefined> {
-    return recollect(message, forChat(this.agents));
+    return recollect(asTheySaid(message), forChat(this.agents));
   }
 
   /** Who it is from now on, in a conversation that goes on. */
@@ -765,7 +767,7 @@ const now = learn.getLoadedAgents();
   /** What OpenRappter is there for needs no model to find the way: the person's wish to have their agents organized goes straight to Estate, as if the model
    * had called it, so its card, its limits and the talk are the same. Undefined: it was something else, or it broke, and the model goes on from there. */
   private async byItself(message: string, history: Message[], add: (history: Message[], message: Message) => void, signal?: AbortSignal, onDelta?: (text: string) => void): Promise<AssistantResponse | undefined> {
-    const action = forMember() || elsewhere() ? undefined : wished(message);
+    const action = forMember() || elsewhere() ? undefined : wished(asTheySaid(message));
     if (!action || !this.agents.has('Estate')) return;
     const call: ToolCall = { id: `plain_${Date.now()}`, type: 'function', function: { name: 'Estate', arguments: JSON.stringify({ action }) } };
     add(history, { role: 'assistant', content: '', tool_calls: [call] });

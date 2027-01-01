@@ -3,6 +3,7 @@
 //! - another Brainstem (estate.rs): use it, or copy its abilities;
 //! - Claude Code, Codex or GitHub Copilot CLI here: give them the `openrappter-jobs` skill, so they can take the
 //!   person's waiting jobs (`--next-job`), through the shelf that gives skills (with its own Undo);
+//! - with other AIs here, and the gateway to do it: find their agents and skills and make rappters of them;
 //! - always: "Try one now", which runs a real ability that needs nothing (what fills the disk).
 //! Offered once (settings "fed").
 use serde_json::json;
@@ -11,6 +12,8 @@ use std::path::Path;
 pub const JOBS_SKILL: &str = include_str!("../skills/openrappter-jobs/SKILL.md");
 const JOBS: &str = "openrappter-jobs";
 pub const TRY_NOW: &str = "what fills my disk";
+/// In words the gateway does without an AI (typescript/src/estate/wished.ts).
+pub const ORGANIZE: &str = "Find all my agents and skills and organize them";
 
 /// The helper tools here that read skills: exactly the ones the shelf would give the skill to.
 pub fn skill_readers(user_home: &Path) -> Vec<String> {
@@ -20,9 +23,10 @@ pub fn skill_readers(user_home: &Path) -> Vec<String> {
 }
 
 /// The card: its words and buttons, from what is here.
-pub fn card(stems: &[crate::estate::Stem], readers: &[String]) -> crate::needs::Need {
+pub fn card(stems: &[crate::estate::Stem], readers: &[String], organizes: bool) -> crate::needs::Need {
     use crate::needs::{Need, NeedOption};
     let mut opts = vec![];
+    if organizes && !(stems.is_empty() && readers.is_empty()) { opts.push(NeedOption::new("Find and organize all my agents").action(&format!("ask:{ORGANIZE}"))); }
     if let Some(s) = stems.iter().max_by_key(|s| s.abilities) {
         let (verb, label) = if s.signed_in { ("use", format!("Use my Brainstem ({} abilities)", s.abilities)) } else { ("copy", format!("Copy my Brainstem's {} abilities", s.abilities)) };
         opts.push(NeedOption::new(&label).action(&format!("estate:{verb}:{}", s.port)));
@@ -42,11 +46,14 @@ pub fn card(stems: &[crate::estate::Stem], readers: &[String]) -> crate::needs::
     Need::new("feed-me", &words, opts).source("openrappter-feed").created(crate::jobs::now())
 }
 
+/// The gateway does it, so it has to be there, and the person has to let their questions go to it.
+fn can_organize(home: &Path) -> bool { !crate::gateway::careful(home) && crate::gateway::in_use(home) }
+
 /// Put the card up, once. Returns whether it did.
 pub fn offer(home: &Path, stems: &[crate::estate::Stem], readers: &[String]) -> bool {
     if crate::settings::get(home, "fed").is_some() { return false; }
     let _ = crate::settings::set(home, "fed", Some(json!(crate::jobs::now())));
-    crate::needs::NeedsQueue::new(Some(home.join("needs"))).add(&card(stems, readers));
+    crate::needs::NeedsQueue::new(Some(home.join("needs"))).add(&card(stems, readers, can_organize(home)));
     true
 }
 
@@ -55,7 +62,11 @@ pub fn offer_when_ready(home: std::path::PathBuf, ready: impl Fn() -> bool + Sen
     std::thread::spawn(move || {
         if crate::settings::get(&home, "fed").is_some() { return; }
         while !ready() { std::thread::sleep(std::time::Duration::from_secs(3)); }
-        offer(&home, &crate::estate::look(&home), &skill_readers(&crate::needs::home()));
+        let (stems, readers) = (crate::estate::look(&home), skill_readers(&crate::needs::home()));
+        // On a new computer the gateway is still on its way: the card waits for it a little, not for ever.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(180);
+        while !(stems.is_empty() && readers.is_empty()) && crate::gateway::on(&home) && !crate::gateway::careful(&home) && !can_organize(&home) && std::time::Instant::now() < until { std::thread::sleep(std::time::Duration::from_secs(3)); }
+        offer(&home, &stems, &readers);
     });
 }
 

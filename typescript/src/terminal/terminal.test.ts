@@ -8,6 +8,7 @@ import type { Assistant } from '../agents/Assistant.js';
 import { Chat, kept, setVoice } from './chats.js';
 import { filesLike, notes, place, withFiles } from './place.js';
 import { piped, printAnswer } from './print.js';
+import { onlyPlans } from '../security/plan-only.js';
 
 let dir: string;
 beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'terminal-'))); });
@@ -85,4 +86,11 @@ it('says that it did what needs no AI, and that it did not when it did not', asy
 it.skipIf(process.platform === 'win32')('waits for no pipe that is named with an @', () => {
   execFileSync('mkfifo', [join(dir, 'pipe')]);
   expect(withFiles('see @pipe', dir)).toEqual({ text: 'see @pipe', read: [] });
+});
+
+it('only looks with --look: it is held while it answers, and no conversation stays behind', async () => {
+  const said: string[] = [], seen: unknown[] = [], assistant = { setCharacter: vi.fn(), recall: vi.fn(), getModel: () => 'm', getResponseStreaming: async (text: string) => { seen.push(text, onlyPlans()); return { content: 'found', agentLogs: [], steps: [] }; } } as unknown as Assistant;
+  const ask = (look: boolean) => printAnswer({ assistant, task: 'where is it?', chat: new Chat(dir, dir), json: true, look, write: text => { said.push(text); } });
+  expect(await ask(true)).toBe(true); expect(seen).toEqual([expect.stringContaining('change nothing'), true]); expect(JSON.parse(said[0])).toMatchObject({ status: 'success', answer: 'found' }); expect(JSON.parse(said[0])).not.toHaveProperty('chat'); expect(kept(dir).chats).toEqual([]);
+  await ask(false); expect(seen.slice(2)).toEqual(['where is it?', false]); expect(kept(dir).chats).toHaveLength(1);
 });

@@ -17,7 +17,8 @@ import { log } from '../lan/fold.js';
 import { installedPath } from '../lan/holding-files.js';
 import { activeVersion, activeHash, ownerPick } from '../lan/holdings.js';
 import { homeDir } from '../lan/peers.js';
-import { ApprovalSession, askFirst, blocked, forMember, waitsForCard } from '../security/ask-first.js';
+import { atTerminal } from '../providers/claude-code.js';
+import { ApprovalSession, askFirst, asksHere, blocked, forMember, waitsForCard } from '../security/ask-first.js';
 import { BasicAgent, unfit } from './BasicAgent.js';
 import { bodyDir } from './body.js';
 import { pythonHost } from './python-host.js';
@@ -71,12 +72,14 @@ const terminated = (signal: NodeJS.Signals) => {
 function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: string; sha256: string; [key: string]: unknown }, limit: number, outside = false, computer?: string): Promise<Reply> {
   const python = agentPython();
   if (!python) return Promise.resolve({ error: 'Python 3 is not on this computer' });
-  const { OPENRAPPTER_TOKEN: _own, ...env } = process.env; // The key to this gateway is not the agent's.
+  const { OPENRAPPTER_TOKEN: _own, OPENRAPPTER_FOLDER: _folder, OPENRAPPTER_THINKER: thinker, ...env } = process.env; // The key to this gateway is not the agent's, and where somebody works is told only for them.
+  const atHand = ask.op === 'perform' ? asksHere.getStore()?.signal : undefined; // To be read takes a moment, and one that is stopped in it would count as broken.
+  if (atHand?.aborted) return Promise.resolve({ error: 'the person stopped it' });
   const agents = join(homeDir(), 'agents'), room = inRoom.getStore();
   return new Promise(done => {
     const child = spawn(python[0], [...python.slice(1), '-u', '-c', pythonHost], {
       cwd: room?.data ?? homeDir(), detached: !windows, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_PACKAGES: join(homeDir(), 'python'), OPENRAPPTER_ASKS: '1', ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), ...(computer ? { OPENRAPPTER_FOR_COMPUTER: computer } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
+      env: { ...env, AGENTS_PATH: agents, OPENRAPPTER_PACKAGES: join(homeDir(), 'python'), OPENRAPPTER_ASKS: '1', ...(atTerminal.getStore() ? { OPENRAPPTER_FOLDER: process.cwd(), ...(thinker ? { OPENRAPPTER_THINKER: thinker } : {}) } : {}), ...(forMember() ? { OPENRAPPTER_FOR_MEMBER: '1' } : {}), ...(outside ? { OPENRAPPTER_NOT_HERE: '1' } : {}), ...(computer ? { OPENRAPPTER_FOR_COMPUTER: computer } : {}), PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
         ...(room ? { BRAINSTEM_HOME: room.data, BRAINSTEM_MEMORY_PATH: join(room.data, 'memory.json') } : {}) },
     });
     const out: Buffer[] = [];
@@ -86,16 +89,22 @@ function run(ask: { op: 'describe' | 'perform' | 'context' | 'remember'; file: s
       if (windows) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill());
       else try { process.kill(-child.pid, 'SIGKILL'); } catch { /* it is gone */ }
     };
-    const end = (reply: Reply) => {
+    // Esc ends it and all it started: first they may tidy up after themselves.
+    const byPerson = () => {
+      if (windows) stop(); else try { process.kill(-child.pid!, 'SIGTERM'); } catch { /* it is gone */ }
+      end({ error: 'the person stopped it' }, !windows);
+      if (!windows) setTimeout(() => { stop(); gone(); }, 1500).unref(); // Until then the end of this program ends it, too.
+    };
+    const gone = () => { running.delete(stop); if (!running.size) for (const signal of signals) process.off(signal, terminated); };
+    const end = (reply: Reply, still = false) => {
       if (settled) return;
       settled = true;
-      running.delete(stop);
-      if (!running.size) for (const signal of signals) process.off(signal, terminated);
-      clearTimeout(timer);
+      if (!still) gone();
+      clearTimeout(timer); atHand?.removeEventListener('abort', byPerson);
       done(reply);
     };
     if (!running.size) for (const signal of signals) process.on(signal, terminated);
-    running.add(stop);
+    running.add(stop); atHand?.addEventListener('abort', byPerson, { once: true });
     const timer = setTimeout(() => { stop(); end({ error: `it took longer than ${limit / 1000} seconds and was stopped` }); }, limit);
     child.on('error', error => end({ error: error.message }));
     child.stdout.on('data', (data: Buffer) => {

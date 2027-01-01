@@ -17,7 +17,7 @@ import { PLAN, planOnly } from '../security/plan-only.js';
 import { modelUnavailable } from '../gateway/later.js';
 import { secret } from '../lan/holding-files.js';
 import { homeDir } from '../lan/peers.js';
-import { approvalPolicy, asksHere, typed as byHand } from '../security/ask-first.js';
+import { approvalPolicy, asksHere, cardHere, typed as byHand } from '../security/ask-first.js';
 import { localSettings } from '../providers/local-settings.js';
 import { COPILOT_DEFAULT_MODELS } from '../providers/copilot.js';
 import { dropped, picturesIn } from '../terminal/pictures.js';
@@ -31,7 +31,7 @@ import { isCommand, Line, type Key } from './line.js';
 import { BESIDE, PET, PET_ROWS, type Mood, change, isChange, lasted, letters, listed, mint, printing, theEnd, type Prints, notRun, raptor, saidNo, something, tally, thousands, whole as allOf, type Call } from './look.js';
 import { markdownRows, whole as ready } from './markdown.js';
 import { askForNotes, branch, filesLike, folderName, notes, short, withFiles } from '../terminal/place.js';
-import { clean, cut, Screen, width, wrap } from './screen.js';
+import { clean, cut, Screen, unseen, width, wrap } from './screen.js';
 
 export interface InteractiveChatOptions {
   assistant: Assistant;
@@ -180,10 +180,10 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
   /** `Qwen4-35B` says who it is: not who packed it, nor how. */
   const called = (model: string) => claudeModel(model) ? `${claudeModel(model)!.replace(/^[a-z]+$/, one => one[0].toUpperCase() + one.slice(1))} (Claude Code)` : clean(model).replace(/^.*\//, '').replace(/:[^:]*$/, '').replace(/[-_.]gguf$/i, '');
   /** A command that waits for the person here. */
-  interface Card { command: string; why: string; since: number; /** Somebody writes a sentence, so a number in it is no answer. */ writing?: boolean; above?: boolean; answer: (yes: boolean) => void; /** A search stood open when it came. */ searching?: boolean }
+  interface Card { command: string; why: string; /** Another question than whether a command may run, and what can be said to it: yes first, no last. */ title?: string; choices?: string[]; since: number; /** Somebody writes a sentence, so a number in it is no answer. */ writing?: boolean; above?: boolean; answer: (yes: boolean, always?: boolean) => void; /** A search stood open when it came. */ searching?: boolean }
   const cards: Card[] = [], fine = new Set<string>(); let choice = -1, pressed = 0, pasting: 'line' | 'nowhere' | undefined;
   /** Nothing in it stays unseen, and nothing steers the terminal. */
-  const seen = (command: string) => command.replace(/\t/g, '  ').replace(/[^\P{C}\n]|[\p{DI}\u2800]|(?! )\p{Z}/gu, sign => `\\u{${sign.codePointAt(0)!.toString(16)}}`);
+  const seen = unseen;
   /** It is asked now. Whoever has begun a line can go on with a number, so for them a number is no answer. */
   const front = (card: Card) => { card.since = Date.now(); card.writing = !!line.value || !!pasting; card.searching = finding; finding = false; };
   /** What auto mode judges by: what the person typed here, and what the AI did since. Never what came back from it. */
@@ -218,15 +218,25 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       if (cards.push(card) === 1) front(card); draw(); call?.tell('I need your answer on the screen.'); // By key only: anybody in the room could say yes.
     });
   };
+  /** What an agent or a rappter asks before it goes on. Auto mode judges commands only, so this is for the person. */
+  const cardFor = (turn: { over?: boolean }, stop: AbortSignal): NonNullable<ReturnType<typeof cardHere.getStore>> => async ({ title, detail, last }) => {
+    if (turn.over || stop.aborted) return turn.over ? undefined : 2;
+    return new Promise(done => {
+      const card: Card = { command: detail, why: '', title, choices: ['Yes', ...(last ? [last === 'Always' ? 'Yes, always' : 'Yes, and do not ask again for this until I leave'] : []), 'No, and I say what to do instead'], since: Date.now(),
+        answer: (yes, always) => { const at = cards.indexOf(card); if (at < 0) return; cards.splice(at, 1); choice = -1; if (cards[0]) front(cards[0]); done(always ? 3 : yes ? 1 : 2); draw(); } };
+      stop.addEventListener('abort', () => card.answer(false), { once: true });
+      if (cards.push(card) === 1) front(card); draw(); call?.tell('I need your answer on the screen.');
+    });
+  };
   const CHOICES = ['Yes', 'Yes, and do not ask again for exactly this one until I leave', 'No, and I say what to do instead'];
   /** Takes the place of the line one types in, which comes back as it was. */
   const drawCard = (work: string[], all: number) => {
-    const [card] = cards, rows = wrap(seen(card.command), screen.wide - 5).map(row => `    ${row}`);
-    const box = (command: string[]) => ['', mint('─'.repeat(all)), cut(`  ${chalk.bold('May it run this command?')}${cards.length > 1 ? chalk.dim(` (${cards.length - 1} more after it)`) : ''}`, all), ...command, chalk.dim(cut(`    ${plainly(card.why)}`, all)), '',
-      ...CHOICES.map((one, at) => cut(at === choice ? mint(`  ❯ ${at + 1}. ${one}`) : `    ${at + 1}. ${one}`, all)), chalk.dim(cut(`  ${card.writing ? 'Up and down, then Enter' : '1, 2, 3 or up and down, then Enter'} · Esc stops everything`, all))];
+    const [card] = cards, choices = card.choices ?? CHOICES, rows = wrap(seen(card.command), screen.wide - 5).map(row => `    ${row}`);
+    const box = (command: string[]) => ['', mint('─'.repeat(all)), cut(`  ${chalk.bold(card.title ? seen(card.title).replace(/\n/g, ' ') : 'May it run this command?')}${cards.length > 1 ? chalk.dim(` (${cards.length - 1} more after it)`) : ''}`, all), ...command, chalk.dim(cut(`    ${plainly(card.why)}`, all)), '',
+      ...choices.map((one, at) => cut(at === choice ? mint(`  ❯ ${at + 1}. ${one}`) : `    ${at + 1}. ${one}`, all)), chalk.dim(cut(`  ${card.writing ? 'Up and down, then Enter' : `${choices.map((_, at) => at + 1).join(', ')} or up and down, then Enter`} · Esc stops everything`, all))];
     const room = screen.high - 1;
     // Where it does not fit it stands above, whole: nobody says yes to what they cannot see.
-    if (!card.above && (rows.length > ROWS || box(rows).length > room)) { card.above = true; say(`\n  ${chalk.bold('It wants to run:')}\n${rows.join('\n')}`); }
+    if (!card.above && (rows.length > ROWS || box(rows).length > room)) { card.above = true; say(`\n  ${chalk.bold(card.title ? 'It is about:' : 'It wants to run:')}\n${rows.join('\n')}`); }
     const lines = box(card.above ? [chalk.dim(`    all ${rows.length} line${rows.length === 1 ? '' : 's'} of it stand${rows.length === 1 ? 's' : ''} above`)] : rows), shown = [...work, ...lines].slice(-room);
     screen.show({ lines: shown, at: [shown.length - 1, 0] });
   };
@@ -489,7 +499,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
     };
     try {
       process.env.OPENRAPPTER_THINKER = assistant.getModel(); // For helpers an agent starts.
-      const answer = await atTerminal.run(true, () => changing.run(files, () => planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal, prints: command => { const id = Symbol(), one = { command, text: '' }; mine.prints.set(id, one); return { add: text => { one.text = theEnd(one.text + text, 4000); }, end: () => { mine.prints.delete(id); } }; } }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear, pictures))))));
+      const answer = await atTerminal.run(true, () => cardHere.run(cardFor(asks, signal), () => changing.run(files, () => planOnly.run(plan, () => asksHere.run({ ask: mayRun(asks, signal), signal, prints: command => { const id = Symbol(), one = { command, text: '' }; mine.prints.set(id, one); return { add: text => { one.text = theEnd(one.text + text, 4000); }, end: () => { mine.prints.delete(id); } }; } }, () => byHand.run(typed, () => assistant.getResponseStreaming(question, delta => { if (signal.aborted) return; whole += delta; mine.came += delta.length; flush(); draw(); }, chat.id, signal, hear, pictures)))))));
       signal.throwIfAborted();
       if (!whole.trim()) whole = answer.content;
       spoke = shown(whole).spoken ?? '';
@@ -560,20 +570,20 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
       const [card] = cards;
       if (key.name === 'escape' || (key.ctrl && key.name === 'c')) { if (busy) { busy.doing = 'Stopping'; waiting.length = 0; busy.stop.abort(); } for (const one of [...cards]) one.answer(false); return; }
       // Two steps, so that nothing somebody writes or was about to write is an answer: choose, then Enter. Any other key takes the choice back.
-      const read = Date.now() - card.since >= 600, number = '123'.indexOf(typed || ' ');
+      const read = Date.now() - card.since >= 600, choices = card.choices ?? CHOICES, end = choices.length - 1, number = choices.map((_, at) => `${at + 1}`).indexOf(typed || ' ');
       if (key.name !== 'return') {
         if (!read) { card.writing = true; draw(); return; } // Whoever was typing just now has not read it yet.
         if (key.name === 'up' || key.name === 'down') { if (card.searching) { card.searching = quiet < 600; draw(); return; } } // Still meant for the list that was open.
-        if (key.name === 'up' || key.name === 'down') choice = choice < 0 ? key.name === 'up' ? 2 : 0 : Math.max(0, Math.min(2, choice + (key.name === 'up' ? -1 : 1)));
+        if (key.name === 'up' || key.name === 'down') choice = choice < 0 ? key.name === 'up' ? end : 0 : Math.max(0, Math.min(end, choice + (key.name === 'up' ? -1 : 1)));
         else if (number >= 0 && !card.writing && quiet >= 600) choice = number;
         else { choice = -1; card.writing = true; }
         draw(); return;
       }
       const said = choice;
       if (said < 0 || !read) return;
-      if (said === 1) fine.add(card.command);
-      if (said === 2) hint = 'What should it do instead?';
-      card.answer(said < 2); return;
+      if (said === 1 && !card.title) fine.add(card.command);
+      if (said === end) hint = 'What should it do instead?';
+      card.answer(said < end, said === 1 && end === 2); return;
     }
     if (!into && key.name === 'tab' && key.shift) { nextMode(); draw(); return; }
     if (!into && key.ctrl && key.name === 'o') {

@@ -7,8 +7,9 @@ import type { Chat } from './chats.js';
 import { doing, outcome, shown, whenNoAnswer } from '../tui/interactive.js';
 import { withFiles } from './place.js';
 import { LOOK, planOnly } from '../security/plan-only.js';
-import { typed } from '../security/ask-first.js';
-import { clean, tame } from '../tui/screen.js';
+import { type cardHere, typed } from '../security/ask-first.js';
+import { isCancel, select } from '@clack/prompts';
+import { clean, tame, unseen } from '../tui/screen.js';
 import { didIt, withoutAi, WITHOUT } from '../chat.js';
 import { modelUnavailable } from '../gateway/later.js';
 
@@ -37,6 +38,18 @@ export async function answerOnce(assistant: Assistant, chat: Chat, task: string,
   if (!look) chat.add(all(task), answer, agentLogs, model);
   return { answer, steps, model };
 }
+type AskHere = NonNullable<ReturnType<typeof cardHere.getStore>>;
+/** Two cards at once would write over each other. */
+export function oneAtATime(ask: AskHere): AskHere {
+  let before: Promise<unknown> = Promise.resolve();
+  return it => { const mine = before.then(() => ask(it)); before = mine.catch(() => {}); return mine; };
+}
+/** A card for somebody who asked one thing at a terminal. It stands on "No", so that an Enter pressed too early allows nothing. */
+export const askOnce: AskHere = async ({ title, detail, last }) => {
+  const said = await select({ message: `${unseen(title)}\n${unseen(detail)}`, initialValue: 2 as 1 | 2 | 3,
+    options: [{ value: 1 as const, label: 'Yes' }, ...(last ? [{ value: 3 as const, label: last === 'Always' ? 'Yes, always' : 'Yes, until this is done' }] : []), { value: 2 as const, label: 'No' }] });
+  return isCancel(said) ? 2 : said as 1 | 2 | 3;
+};
 /** Each step as it is done, for somebody who waits at a terminal. */
 export const tellSteps = (write: (line: string) => void): Hear => ({ tool, args, result, failed }) => {
   if (result === undefined) return write(chalk.dim(`● ${doing(tool, args)}`));

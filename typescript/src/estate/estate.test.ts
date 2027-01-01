@@ -40,6 +40,20 @@ it('finds agents and skills, and leaves out copies, builds, tests, links and wha
   expect(told(p)).toContain('may hold a password'); expect(existsSync(home)).toBe(false);
 });
 
+it('finds an agent whatever its file is called, and gives its copy a name that a Brainstem loads', async () => {
+  const tip = agent('TipAgent', 'Works out the tip');
+  for (const file of ['tip_agent.py', 'tip_agent (1).py', 'tip_agent(2).py', 'tip_agent copy.py', 'tip_agent copy 2.py', 'tip_agent 3.py', 'tip_agent - Copy (2).py']) put(`Downloads/${file}`, tip);
+  put('garden/agent.py', agent('HousePlantsAgent', 'Says when to water')); put('tides/agent.py', agent('Agent', 'Knows the tide'));
+  put('work/BirthdayAgent.py', agent('BirthdayAgent', 'Knows the birthdays')); put('work/RSSNewsAgent.py', agent('RSSNewsAgent', 'x'));
+  put('work/BasicAgent.py', agent('BasicAgent', 'x')); put('work/agent copy of mine.py', tip); put('other/agent.py', '# no agent at all'); put('work/TestAgent_notes.py', tip);
+  const p = await look(), names = p.search.found.map(f => f.name);
+  expect(names.filter(n => n === 'tip_agent')).toHaveLength(7); expect(p.search.copies).toBe(6);
+  expect([...new Set(names)].sort()).toEqual(['birthday_agent', 'house_plants_agent', 'rss_news_agent', 'tides_agent', 'tip_agent']);
+  build(home, p);
+  const has = p.rappters.flatMap(r => readdirSync(join(home, 'rappters', r.id, 'agents'))).sort();
+  expect(has).toEqual(['birthday_agent.py', 'house_plants_agent.py', 'rss_news_agent.py', 'tides_agent.py', 'tip_agent.py']);
+});
+
 it('takes the newest version, and touches none of them', async () => {
   const old = put('a/film_agent.py', agent('Film', 'old video'), 1), now = put('b/film_agent.py', agent('Film', 'new video'), 9);
   const p = await look();

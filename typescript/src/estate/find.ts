@@ -47,8 +47,22 @@ function read(kind: Kind, path: string): { text: string; sha256: string } | unde
   return { text, sha256: hash(bytes) };
 }
 
+/** `weather_agent (1).py` of a browser, `weather_agent copy 2.py` of Finder, `weather_agent - Copy.py` of Windows. */
+const copyMark = /(?: ?\(\d+\)| \d+| copy(?: \d+)?| - Copy(?: \(\d+\))?)$/;
+const proper = /^(?!test_|basic_agent|zz_raptr_)[A-Za-z]\w*_agent$/;
+const snake = (name: string) => `${name.replace(/_?Agent$/i, '').replace(/([a-z\d])([A-Z])|([A-Z])([A-Z][a-z])/g, '$1$3_$2$4').toLowerCase()}_agent`;
+/** What an agent is called in a rappter. A Brainstem loads only `<something>_agent.py`, and people also have `agent.py`, `WeatherAgent.py` and copies of copies. */
+function agentName(path: string, text = ''): string | undefined {
+  let stem = basename(path, '.py');
+  while (copyMark.test(stem)) stem = stem.replace(copyMark, '');
+  if (proper.test(stem)) return stem;
+  const own = stem === 'agent' ? /^[ \t]*class\s+(\w+)\s*\(\s*(?:\w+\.)*BasicAgent\s*\)/m.exec(text)?.[1] ?? 'X' : /^[A-Z]\w*Agent$/.test(stem) ? stem : '';
+  const name = own && snake(/^_*Agent$/i.test(own) ? basename(dirname(path)).replace(/\W+/g, '_') : own);
+  return proper.test(name) ? name : undefined;
+}
+
 function about(kind: Kind, path: string, text: string) {
-  if (kind === 'agent') return { name: basename(path, '.py'), description: quoted(text, 'description'), category: quoted(text, 'category') };
+  if (kind === 'agent') return { name: agentName(path, text) ?? 'nameless_agent', description: quoted(text, 'description'), category: quoted(text, 'category') };
   const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
   return { name: basename(dirname(path)), description: words(/^description:\s*[>|]?-?\s*["']?(.+(?:\r?\n[ \t]+.+)*)/m.exec(head)?.[1] ?? ''), category: '' };
 }
@@ -94,7 +108,7 @@ export async function search(root: string, { stop, skip = [], home = userInfo().
       if (e.isDirectory()) { if (!never.has(e.name) && !isMade(e.name) && !skipped.has(path)) waiting.push(path); continue; }
       if (!e.isFile()) continue; // Links lead to something that is found by itself.
       const kind: Kind | undefined = e.name.toLowerCase() === 'skill.md' && dir !== root ? 'skill'
-        : /^(?!test_|basic_agent|zz_raptr_)[A-Za-z]\w*_agent\.py$/.test(e.name) ? 'agent' : undefined;
+        : e.name.endsWith('.py') && agentName(path) ? 'agent' : undefined;
       if (!kind) continue;
       try {
         const it = read(kind, path);

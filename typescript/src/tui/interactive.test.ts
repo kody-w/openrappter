@@ -14,7 +14,7 @@ import { ShellAgent } from '../agents/ShellAgent.js';
 import { ModelClosedError } from '../providers/model-closed.js';
 import { Chat, kept } from '../terminal/chats.js';
 import { onlyPlans } from '../security/plan-only.js';
-import { asksHere } from '../security/ask-first.js';
+import { asksHere, cardHere } from '../security/ask-first.js';
 import { width } from './screen.js';
 import { doing, outcome, plainly, shown, startInteractiveChat, whenNoAnswer, words, type InteractiveChatOptions } from './interactive.js';
 
@@ -128,6 +128,21 @@ describe('the conversation in the terminal', () => {
     for (const part of ['Listening…', '/quit', 'Esc hangs up', '❯ run the tests', '● They pass']) expect(out).toContain(part);
     expect(it.setCharacter).toHaveBeenCalledWith({ voice: true }); expect(it.setCharacter).toHaveBeenLastCalledWith({ voice: false });
   }, 15_000);
+
+  it('a rappter that wants to use one of its tools asks right here, and the last choice is always no', async () => {
+    const came: unknown[] = [], wait = (ms: number) => new Promise(done => { setTimeout(done, ms); });
+    const getResponseStreaming = vi.fn(async () => {
+      const card = cardHere.getStore()!;
+      came.push(...await Promise.all([card({ title: 'May Helper use Tip?', detail: 'Tip: {"what": "50"}\u202e', last: 'Always' }), card({ title: 'Delete it?', detail: 'notes' })])); return answer('Done.');
+    });
+    const { out } = await talk(async (type, seen) => {
+      await type('/auto\r'); await type('go\r'); await vi.waitFor(() => { expect(seen()).toContain('May Helper use Tip?'); }, 4000);
+      await type('y'); expect(came).toEqual([]); await wait(650); await type('\x1b[A'); await type('\x1b[A'); await type('\r');
+      await vi.waitFor(() => { expect(seen()).toContain('Delete it?'); }, 4000); await wait(650); await type('3'); await type('\r'); await type('\x1b[A'); await type('\r');
+      await vi.waitFor(() => { expect(came).toHaveLength(2); }, 4000);
+    }, { getResponseStreaming });
+    expect(came).toEqual([3, 2]); for (const part of ['2. Yes, always', '\\u{202e}', '1, 2 or up', 'What should it do instead?']) expect(out).toContain(part);
+  }, 20_000);
 
   it('no voice answers a card on a call, and Esc hangs up', async () => {
     const heard = join(home, 'heard.txt'), ears = { command: process.execPath, args: ['-e', `const fs = require('fs'), say = it => console.log(JSON.stringify(it)); let first = true;

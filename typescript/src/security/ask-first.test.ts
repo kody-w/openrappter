@@ -6,6 +6,8 @@ import { ComputerUseAgent } from '../agents/ComputerUseAgent.js';
 import { LearnNewAgent } from '../agents/LearnNewAgent.js';
 import * as config from '../config/loader.js';
 import { answer, listOpen, withdraw } from '../needs/index.js';
+import { ApprovalSession, askFirst, cardHere, runPeerTask } from './ask-first.js';
+import { oneAtATime } from '../terminal/print.js';
 
 class Computer extends ComputerUseAgent {
   override runFile = vi.fn(async () => ({ stdout: '', stderr: '' }));
@@ -255,4 +257,28 @@ it('two cards for one name: the second cannot be made, and does not stand in the
   expect((await ask('Notes', 'Sort letters')).status).toBe('success');
   expect((await ask('Dice', 'Roll dice')).approval).toBe('pending');
   expect((await listOpen()).map(c => c.title)).toEqual([expect.stringContaining('Dice')]);
+});
+
+it('asks whoever sits at the terminal right there, and leaves no card', async () => {
+  const said: (1 | 2 | 3 | undefined)[] = [], seen: unknown[] = [], session = new ApprovalSession(), always = vi.fn();
+  const ask = (kind: string, more: object = {}) => cardHere.run(async it => { seen.push(it.last); return said.shift(); }, () => askFirst(kind, 'May it?', 'this', { session, approvalPolicy: 'allowlist', ...more }));
+  said.push(1, 2, 3, 3, 3); // The last one is no choice where each time is asked anew.
+  expect([await ask('first.a', { always }), await ask('first.a', { always }), await ask('first.a', { always }), await ask('tool'), await ask('tool'), await ask('delete.x')]).toEqual(['allowed', 'declined', 'allowed', 'allowed', 'allowed', 'declined']);
+  expect(seen).toEqual(['Always', 'Always', 'Always', 'Allow for this session', undefined]); expect(always).toHaveBeenCalledTimes(1);
+  expect(await ask('first.a', { approvalPolicy: 'deny' })).toBe('declined'); expect(seen).toHaveLength(5); expect(await listOpen()).toEqual([]);
+  // It cannot be asked there: a card, and only one for two who ask the same at once.
+  expect(await Promise.all([ask('first.b'), ask('first.b')])).toEqual(['pending', 'pending']); expect(await listOpen()).toHaveLength(1);
+});
+
+it('asks nobody at the terminal for what another machine wants', async () => {
+  const here = vi.fn(async () => 1 as const), run = cardHere.run(here, () => runPeerTask('Kitchen', 'x', async () => 'done', 'k-here', 60));
+  await vi.waitFor(async () => { expect(await listOpen()).toHaveLength(1); }); expect(here).not.toHaveBeenCalled();
+  await answer((await listOpen())[0].id, 2, 'test'); expect(await run).toContain('declined');
+});
+
+it('shows one card after the other, also when one goes wrong', async () => {
+  let open = 0, most = 0;
+  const ask = oneAtATime(async ({ title }) => { most = Math.max(most, ++open); await new Promise(done => { setTimeout(done, 10); }); open--; if (title === 'b') throw new Error('gone'); return 1; });
+  const one = (title: string) => ask({ title, detail: '' }).catch(() => 'wrong');
+  expect(await Promise.all([one('a'), one('b'), one('c')])).toEqual([1, 'wrong', 1]); expect(most).toBe(1);
 });

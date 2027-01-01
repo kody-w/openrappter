@@ -133,7 +133,7 @@ body.talking #hello { display: none; } #signline.small { margin-top: 26px; displ
 button.nest { all: unset; position: relative; display: grid; place-items: center; width: 150px; height: 175px; cursor: pointer; border-radius: 50%; -webkit-tap-highlight-color: transparent; }
 button.nest:focus-visible { outline: 2px solid var(--focus); outline-offset: 10px; } button.nest:disabled { cursor: default; }
 .nest.tap1 .crack { stroke-dashoffset: 92; } .nest.tap2 .crack { stroke-dashoffset: 46; } .nest.tap1 .crack, .nest.tap2 .crack { transition: stroke-dashoffset .18s ease-out; }
-.nest.whole .egg { animation: rock 2.6s infinite ease-in-out; transform-origin: 50% 94%; } .nest.hit .egg { animation: hit .42s ease-out; transform-origin: 50% 94%; }
+.nest.whole .egg { animation: rock 2.6s infinite ease-in-out; transform-origin: 50% 94%; } .nest.hit .egg { animation: hit .42s ease-out; transform-origin: 50% 94%; } .nest.whole.hit .egg { animation: hit .42s ease-out, rock 2.6s .42s infinite ease-in-out; }
 @keyframes hit { 0% { transform: scale(1.08, .9); } 30% { transform: rotate(-11deg); } 60% { transform: rotate(9deg); } 100% { transform: rotate(0); } }
 @keyframes rock { 0%, 55%, 100% { transform: rotate(0); } 12% { transform: rotate(-7deg); } 26% { transform: rotate(7deg); } 40% { transform: rotate(-3deg); } }
 #herd .nest { width: 58px; height: 58px; }
@@ -859,7 +859,7 @@ body.dragging #drop { display: grid; }
   }
   function grow() { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 140) + "px"; document.body.classList.toggle("typed", !!box.value.trim()); showNow(); }
   // Whoever writes to an egg sees it stir: it has no ears yet, it wants to be tapped.
-  function stir() { var n = thread.querySelector("button.nest"); if (!n || n.disabled) return; n.classList.remove("whole", "hit"); void n.offsetWidth; n.classList.add("hit"); }
+  function stir() { var n = thread.querySelector("button.nest"); if (!n || n.disabled) return; n.classList.remove("hit"); void n.offsetWidth; n.classList.add("hit"); }
   function sendBox() { var w = box.value.trim(); if (now.kind === "egg") { stir(); return; } if (!w) return; box.value = ""; grow(); ask(w); }
   box.addEventListener("input", grow);
   box.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendBox(); } });
@@ -969,7 +969,7 @@ body.dragging #drop { display: grid; }
     return n;
   }
   function meet(next) {
-    drafts[now.key] = box.value;
+    drafts[now.to || now.key] = box.value;
     if (now.kind === "me") while (thread.firstChild) mine.appendChild(thread.firstChild); else thread.replaceChildren();
     now = next; hold(null);
     if (next.kind === "me") thread.appendChild(mine);
@@ -1110,7 +1110,7 @@ body.dragging #drop { display: grid; }
       faceOf(r, n.querySelector(".face"));
       open(n).then(function () {
         if (now !== egg) return;
-        drafts[r.key] = box.value; box.value = "";   // what was typed meanwhile is for the newborn, and not for the next egg
+        egg.to = r.key;   // what was typed, and still is until it stands there, is for the newborn and not for the next egg
         load({ t: "open-raptr", key: r.key }, false);
       });
     });

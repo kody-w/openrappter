@@ -16,6 +16,9 @@ if ($WithoutNode) {
     foreach ($name in 'node', 'winget', 'choco') { Check (-not (Get-Command $name -ErrorAction SilentlyContinue)) "$name is not there" }
 }
 
+# A person's computer does not say that it is a build machine. With that the build leaves the page out (typescript/scripts/build-page.mjs).
+Remove-Item Env:CI -ErrorAction SilentlyContinue
+
 # In a window of its own, as `irm ... | iex` runs it: no parameters, and Windows' own PowerShell.
 $env:OPENRAPPTER_NO_PROMPT = 'true'
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Raw -Encoding UTF8 '$root\install.ps1' | iex"

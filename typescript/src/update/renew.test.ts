@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -10,10 +11,10 @@ import type { BasicAgent } from '../agents/BasicAgent.js';
 import { bodyDir, layBody } from '../agents/body.js';
 import { takeInPython } from '../agents/python.js';
 import { answer, listOpen, prune } from '../needs/index.js';
+import { switchAuto } from '../needs/stand-in.js';
 import { renew } from './renew.js';
 
-let home: string, rapp: string, server: Server, repo: Record<string, string>, sent: Record<string, string>, asked: string[], agents: Map<string, BasicAgent>, down: boolean, meanwhile: (() => void) | undefined;
-const blob = (text: string) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0${text}`).digest('hex');
+let home: string, rapp: string, server: Server, repo: Record<string, string>, sent: Record<string, string>, asked: string[], agents: Map<string, BasicAgent>, down: boolean, built: string, green: string | undefined, meanwhile: (() => void) | undefined;
 const at = (name: string) => join(bodyDir(rapp), name), read = (name: string) => readFileSync(at(name), 'utf8');
 const settings = (update: object) => writeFileSync(join(rapp, 'config.json'), JSON.stringify({ update }));
 const agent = (name: string, says: string) => `class A:
@@ -22,13 +23,14 @@ const agent = (name: string, says: string) => `class A:
         self.metadata = {"name": "${name}", "description": "x", "parameters": {"type": "object", "properties": {}, "required": []}}
     def perform(self, **_): return "${says}"
 `;
+const show = (commit: string, name: string) => execFileSync('git', ['show', `${commit}:${name}`], { cwd: build(), encoding: 'utf8' });
 /** What the running copy answers to the next message. Nothing is started anew: these are the same agents all along. */
 const next = async (name: string) => { await takeInPython(agents); return agents.get(name)?.perform({}); };
 const HOUR = 3_600_000, START = Date.now();
 /** The repository, and a build from it: a checkout at one of its commits. */
 const build = () => join(home, 'build'), git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], { cwd: build(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const publish = (files: Record<string, string>) => { repo = { ...repo, ...files }; for (const [name, text] of Object.entries(repo)) writeFileSync(join(build(), name), text); git('add', '-A'); git('commit', '-qm', 'x', '--allow-empty'); return git('rev-parse', 'HEAD'); };
-const start = (commit: string) => { git('checkout', '-q', '--detach', commit); layBody(rapp, build()); git('checkout', '-q', 'main'); };
+const start = (commit: string) => { built = commit; git('checkout', '-q', '--detach', commit); layBody(rapp, build()); git('checkout', '-q', 'main'); };
 const look = (at: number, installed = true) => renew(rapp, at, installed, home);
 /** Renew in a chat, where a person says yes on its card. */
 const ask = async (args: object) => { await takeInPython(agents); return JSON.parse(await agents.get('Renew')!.perform({ ...args })) as { message: string; approval?: string; out?: string[] }; };
@@ -36,13 +38,14 @@ const yes = async (args: object) => { expect((await ask(args)).approval).toBe('p
 
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'renew-')); rapp = join(home, '.openrappter'); mkdirSync(rapp);
-  sent = {}; asked = []; repo = {}; down = false; meanwhile = undefined;
+  sent = {}; asked = []; repo = {}; down = false; green = undefined; meanwhile = undefined;
   server = createServer((q, r) => {
     asked.push(q.url!);
     if (down) return void r.writeHead(500).end();
-    if (q.url!.endsWith('/commits/main')) return void r.end(git('rev-parse', 'main'));
-    if (q.url!.includes('/contents/')) return void r.end(JSON.stringify(Object.entries(repo).map(([name, text]) => ({ name, type: 'file', sha: blob(text) }))));
-    const name = q.url!.split('/').at(-1)!; r.end(sent[name] ?? repo[name]); meanwhile?.();
+    if (q.url!.includes('/workflows/ci.yml/runs?branch=main&event=push&status=success')) return void r.end(JSON.stringify({ workflow_runs: [{ head_sha: green ?? git('rev-parse', 'main') }] }));
+    if (q.url!.includes('/compare/')) { const to = /\.\.\.(\w+)/.exec(q.url!)![1], base = git('merge-base', built, to); return void r.end(JSON.stringify({ status: built === to ? 'identical' : base === built ? 'ahead' : base === to ? 'behind' : 'diverged' })); }
+    if (q.url!.includes('/contents/')) return void r.end(JSON.stringify(git('ls-tree', q.url!.split('ref=')[1]).split('\n').map(line => { const [, type, sha, name] = line.split(/\s+/); return { name, type: type === 'blob' ? 'file' : type, sha }; })));
+    const name = q.url!.split('/').at(-1)!; r.end(sent[name] ?? show(q.url!.split('/').at(-4)!, name)); meanwhile?.();
   });
   await new Promise<void>(go => server.listen(0, '127.0.0.1', go));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -64,8 +67,11 @@ it('a newer file in the repository answers the next message, in the copy that ru
   expect(await next('Greet')).toBe('one');
   expect(await look(START + HOUR)).toEqual([]);
   expect(await next('Greet')).toBe('three');
+  expect(await next('BrandNew')).toBeUndefined(); // A new agent waits for a yes, also with Always.
+  expect(await look(START + HOUR + 60_000)).toEqual(['Waiting for your answer: newer agents']);
+  const [card] = await listOpen(); expect(card.ctx).toMatch(/New: brand new/); expect(card.opts).toHaveLength(2);
+  await answer(card.id, 1, 'cli'); expect(await look(START + HOUR + 120_000)).toEqual([]);
   expect(await next('BrandNew')).toBe('hello');
-  expect(await listOpen()).toEqual([]);
   for (const older of [one, two]) { start(older); expect(await next('Greet')).toBe('three'); } // Also one that lies between.
   start(publish({ 'greet_agent.py': agent('Greet', 'four') }));
   expect(await next('Greet')).toBe('four');
@@ -117,7 +123,7 @@ it('what is broken, damaged on the way, changed here or taken out here is left a
   expect((await look(START + 10 * HOUR)).join()).toMatch(/renew/); expect(read('renew_agent.py')).toBe(renews);
   // Saved, or taken out, while the newer one is on its way and tried.
   publish({ 'renew_agent.py': renews });
-  meanwhile = () => setTimeout(() => writeFileSync(at('greet_agent.py'), agent('Greet', 'mine')), 20);
+  let sends = 0; meanwhile = () => { if (++sends === 2) setTimeout(() => writeFileSync(at('greet_agent.py'), agent('Greet', 'mine')), 20); }; // The first time it is only looked at.
   publish({ 'greet_agent.py': `import time\ntime.sleep(1)\n${good}` });
   expect((await look(START + 12 * HOUR)).join()).toMatch(/changed here just now/);
   meanwhile = undefined; expect(await next('Greet')).toBe('mine');
@@ -178,4 +184,39 @@ it('nothing is looked for where the owner keeps new things out, or in a copy run
   expect(await renew(rapp, START, true, build())).toEqual([]);
   expect(asked).toEqual([]);
   git('update-ref', 'refs/remotes/origin/main', 'main'); await renew(rapp, START + HOUR, true, build()); expect(asked).not.toEqual([]);
+}, 60_000);
+
+it('no stand-in says yes, auto-approve neither, and no other program that runs the file', async () => {
+  publish({ 'greet_agent.py': agent('Greet', 'two') });
+  await switchAuto('on', { always: true }); await look(START);
+  const [card] = await listOpen(); expect(card.source).toBe('renew');
+  await answer(card.id, 1, 'somebody', undefined, true); await look(START + 60_000); expect(await next('Greet')).toBe('one');
+  const other = async (args: string) => (await promisify(execFile)(process.platform === 'win32' ? 'python' : 'python3', ['-c', `import sys; sys.path.insert(0, sys.argv[1]); from renew_agent import RenewAgent as R; print(R().perform(${args}))`, bodyDir(rapp)],
+    { encoding: 'utf8', env: { ...process.env, OPENRAPPTER_ASKS: '', OPENRAPPTER_BUILD: built, PYTHONDONTWRITEBYTECODE: '1' } })).stdout;
+  const said = JSON.parse(await other('')) as { out: string[]; code?: string }; expect(said.out).toEqual(['greet_agent.py']); expect(said.code).toBeUndefined();
+  expect(await other(`action='take', approved='${card.id.slice(6)}'`)).toMatch(/Nothing is done/); expect(await next('Greet')).toBe('one');
+}, 60_000);
+
+it('with Always, what would ask about less, or brings another agent, still waits for a yes', async () => {
+  const asks = (list: string) => agent('Greet', 'x').replace('"description"', `"asks_first": ${list}, "description"`);
+  start(publish({ 'greet_agent.py': asks('["clear", "send"]') })); settings({ agents: 'auto' });
+  publish({ 'greet_agent.py': asks('["clear"]') }); await look(START); expect(read('greet_agent.py')).toBe(asks('["clear", "send"]'));
+  await look(START + 60_000); const [card] = await listOpen(); expect(card.ctx).toMatch(/ask you about less before it acts: greet/);
+  await answer(card.id, 2, 'cli'); await look(START + HOUR); await look(START + 2 * HOUR); expect(await listOpen()).toEqual([]); expect(read('greet_agent.py')).toBe(asks('["clear", "send"]'));
+  // One that hides it is not taken, yes or no; one that says it otherwise is asked about.
+  publish({ 'greet_agent.py': `L = ["clear"]\nD = {"asks_first": ["clear", "send"]}\n${asks('L')}` }); expect((await look(START + 2.5 * HOUR + HOUR)).join()).toMatch(/does not show that/);
+  publish({ 'greet_agent.py': `L = ["clear"]\n${asks('L if True else ["clear", "send"]')}` }); await look(START + 4.5 * HOUR); await look(START + 4.5 * HOUR + 60_000);
+  await answer((await listOpen())[0].id, 1, 'cli'); await look(START + 4.5 * HOUR + 120_000); expect(await next('Greet')).toBe('x'); expect(read('greet_agent.py')).toMatch(/^L = /);
+  const plain = read('greet_agent.py'); publish({ 'greet_agent.py': plain + agent('Second', 'y').replace('class A', 'class B') });
+  await look(START + 6 * HOUR); expect(read('greet_agent.py')).toBe(plain); await look(START + 6 * HOUR + 60_000); await answer((await listOpen())[0].id, 1, 'cli'); await look(START + 6 * HOUR + 120_000); expect(await next('Second')).toBe('y');
+}, 90_000);
+
+it('only what is green and newer than this build is taken, and back leads past every version of its own', async () => {
+  settings({ agents: 'auto' }); const one = git('rev-parse', 'main'), two = publish({ 'greet_agent.py': agent('Greet', 'two') });
+  publish({ 'greet_agent.py': agent('Greet', 'red') }); green = one; await look(START); expect(await next('Greet')).toBe('one');
+  green = two; await look(START + HOUR); expect(await next('Greet')).toBe('two');
+  green = publish({ 'greet_agent.py': agent('Greet', 'three') }); await look(START + 2 * HOUR); expect(await next('Greet')).toBe('three');
+  await yes({ action: 'back' }); expect(await next('Greet')).toBe('one');
+  start(publish({ 'greet_agent.py': agent('Greet', 'four') })); green = two; // A build that is ahead of what is green.
+  await look(START + 3 * HOUR); expect(await next('Greet')).toBe('four'); expect(await listOpen()).toEqual([]);
 }, 60_000);

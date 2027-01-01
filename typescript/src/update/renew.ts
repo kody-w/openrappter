@@ -12,7 +12,7 @@ import { hasCheckout, installFolder, isInstalled, updateSettings } from './state
 const hour = 3_600_000, FILE = 'renew_agent.py';
 const [take, always] = [1, 3];
 /** `always` and `declined`: the sets whose card was answered so. It counts once, so that a setting changed back by hand holds, and a no outlives its card. */
-interface Seen { at: number; code?: string; out?: string[]; always?: string[]; declined?: string[] }
+interface Seen { at: number; code?: string; out?: string[]; marks?: string; /** The set of which everything that needs no answer is in already. */ rest?: string; always?: string[]; declined?: string[] }
 
 /** A copy with commits that the main line does not have, or where nobody can say. */
 const ofItsOwn = (root: string) => { try { return hasCheckout(root) && Number(execFileSync('git', ['rev-list', '--count', 'refs/remotes/origin/main..HEAD'], { cwd: root, encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })) > 0; } catch { return true; } };
@@ -31,31 +31,38 @@ export async function renew(home: string, now = Date.now(), installed = isInstal
   const keep = (next: Partial<Seen>) => { seen = { ...seen, ...next }; mkdirSync(join(home, 'update'), { recursive: true, mode: 0o700 }); writeFileSync(note, JSON.stringify(seen), { mode: 0o600 }); };
   const ask = async (args: Record<string, unknown>) => {
     const agent = (await agentsIn(bodyDir(home), [FILE])).get('Renew') as PythonAgent | undefined;
-    return agent && JSON.parse(await allowedByOwner(agent, args)) as { status: string; message: string; code?: string; out?: string[]; left?: number };
+    return agent && JSON.parse(await allowedByOwner(agent, args)) as { status: string; message: string; code?: string; out?: string[]; marks?: string; left?: number; waits?: string[] };
   };
   if (now - seen.at >= (how === 'auto' ? hour : 6 * hour)) {
     const found = ofItsOwn(root) ? undefined : await ask({ action: 'look' }); // Undefined, too: the owner took the agent out, and that is an answer.
     if (found && found.status !== 'success') { keep({ at: now }); return ['Could not look for newer agent files; check the network']; } // An open card stays.
-    keep({ at: now, code: found?.out?.length ? found.code : undefined, out: found?.out });
+    keep({ at: now, code: found?.out?.length ? found.code : undefined, out: found?.out, marks: found?.marks });
   }
   const { code, out = [], always: used = [], declined = [] } = seen, card = code && `renew-${code}`;
   await clear(card);
-  if (!code || !card || how === 'ask' && declined.includes(code)) return [];
-  const said = await readAnswer(card, home);
-  if (said?.choice === always && !said.standIn && how === 'ask' && !used.includes(code)) {
+  if (!code || !card || (how === 'ask' || seen.rest === code) && declined.includes(code)) return [];
+  // Nobody answers this for the owner, nor does auto-approve: there is no trial that puts a bad one back by itself.
+  const answered = await readAnswer(card, home), said = answered?.standIn && answered.choice !== 2 ? null : answered;
+  const alone = how === 'auto' && seen.rest !== code;
+  if (said?.choice === always && how === 'ask' && !used.includes(code)) {
     const { path, data } = config(home); // Only the owner's own word changes what happens from now on.
     save(path, JSON.stringify({ ...data, update: { ...(data.update as object | undefined), agents: 'auto' } }, null, 2));
     keep({ always: [...used, code].slice(-50) });
   }
-  if (how !== 'auto' && said?.choice !== take && said?.choice !== always) {
+  if (!alone && said?.choice !== take && said?.choice !== always) {
     if (said) { keep({ declined: [...declined, code].slice(-50) }); return []; }
-    if (!await get(card, home)) await create('Take newer agents? No restart.', ['Take', 'Not now', 'Always'], { id: card, class: 'update', source: 'renew', gateway: false,
-      ctx: `Newer in the repository: ${out.map(name => name.replace(/_agent\.py$/, '').replaceAll('_', ' ')).join(', ')}. Each is tried first, and the next message uses it. To return: raptr "Renew back". Always: from now on this computer takes newer agent files without asking.` }, home);
+    if (!await get(card, home)) await create('Take newer agents? No restart.', ['Take', 'Not now', ...(how === 'ask' ? ['Always'] : [])], { id: card, class: 'other', source: 'renew', gateway: false,
+      ctx: [`Newer in the repository, where its tests are green: ${out.map(name => name.replace(/_agent\.py$/, '').replaceAll('_', ' ')).join(', ')}.`, seen.marks, 'Each is tried first, and the next message uses it. To return: raptr "Renew back".',
+        how === 'ask' && 'Always: from now on this computer takes newer versions of the agents it has without asking. It still asks about a new agent, and about one that would ask you about less before it acts.'].filter(Boolean).join(' ') }, home);
     return ['Waiting for your answer: newer agents'];
   }
   keep({ at: now, code: undefined, out: undefined }); // Tried once: one that cannot be used here is not fetched again every minute.
-  const done = await ask({ action: 'take', approved: code });
+  const done = await ask({ action: 'take', approved: code, careful: alone });
   // Something else came out since the yes: that is looked at anew, and asked anew.
   if (done?.status === 'asks') keep({ at: 0 });
+  if (alone && done?.waits?.length) { // What is left needs the person: a card, at the next pass.
+    const rest = await ask({ action: 'look' });
+    if (rest?.status === 'success' && rest.out?.length) keep({ code: rest.code, out: rest.out, marks: rest.marks, rest: rest.code });
+  }
   return done?.left ? [`Some newer agent files cannot be used here: ${done.message.split('\n- ').slice(1).join('; ')}`] : [];
 }

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -26,8 +27,13 @@ __manifest__ = {
 }
 
 REPO, FOLDER = "kody-w/openrappter", "organs/body"
-API = os.environ.get("OPENRAPPTER_RENEW_API", "https://api.github.com")  # Another address is for a test.
-RAW = os.environ.get("OPENRAPPTER_RENEW_RAW", "https://raw.githubusercontent.com")
+def address(key, real):
+    """Another address is for a test, and only on this computer: the card names the repository."""
+    other = os.environ.get(key, "")
+    return other if other.startswith("http://127.0.0.1:") else real
+
+
+API, RAW = address("OPENRAPPTER_RENEW_API", "https://api.github.com"), address("OPENRAPPTER_RENEW_RAW", "https://raw.githubusercontent.com")
 NAME = re.compile(r"[A-Za-z]\w*_agent\.py")
 MOST = 1024 * 1024
 TROUBLE = (OSError, ValueError, KeyError, TypeError, http.client.HTTPException)  # No network, a line cut off, or an answer that is none.
@@ -60,7 +66,7 @@ if "Renew" in found:
     with open("body/laid.json", "w") as f: f.write("{}")
     os.environ["AGENTS_PATH"] = os.path.abspath("agents")
     if json.loads(found["Renew"].perform(action="back"))["status"] != "success" or not {"take", "back"} <= set(found["Renew"].metadata["asks_first"]): sys.exit("it could not go back")
-print("\\n" + json.dumps(sorted(found)), flush=True)
+print("\\n" + json.dumps({n: a.metadata.get("asks_first") if isinstance(a.metadata.get("asks_first"), list) else [] for n, a in found.items()}), flush=True)
 os._exit(0)
 """
 
@@ -107,20 +113,29 @@ def put(path, data):
 
 
 def trial(name, data):
-    """The agents in it, or why it cannot be used."""
+    """The agents in it, each with what it asks the person about first, or why it cannot be used."""
     try:
         ast.parse(data)
         env = {k: v for k, v in os.environ.items() if k != "OPENRAPPTER_TOKEN"}
         with tempfile.TemporaryDirectory() as empty:
             r = subprocess.run([sys.executable, "-c", TRIAL, name], input=data, capture_output=True, timeout=20, cwd=empty, env=env)
         if r.returncode:
-            return [], (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["it stopped"])[-1]
+            return {}, (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["it stopped"])[-1]
         found = json.loads(r.stdout.decode("utf-8").strip().splitlines()[-1])
         return found, "" if found else "there is no agent in it"
     except (SyntaxError, ValueError, IndexError) as e:
-        return [], f"it cannot be read ({e})"
+        return {}, f"it cannot be read ({e})"
     except subprocess.TimeoutExpired:
-        return [], "it did not load within 20 seconds"
+        return {}, "it did not load within 20 seconds"
+
+
+def asks(data):
+    """What a file says its agents ask the person about first. Only read, never run. None: it cannot be read."""
+    try:
+        nodes = [(k, v) for d in ast.walk(ast.parse(data)) if isinstance(d, ast.Dict) for k, v in zip(d.keys, d.values)]
+    except (SyntaxError, ValueError):
+        return None
+    return {one.value for k, v in nodes if isinstance(k, ast.Constant) and k.value == "asks_first" and isinstance(v, (ast.List, ast.Tuple)) for one in v.elts if isinstance(one, ast.Constant)}
 
 
 class Body:
@@ -130,6 +145,7 @@ class Body:
     def __init__(self):
         home = Path(os.environ["AGENTS_PATH"]).parent if os.environ.get("AGENTS_PATH") else Path(os.environ.get("OPENRAPPTER_HOME") or Path.home() / ".openrappter")
         self.dir = home / "body"
+        self.got, self.less = {}, []
         self.laid, self.fresh = self.read("laid.json"), self.read("fresh.json", {})
 
     def read(self, note, none=None):
@@ -171,11 +187,36 @@ class Body:
         self.note("laid.json", name, sha(data) if data is not None else None)
         return True
 
+    def newest(self):
+        """The newest commit of the main branch whose tests are green, or None when this build holds it already."""
+        runs = json.loads(fetch(f"{API}/repos/{REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1"))["workflow_runs"]
+        commit = runs[0]["head_sha"] if runs else ""
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("the repository names no commit whose tests are green")
+        build = os.environ.get("OPENRAPPTER_BUILD", "")
+        if not re.fullmatch(r"[0-9a-f]{8,40}|v[\w.+-]+", build):
+            raise ValueError("I cannot tell which build of OpenRappter this is, and so not what is newer")
+        try:  # The second page leaves out the files, which can be many.
+            stands = json.loads(fetch(f"{API}/repos/{REPO}/compare/{build}...{commit}?per_page=1&page=2"))["status"]
+        except urllib.error.HTTPError as e:
+            raise ValueError("this build is not one of the repository's, so I cannot tell what is newer" if e.code == 404 else str(e)) from e
+        if stands == "diverged":
+            raise ValueError("this build has commits of its own, so I cannot tell what is newer")
+        return commit if stands == "ahead" else None
+
+    def bytes(self, name, commit, want):
+        if name not in self.got:
+            data = fetch(f"{RAW}/{REPO}/{commit}/{FOLDER}/{name}")
+            if blob(data) != want:
+                raise ValueError("what arrived is not what the repository lists")
+            self.got[name] = data
+        return self.got[name]
+
     def news(self):
         """-> (commit, {name: git's name for the newer bytes}, [names that were changed or taken out here])"""
-        commit = fetch(f"{API}/repos/{REPO}/commits/main", "application/vnd.github.sha").decode().strip()
-        if not re.fullmatch(r"[0-9a-f]{40}", commit):
-            raise ValueError("the repository did not say what its newest commit is")
+        commit = self.newest()
+        if not commit:
+            return "", {}, []
         out, own = {}, []
         for f in json.loads(fetch(f"{API}/repos/{REPO}/contents/{FOLDER}?ref={commit}")):
             name = f["name"]
@@ -188,6 +229,13 @@ class Body:
                 own.append(name)
             else:
                 out[name] = f["sha"]
+        for name, want in out.items():
+            try:
+                old, now = asks(self.has(name) or b""), asks(self.bytes(name, commit, want))
+            except TROUBLE:
+                continue  # Taking it says why.
+            if old and now is not None and old - now:
+                self.less.append(name)
         return commit, out, own
 
 
@@ -208,6 +256,8 @@ class RenewAgent(BasicAgent):
     def perform(self, action="look", approved="", **kwargs):
         if os.environ.get("OPENRAPPTER_FOR_MEMBER") == "1" and action != "look":
             return answer("This computer renews its own agents. Another one cannot ask for it.", "error")
+        if action != "look" and os.environ.get("OPENRAPPTER_ASKS") != "1":  # Before any code is compared: a model has read it.
+            return answer("Nothing is done: only OpenRappter can ask the person without the model answering for them.", "error")
         try:
             body = Body()
         except (OSError, ValueError):
@@ -222,39 +272,49 @@ class RenewAgent(BasicAgent):
         if not out:
             return answer("The agent files are the newest." + stays, out=[])
         code = sha(json.dumps(out, sort_keys=True).encode())[:16]
+        new = [n for n in out if body.has(n) is None]
+        marks = (f" New: {called(new)}." if new else "") + (f" Would ask you about less before it acts: {called(body.less)}." if body.less else "")
         if action != "take":
-            return answer(f"Newer in the repository: {called(out)}. No restart is needed: Renew take.{stays}", out=sorted(out), code=code, commit=commit)
+            return answer(f"Newer in the repository: {called(out)}.{marks} No restart is needed: Renew take.{stays}", out=sorted(out), marks=marks.strip(),
+                          **({"code": code} if os.environ.get("OPENRAPPTER_ASKS") == "1" else {}))
         if approved != code:
             return self.ask(f"Take newer versions of {len(out)} agent file{'s' if len(out) > 1 else ''}?",
-                            f"{called(out)}, from the main branch of {REPO}. Each is tried first. No restart: the next message uses them, and Renew back returns to these.{stays}", code)
-        return self.take(body, commit, out)
+                            f"{called(out)}, from the main branch of {REPO}, where its tests are green.{marks} Each is tried first. No restart: the next message uses them, and Renew back returns to those from before.{stays}", code)
+        # Without a person's yes to this very set (typescript/src/update/renew.ts), what is new or asks less waits for one.
+        return self.take(body, commit, out, {*new, *body.less} if kwargs.get("careful") else None)
 
     def ask(self, title, detail, code):
-        if os.environ.get("OPENRAPPTER_ASKS") != "1":
-            return answer(f"{title}\n{detail}\nNothing is done: only OpenRappter can ask the person without the model answering for them.", "error")
         return answer(f"{title}\n{detail}\nNothing is done yet.", "asks", title=title, detail=detail, approved=code)
 
-    def take(self, body, commit, out):
-        took, left = [], []
+    def take(self, body, commit, out, wait=None):
+        took, left, waits = [], [], sorted(wait or ())
         for name, want in sorted(out.items()):
+            if name in waits:
+                continue
             try:
-                data = fetch(f"{RAW}/{REPO}/{commit}/{FOLDER}/{name}")
+                data = body.bytes(name, commit, want)
             except TROUBLE as e:
                 left.append(f"{called([name])}: {e}")
-                continue
-            if blob(data) != want:
-                left.append(f"{called([name])}: what arrived is not what the repository lists")
                 continue
             old = body.has(name)
             if old is not None and blob(old) == want:  # Another take was faster, and keeps what was there before it.
                 continue
             found, wrong = trial(name, data)
-            if not wrong and old is not None and not set(trial(name, old)[0]) <= set(found):
+            had = trial(name, old)[0] if old is not None and not wrong else {}
+            if not had.keys() <= found.keys():
                 wrong = "an agent that is in use here is missing from it"
+            elif name not in body.less and any(set(had[n]) - set(found[n]) for n in had):
+                wrong = "it would ask you about less before it acts, and the file does not show that"
+            elif not wrong and wait is not None and found.keys() - had.keys():
+                waits.append(name)  # Another agent in a file that is known is a new agent, too.
+                continue
             if wrong:
                 left.append(f"{called([name])}: {wrong}")
                 continue
-            if old is not None:
+            about = body.fresh.get(name, {})
+            if about.get("back") and old is not None and sha(old) == about.get("put"):
+                pass  # The way back leads to what was there before Renew, not to one of its own that may be as bad.
+            elif old is not None:
                 put(body.dir / "before" / name, old)
             else:
                 (body.dir / "before" / name).unlink(missing_ok=True)
@@ -262,9 +322,9 @@ class RenewAgent(BasicAgent):
                 left.append(f"{called([name])}: it was changed here just now")
                 continue
             took.append(name)
-        said = (f"In use from the next message on, without a restart: {called(took)} (from {commit[:8]}). Renew back returns to the versions from before." if took else "Nothing was put in." if left else "These are in use here already.") \
+        said = (f"In use from the next message on, without a restart: {called(took)} (from {commit[:8]}). Renew back returns to the versions from before." if took else "Nothing was put in." if left or waits else "These are in use here already.") \
             + ("\nLeft as they were:\n- " + "\n- ".join(left) if left else "")
-        return answer(said, "success" if took or not left else "error", took=took, left=len(left))
+        return answer(said, "success" if took or not left else "error", took=took, left=len(left), waits=waits)
 
     def back(self, body, approved):
         can = {}

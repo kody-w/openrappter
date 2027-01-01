@@ -475,7 +475,7 @@ const now = learn.getLoadedAgents();
 
     let userMessage: Message = { role: 'user', content: message + this.hint(message), ...(pictures.length ? { images: pictures } : {}) };
     add(history, userMessage);
-    const plain = await this.byItself(message, history, add, signal, onDelta);
+    const plain = pictures.length ? undefined : await this.byItself(message, history, add, signal, onDelta);
     if (plain) return plain;
 
     let rounds = 0;
@@ -796,7 +796,8 @@ const now = learn.getLoadedAgents();
     const by = agent ? undefined : [...this.agents.values()].find((one): one is RappterAgent => one instanceof RappterAgent && offered(one)), whom = by?.called(agentName);
     if (by && whom) {
       let given: unknown; try { given = JSON.parse(tc.function.arguments || '{}'); } catch { /* Then what the person said. */ }
-      const words = Object.values(given && typeof given === 'object' ? given : {}).filter((it): it is string => typeof it === 'string' && !!it.trim()).join('\n') || typed.getStore();
+      const args = (given && typeof given === 'object' ? given : {}) as Record<string, unknown>, said = (it: unknown): it is string => typeof it === 'string' && !!it.trim();
+      const words = said(args.question) ? args.question : Object.values(args).filter(said).join('\n') || typed.getStore();
       return this.executeToolCall({ ...tc, function: { name: by.metadata.name, arguments: JSON.stringify({ to: whom, question: words }) } }, signal, after);
     }
 

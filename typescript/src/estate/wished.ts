@@ -5,7 +5,7 @@
 const THING = '(?:ai |local |loose |old |scattered )*(?:agents|skills|agent files|skill files|ais|ai estate|agent\\.?pys?|skill\\.?mds?)';
 const THINGS = `(?:(?:all|every one|of|the|my|our|these|those)\\s+)*${THING}(?:(?:\\s*,\\s*(?:and\\s+|or\\s+)?|\\s+and\\s+|\\s+or\\s+|\\s*&\\s*)(?:(?:all|the|my)\\s+)*${THING})*`;
 const WHERE = '(?:\\s+(?:that\\s+are\\s+|that\\s+i\\s+have\\s+|i\\s+have\\s+|which\\s+are\\s+)?(?:scattered\\s+|spread\\s+|lying\\s+around\\s+|hidden\\s+)?(?:(?:all\\s+)?(?:over|across|around|on|in|from)\\s+)?(?:all\\s+(?:over\\s+)?)?(?:this|my|the)\\s+(?:whole\\s+|entire\\s+)?(?:computer|mac|macbook|pc|laptop|machine|drive|hard drive|disk))?';
-const SORT = '(?:organi[sz]e|sort(?:\\s+out)?|consolidate|arrange|clean\\s+up|tidy\\s+up)', FIND = '(?:find|look\\s+for|search\\s+for|collect|gather|scan\\s+for)';
+const SORT = '(?:organi[sz]e|sort(?:\\s+out)?|consolidate|arrange)', FIND = '(?:find|look\\s+for|search\\s+for|collect|gather|scan\\s+for)';
 const THEM = '(?:\\s+(?:them|these|it)(?:\\s+all)?)?(?:\\s+(?:up|out|together|in order|into rappters))?';
 const LEAD = '(?:(?:can|could|would|will)\\s+you\\s+)?(?:please\\s+)?', END = '(?:\\s+for\\s+me)?(?:\\s*,?\\s*please)?[.!?\\s]*';
 const RE = (words: string) => new RegExp(`^\\s*${LEAD}${words}${END}$`, 'i');
@@ -15,6 +15,7 @@ const LOOK = RE(`${FIND}\\s+(?:me\\s+)?${THINGS}${WHERE}`), MINE = /\b(?:all|my|
 /** What to ask Estate for, when that is all they want. */
 export function wished(message: string): 'build' | 'look' | undefined {
   if (message.length > 240 || !MINE.test(message)) return;
+  if (!/agent|estate|\bais\b|\.?mds?\b/i.test(message) && !/computer|mac|pc|laptop|machine|drive|disk/i.test(message)) return; // "Organize my skills" can be about a CV.
   return BUILD.some(re => re.test(message)) ? 'build' : LOOK.test(message) ? 'look' : undefined;
 }
 

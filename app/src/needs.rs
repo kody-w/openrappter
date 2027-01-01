@@ -397,6 +397,16 @@ fn private(p: &Path) -> std::io::Result<()> { use std::os::unix::fs::Permissions
 #[cfg(not(unix))]
 fn private(_: &Path) -> std::io::Result<()> { Ok(()) }
 
+/// What a card says under its title, on this screen only. The gateway's "Done" card can go to a phone or another computer, so it does not carry what came
+/// of it: that waits in a file here (typescript/src/gateway/later.ts, `noteOnce`).
+pub fn told_here(home: &Path, n: &Need) -> Option<String> {
+    let kept = || {
+        let id = n.id.strip_prefix("done-").filter(|i| n.source.as_deref() == Some("done") && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))?;
+        fs::read_to_string(home.join("done").join(format!("{id}.txt"))).ok().map(|t| t.trim().to_string())
+    };
+    kept().or_else(|| n.ctx.clone()).filter(|t| !t.is_empty())
+}
+
 /// The person's home folder on any desktop.
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
@@ -405,6 +415,15 @@ pub fn home() -> PathBuf {
 #[cfg(test)]
 mod page_tests {
     use super::*;
+    #[test]
+    fn what_came_of_it_is_shown_here_and_is_not_on_the_card() {
+        let h = std::env::temp_dir().join(format!("told-here-{}", std::process::id())); fs::create_dir_all(h.join("done")).unwrap();
+        fs::write(h.join("done/abc.txt"), "3 rappters are ready.\n").unwrap(); fs::write(h.join("other.txt"), "x").unwrap();
+        let card = |id: &str, from: &str| { let mut n = Need::new(id, "Done: Make these rappters", vec![NeedOption::new("Got it")]).source(from); n.ctx = Some("as it was".into()); n };
+        assert_eq!(told_here(&h, &card("done-abc", "done")).as_deref(), Some("3 rappters are ready."));
+        for (id, from) in [("done-abc", "twin"), ("done-none", "done"), ("done-../other", "done"), ("abc", "done")] { assert_eq!(told_here(&h, &card(id, from)).as_deref(), Some("as it was"), "{id}"); }
+        fs::remove_dir_all(&h).unwrap();
+    }
 
     #[test]
     fn a_card_carries_its_page_and_old_cards_still_read() {

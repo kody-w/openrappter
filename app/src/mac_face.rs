@@ -1231,7 +1231,7 @@ fn refresh(a: &mut App, focus: bool) {
         let page = n.page.as_deref().filter(|p| html && !p.trim().is_empty() && p.len() <= openrappter::ui_page::MAX)
             .and_then(|p| openrappter::ui_page::keep(&creature_home(), p.as_bytes()));
         if let Some(sha) = page { spec.push(page_spec(a, &sha, "", "")); }
-        else if let Some(ctx) = n.ctx.as_deref().filter(|c| !c.is_empty()) { put_label(&mut parts, &mut spec, &for_this_device(ctx), 13.0, false, 6); }
+        else if let Some(ctx) = openrappter::needs::told_here(&creature_home(), n) { put_label(&mut parts, &mut spec, &for_this_device(&ctx), 13.0, false, if n.id.starts_with("done-") { 14 } else { 6 }); }
         let first = n.opts.iter().position(|o| o.rec == Some(true)).unwrap_or(0);
         for (i, o) in n.opts.iter().enumerate() { put_button(a, &mut parts, &mut spec, &for_this_device(&o.label), 100 + i as isize, i == first); }
         // A card that can be steered takes one typed line too; Return sends it. It gets the keyboard only when clicked.

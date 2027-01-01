@@ -763,7 +763,7 @@ mod win {
         let mut y = px(20);
         if let Some(n) = &v.need {
             words(a, &for_this_device(&n.title), a.big, &mut y, px(10));
-            if let Some(ctx) = n.ctx.as_deref().filter(|c| !c.is_empty()) { words(a, &for_this_device(ctx), a.small, &mut y, px(8)); }
+            if let Some(ctx) = openrappter::needs::told_here(&openrappter::record::default_home(), n) { words(a, &for_this_device(&ctx), a.small, &mut y, px(8)); }
             y += px(10);
             let first = n.opts.iter().position(|o| o.rec == Some(true)).unwrap_or(0);
             for (i, o) in n.opts.iter().enumerate() { part(a, 0, "BUTTON", &for_this_device(&o.label), if i == first { BS_DEFPUSHBUTTON } else { 0 }, y, px(38), 100 + i as isize, a.small); y += px(46); }

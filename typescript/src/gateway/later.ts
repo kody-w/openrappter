@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { HOME_DIR } from '../env.js';
 import type { Assistant, Step } from '../agents/Assistant.js';
@@ -13,7 +13,7 @@ import { ownTalk } from './whose-memory.js';
 import { OWN, askedIn, handOver, isSet, onScreen } from './reminders.js';
 import { mendDue } from '../estate/mend.js';
 import { noteDue } from '../story/week.js';
-import { create, get, readAnswer } from '../needs/index.js';
+import { create, get, readAnswer, withdraw } from '../needs/index.js';
 import { answerUsed, blocked, waitsForCard, type Waiting, typed } from '../security/ask-first.js';
 
 export const offlineReply = "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.";
@@ -111,6 +111,20 @@ const wait = (one: Asked) => {
 };
 
 /**
+ * A card can go to a phone, another computer or a stand-in, and what came of it can be private. So the card says only that it is done; the words stay in a file
+ * here, and whoever draws the card on this screen puts them on it (`told_here` in app/src/needs.rs, `raptr needs`).
+ */
+async function noteOnce(id: string, asked: string, said: string, well: boolean) {
+  const dir = join(process.env.OPENRAPPTER_HOME || HOME_DIR, 'done'), note = `done-${id}`;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const name of readdirSync(dir)) try { if (Date.now() - statSync(join(dir, name)).mtimeMs > 7 * 86_400_000) rmSync(join(dir, name)); } catch { /* Gone already. */ }
+  const file = join(dir, `${id}.txt`), before = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  if (before.split('\n\n').includes(said)) return; // Two that waited for the same card: one note.
+  writeFileSync(file, `${before ? `${before}\n\n` : ''}${said}`.slice(0, 4000), { mode: 0o600 });
+  if (!await get(note)) await create(`${well ? 'Done' : 'That did not work'}: ${asked.replace(/\?$/, '').slice(0, 160)}`, ['Got it'], { id: note, class: 'other', source: 'done', gateway: false, ttl: 86_400 });
+}
+
+/**
  * Once a card is approved, do what it names and say so where it was asked for. Nothing more: what was learned is not used until
  * somebody asks. No turn of the assistant, which could fall between the words of somebody who is writing there.
  */
@@ -139,7 +153,7 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
       const tell = async (said: string) => {
         told++;
         for (const { question, once } of asked()) try { // As they are now: one can have been deleted.
-          if (once) { const [first, ...rest] = said.split('\n'), long = first.length > 200; await create(long ? `${first.slice(0, 199)}…` : first, ['Got it'], { class: 'other', source: 'done', gateway: false, ...(long || rest.length ? { ctx: long ? said : rest.join('\n') } : {}) }); }
+          if (once) await noteOnce(id, card?.title ?? '', said, result.status === 'success');
           else if (question.channel === 'webchat') server.deliverChat(question.sessionId, `card_${id}_${told}`, said);
           else await channels.sendMessage({ channelId: question.channel, conversationId: question.conversationId, content: said });
           news.set(place(question), [...news.get(place(question)) ?? [], `OpenRappter told the person here: ${said}`].slice(-5));
@@ -177,7 +191,11 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   const told = heard ? { ...question, text: `[Since your last answer. ${heard.join(' ')}]\n\n${question.text}` } : question;
   try {
     const go = () => typed.run(once ? '' : question.text, () => askedIn.run(once ? OWN : from(question), () => answer(assistant, told, relay, signal, ran)));
-    return await waitsForCard.run(waiting => { noted.push(waiting); }, go);
+    return await waitsForCard.run(waiting => {
+      // Called off while it was still looking: nobody would act on that card any more.
+      if (signal?.aborted && !waitingForCards.some(({ card }) => card === waiting.card)) void withdraw(waiting.card).catch(() => {});
+      noted.push(waiting);
+    }, go);
   } catch (error) {
     if (heard && !turn.deleted) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;

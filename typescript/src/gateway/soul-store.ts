@@ -6,6 +6,7 @@
  * into live souls (see RappterManager.restoreSouls).
  */
 
+import { statSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { HOME_DIR } from '../env.js';
 import * as path from 'node:path';
@@ -67,6 +68,11 @@ export class SoulStore {
     } catch {
       return undefined;
     }
+  }
+
+  /** Whether there is surely no file of it. */
+  gone(id: string): boolean {
+    try { statSync(this.filePath(id)); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
   }
 
   /** List all persisted configs, skipping corrupt or invalid files. */

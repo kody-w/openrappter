@@ -687,8 +687,12 @@ export class RappterManager {
 
   /** As it is on the disk now, after some were made or taken back: the new ones start, those that are gone stop. */
   async inStep(): Promise<void> {
-    const saved = new Set((await this.store.list()).map(one => one.id));
-    for (const id of this.fromDisk) if (!saved.has(id)) { await this.unloadSoul(id); this.fromDisk.delete(id); }
+    const saved = new Map((await this.store.list()).map(one => [one.id, JSON.stringify(one)]));
+    for (const id of this.fromDisk) {
+      const now = saved.get(id), soul = this.souls.get(id);
+      // A folder or file that cannot be read for a moment is not one that is gone.
+      if (now ? soul && now !== JSON.stringify(soul.config) : this.store.gone(id)) { await this.unloadSoul(id); this.fromDisk.delete(id); }
+    }
     await this.restoreSouls();
   }
 

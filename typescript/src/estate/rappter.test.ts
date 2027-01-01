@@ -366,7 +366,7 @@ class Mail(BasicAgent):
   it('runs those made meanwhile, and stops those that were taken back', async () => {
     const all = new RappterManager(new Map(), new SoulStore(join(dir, 'souls'))), ids = () => all.listSouls().map(one => one.id).sort();
     await all.loadSoul({ id: 'default', name: 'D', description: 'x' }); make('helper'); await all.inStep(); expect(ids()).toEqual(['default', 'helper']);
-    rmSync(join(dir, 'souls/helper.json')); make('maker'); await all.inStep(); expect(ids()).toEqual(['default', 'maker']);
+    rmSync(join(dir, 'souls/helper.json')); make('maker'); await all.inStep(); expect(ids()).toEqual(['default', 'maker']); make('maker', { description: 'Another' }); await all.inStep(); expect(all.listSouls().find(one => one.id === 'maker')?.description).toBe('Another');
   });
 
   it('passes over the damaged ones, gives no name away where others read, and stays small however many there are', async () => {

@@ -20,6 +20,7 @@ If no explicit action is provided, the agent infers intent from the query:
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -42,11 +43,27 @@ except ModuleNotFoundError:
     def is_protected_file(path) -> bool:
         """Loaded alone, without the rules: nothing in the OpenRappter home may be written, the workspace included."""
         def real(p):
-            return os.path.normcase(os.path.realpath(os.path.expanduser(str(p)))).lower()
+            text = os.path.normcase(os.path.realpath(os.path.expanduser(str(p)))).lower()
+            return re.sub(r'^\\\\\?\\(?:(unc\\)|(?=[a-z]:))', lambda m: '\\\\' if m[1] else '', text)  # Windows can give the long spelling back.
+
+        def which(p):
+            try:
+                it = os.stat(p)
+                number = it.st_ino & 0xFFFFFFFFFFFFFFFF
+                return (it.st_dev & 0xFFFFFFFF, number) if number not in (0, 0xFFFFFFFFFFFFFFFF) else None
+            except (OSError, ValueError):
+                return None
         homes = [real(os.getenv("OPENRAPPTER_HOME") or "~/.openrappter")]
         if os.getenv("OPENRAPPTER_NEEDS_DIR"):
             homes.append(real(os.environ["OPENRAPPTER_NEEDS_DIR"]))
         at = real(path)
+        if re.match(r'[a-z]:|\\\\', at) and ('?' in at or ':' in at[2:] or re.match(r'\\\\(\.|localhost|127\.[^\\]*)\\|[a-z]:\\\$extend(\\|$)', at)):
+            return True  # It does not say plainly where it lies.
+        known, up = {which(home) for home in homes} - {None}, at
+        while os.path.dirname(up) != up:
+            up = os.path.dirname(up)
+            if which(up) in known:
+                return True
         return any(at == home or at.startswith(home + os.sep) for home in homes)
 
 

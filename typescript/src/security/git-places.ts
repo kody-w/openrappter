@@ -6,6 +6,9 @@ import { promisify } from 'node:util';
 import { shellWords } from './git-safety.js';
 import { holdsProtected, inGitFolder, isProtectedFile } from './protected-files.js';
 
+/** An address, as in `https://…` or `git@host:…`, is no place on Windows, where no name has a colon or a question mark. Elsewhere it can be the name of a folder. */
+export const asPlace = (word: string, windows = process.platform === 'win32') => windows && /^(?:[\w+.-]{2,}:\/\/|[^/\\:]{2,}:)/.test(word) ? word.replace(/[:?]/g, '_') : word;
+
 // git-safety.ts asks what a git command may start. This asks where it writes and what the repository there starts: a pull
 // into the OpenRappter home writes an answer to an approval card as surely as the file tool would.
 const reads = new Set(['blame', 'cat-file', 'check-ignore', 'config', 'describe', 'diff', 'for-each-ref', 'fsck', 'grep', 'help', 'log', 'ls-files',
@@ -69,7 +72,7 @@ export async function gitPlace(command: string, cwd = process.cwd()): Promise<st
     const here = sub !== 'worktree' && (given.length < rest.length || given.length < (sub === 'clone' ? 2 : 1));
     for (const word of [...given, ...(here ? ['.'] : [])]) {
       if (filled(word)) return `the shell would fill in where git ${sub} writes`;
-      const at = path.resolve(dir, tilde(word));
+      const at = path.resolve(dir, tilde(asPlace(word)));
       if (inGitFolder(at)) return `git ${sub} would write inside a repository's own .git folder`;
       if (await isProtectedFile(at) || sub === 'init' && await holdsProtected(at)) return `git ${sub} would write where ${own} are`;
     }

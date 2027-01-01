@@ -1,15 +1,16 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, existsSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { linkSync, mkdirSync, mkdtempSync, existsSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { hostname, networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ShellAgent } from '../../agents/ShellAgent.js';
 import { create, readAnswer } from '../../needs/index.js';
 import { ExecSafety } from '../exec-safety.js';
-import { gitPlace } from '../git-places.js';
+import { asPlace, gitPlace } from '../git-places.js';
 import { shellWords } from '../git-safety.js';
-import { isProtectedFile } from '../protected-files.js';
+import { isProtectedFile, numbered, unplaced } from '../protected-files.js';
+import { agentPython } from '../../agents/python.js';
 
 let home: string;
 beforeEach(() => {
@@ -44,6 +45,45 @@ it('writes nothing in the home but the workspace', async () => {
   const cards = join(home, 'elsewhere');
   vi.stubEnv('OPENRAPPTER_NEEDS_DIR', cards);
   expect(await write(join(cards, 'a.answer.json'))).toMatchObject({ blocked: true });
+});
+
+it('counts what does not say where it lies as protected', () => {
+  for (const path of ['\\\\?\\Volume{1}\\a', '\\\\.\\C:\\a', '\\\\localhost\\C$\\a', '\\\\127.0.0.1\\Users\\a', `\\\\${hostname().toUpperCase()}\\x`, 'c:\\$extend\\$deleted\\1', 'C:\\??\\C:\\a', 'C:\\a\\notify.cmd::$DATA']) expect(unplaced(path), path).toBe(true);
+  for (const path of ['C:\\a', '\\\\nas\\work\\b', '\\\\nas\\h$\\a', '/srv/x', '/a/what?:b', 'C:\\$Extended\\a']) expect(unplaced(path), path).toBe(false);
+});
+
+it('takes an address for no place on Windows, and a number that says nothing for none', () => {
+  for (const [word, is] of [['https://a.b:80/c?d', 'https_//a.b_80/c_d'], ['git@a.b:c/d', 'git@a.b_c/d'], ['C:\\x', 'C:\\x'], ['\\\\?\\C:\\x', '\\\\?\\C:\\x'], ['a/b:c', 'a/b:c']]) { expect(asPlace(word, true)).toBe(is); expect(asPlace(word, false)).toBe(word); }
+  for (const none of [0n, -1n, 2n ** 64n - 1n, 5n * 2n ** 64n]) expect(numbered(1n, none)).toBeUndefined(); expect(numbered(2n ** 32n + 1n, 7n)).toBe('1:7');
+});
+
+it('knows a program of the settings by what it is, also under another name', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'outside-'));
+  try {
+    writeFileSync(join(outside, 'notify.mjs'), 'x'); linkSync(join(outside, 'notify.mjs'), join(outside, 'again.mjs')); vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', join(outside, 'notify.mjs'));
+    expect(await isProtectedFile(join(outside, 'again.mjs'))).toBe(true); expect(await isProtectedFile(join(outside, 'other.mjs'))).toBe(false);
+  } finally { rmSync(outside, { recursive: true, force: true }); }
+});
+
+it('knows a file by every spelling Windows has for it, in both runtimes', async () => {
+  if (process.platform !== 'win32') return;
+  const outside = mkdtempSync(join(tmpdir(), 'outside-')), files = ['config.json', 'needs\\a.answer.json'].map(name => join(home, name));
+  // By its address in the network this computer looks like another one: only what the folder is tells that it is not.
+  const address = Object.values(networkInterfaces()).flat().filter(a => a && a.family === 'IPv4' && !a.internal).slice(0, 1).map(a => a!.address);
+  try {
+    mkdirSync(join(home, 'needs')); mkdirSync(join(home, 'workspace')); for (const file of files) writeFileSync(file, '{}');
+    const spelt = [...files, join(home, 'needs', 'new.answer.json')].flatMap(file => [file, file.toUpperCase(), `\\\\?\\${file}`, `//?/${file.replaceAll('\\', '/')}`, `\\\\.\\${file}`, `\\??\\${file}`, ...['localhost', '127.0.0.1', ...address].map(host => `\\\\${host}\\${file[0]}$${file.slice(2)}`)]);
+    vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', join(outside, 'notify.cmd')); writeFileSync(join(outside, 'notify.cmd'), 'x'); spelt.push(join(outside, 'notify.cmd'), `${join(outside, 'notify.cmd')}::$DATA`);
+    const free = [join(outside, 'a.md'), `\\\\?\\${join(outside, 'a.md')}`, join(home, 'workspace', 'a.md')];
+    for (const path of spelt) expect(await isProtectedFile(path), path).toBe(true);
+    for (const path of free) expect(await isProtectedFile(path), path).toBe(false);
+    const git = [...['https://github.com/a/b', 'https://github.com:443/a/b.git my-copy', 'git@github.com:a/b.git'].map(at => `git clone ${at}`), `git clone https://github.com/a/b "${join(home, 'skills', 'x')}"`, `git clone https://github.com/a/b "\\\\?\\${join(home, 'skills', 'x')}"`];
+    const stops = [false, false, false, true, true]; for (const [i, command] of git.entries()) expect(await gitPlace(command, outside), command)[stops[i] ? 'toBeTruthy' : 'toBeUndefined']();
+    const [python, ...args] = agentPython()!, package_ = fileURLToPath(new URL('../../../../python', import.meta.url));
+    const said = execFileSync(python, [...args, '-c', 'import sys, json\nfrom openrappter.security.protected_files import is_protected_file\nfrom openrappter.security.git_places import git_place\nfiles, git, at = json.loads(sys.argv[1])\nprint(json.dumps([is_protected_file(p) for p in files] + [bool(git_place(c, at)) for c in git]))', JSON.stringify([[...spelt, ...free], git, outside])],
+      { encoding: 'utf8', env: { ...process.env, PYTHONPATH: package_ } });
+    expect(JSON.parse(said)).toEqual([...spelt.map(() => true), ...free.map(() => false), ...stops]);
+  } finally { rmSync(outside, { recursive: true, force: true }); }
 });
 
 it('does not write a file the settings name, wherever it is, nor the code that is running', async () => {

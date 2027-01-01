@@ -20,6 +20,12 @@ function some(files: string[]) {
   for (const name of files.map(spoken)) { if (text.length + name.length > NAMES) break; text += `${n ? ', ' : ''}${name}`; n++; }
   return `${text}${n < files.length ? `, and ${files.length - n} more` : ''}`;
 }
+/** Those that say of themselves what is asked for, the best first: a word in the name counts more than one in what it is for. */
+export function fitting<T extends { name: string; description: string }>(text: string, all: T[]): T[] {
+  const want = [...new Set(words(text))], has = (list: string[], word: string) => list.some(one => near(word, one));
+  return all.map(one => { const name = words(spoken(one.name)), about = words(one.description); return { one, n: want.reduce((n, word) => n + (has(name, word) ? 2 : has(about, word) ? 1 : 0), 0) }; })
+    .filter(({ n }) => n).sort((a, b) => b.n - a.n).slice(0, SHOWN).map(({ one }) => one);
+}
 /** Where they lie, for a rappter that was made here. A folder of the person's own has no such place. */
 export function besideIn(agentsDir: string, home: string): { folder: string; files: string[] } {
   const folder = join(dirname(agentsDir), 'more');
@@ -44,10 +50,7 @@ export class BesideAgent extends BasicAgent {
         input: { type: 'object', description: 'What goes into it. Leave it out to read what does.' } }, required: [] } });
   }
   private find(text: string) {
-    const want = [...new Set(words(text))], has = (list: string[], word: string) => list.some(one => near(word, one));
-    const found = this.files.map(file => ({ name: basename(file, '.py'), description: glance('agent', join(this.folder, file))?.description ?? '' }))
-      .map(one => { const name = words(spoken(one.name)), about = words(one.description); return { one, n: want.reduce((n, word) => n + (has(name, word) ? 2 : has(about, word) ? 1 : 0), 0) }; })
-      .filter(({ n }) => n).sort((a, b) => b.n - a.n).slice(0, SHOWN).map(({ one }) => one);
+    const found = fitting(text, this.files.map(file => ({ name: basename(file, '.py'), description: glance('agent', join(this.folder, file))?.description ?? '' })));
     return say('success', found.length ? { found } : { found, message: `None of them says that of itself. They are: ${some(this.files)}.` });
   }
   async perform({ find, use, input, _context, ...flat }: Record<string, unknown>): Promise<string> {

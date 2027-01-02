@@ -15,6 +15,8 @@ jobs:
   boundary:
     name: Boundary check
     runs-on: ubuntu-latest
+    outputs:
+      only_rooms: ${{ steps.rooms.outputs.only }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,6 +24,18 @@ jobs:
       - run: python3 scripts/boundary_check.py "$BASE"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      # A pull request with nothing but rooms has nothing to build or test. The jobs below still answer, because branch
+      # protection waits for them by name; their steps are left out. When this can't tell, everything runs.
+      - id: rooms
+        if: github.event_name == 'pull_request'
+        run: |
+          only=false
+          # What it would change on main, and what its own branch holds: that can be code which main took and undid since.
+          if files=$(git diff --name-only --no-renames "$BASE...HEAD" && git diff --name-only --no-renames "$BASE...$OWN") && [ -n "$files" ] && ! grep -qv '^rooms/' <<< "$files"; then only=true; fi
+          echo "only=$only" >> "$GITHUB_OUTPUT"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          OWN: ${{ github.event.pull_request.head.sha }}
 
   # The lineage frames are generated. They must still be whole and still match git, or they mislead whoever reads them.
   # It fetches the RAPP/1 reference, so it stands alone: no other job waits for it.
@@ -57,26 +71,32 @@ jobs:
       run:
         working-directory: typescript
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - if: needs.boundary.outputs.only_rooms != 'true'
+        uses: actions/checkout@v4
+      - if: needs.boundary.outputs.only_rooms != 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
           cache-dependency-path: typescript/package-lock.json
-      - run: npm ci
+      - if: needs.boundary.outputs.only_rooms != 'true'
+        run: npm ci
       # The runner's own temp folder is a short 8.3 path with "~" in it. Modules the tests load from such a path
       # fail to load in vitest, and the tests build their homes under the temp folder.
-      - if: runner.os == 'Windows'
+      - if: needs.boundary.outputs.only_rooms != 'true' && runner.os == 'Windows'
         shell: bash
         run: |
           echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - run: npm run lint
+      - if: needs.boundary.outputs.only_rooms != 'true'
+        run: npm run lint
       # vitest (esbuild) does not type-check — tsc is the only gate for type errors
-      - run: npm run build
-      - run: npm test
+      - if: needs.boundary.outputs.only_rooms != 'true'
+        run: npm run build
+      - if: needs.boundary.outputs.only_rooms != 'true'
+        run: npm test
       # The control panel: its types, its tests and its build. The same on every system, so once.
-      - if: runner.os == 'Linux'
+      - if: needs.boundary.outputs.only_rooms != 'true' && runner.os == 'Linux'
         run: npm ci --prefix ui && npm test --prefix ui && npm run build --prefix ui
 
   python:
@@ -90,9 +110,13 @@ jobs:
       run:
         working-directory: python
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - if: needs.boundary.outputs.only_rooms != 'true'
+        uses: actions/checkout@v4
+      - if: needs.boundary.outputs.only_rooms != 'true'
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -e ".[dev]"
-      - run: pytest tests/ -v
+      - if: needs.boundary.outputs.only_rooms != 'true'
+        run: pip install -e ".[dev]"
+      - if: needs.boundary.outputs.only_rooms != 'true'
+        run: pytest tests/ -v

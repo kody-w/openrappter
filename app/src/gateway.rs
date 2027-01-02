@@ -136,7 +136,7 @@ fn behind(theirs: &str, ours: &str) -> bool {
 /// that the person installed is theirs to update, and who switched updates off keeps them off.
 fn keep_pace(home: &Path, ours: &str) {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
-    if !for_real() || !home.join("mind").join("gateway-brought").exists() || updates_off(home) || declined(home, ours) { return; }
+    if !for_real() || !brought(home) || updates_off(home) || declined(home, ours) { return; }
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if last.is_some_and(|t| t.elapsed() < LONGEST) { return; }
     *last = Some(Instant::now());
@@ -150,6 +150,12 @@ fn keep_pace(home: &Path, ours: &str) {
             if quiet >= 2 { if !updates_off(&home) && !declined(&home, &ours) { bring_along(&home, &ours); } return; } // Asked again: it was a while.
         }
     });
+}
+/// Whether this program brought it. Who closes the window while the installer runs leaves nobody to write that down when it is
+/// done (`install`): then that it was begun counts, for one that lies in OpenRappter's own folder, where nobody else puts one.
+fn brought(home: &Path) -> bool {
+    let mind = home.join("mind");
+    mind.join("gateway-brought").exists() || (mind.join("gateway-begun").exists() && raptr(home).is_some_and(|r| r.starts_with(home)))
 }
 fn bring_along(home: &Path, ours: &str) {
     let Some(raptr) = raptr(home) else { return };
@@ -205,6 +211,7 @@ fn install(home: &Path) -> Result<(), String> {
     if one.try_lock().is_err() { return Ok(()); }
     let script = dir.join(if cfg!(windows) { "install-gateway.ps1" } else { "install-gateway.sh" });
     std::fs::write(&script, INSTALLER).map_err(say)?;
+    std::fs::write(dir.join("gateway-begun"), env!("CARGO_PKG_VERSION")).map_err(say)?;
     let mut c = if cfg!(windows) {
         let mut c = Command::new("powershell.exe");
         c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]).arg(&script).args(["-Method", "npm", "-NoPrompt", "-NoCopilot", "-NoOnboard"]);
@@ -229,6 +236,7 @@ fn install(home: &Path) -> Result<(), String> {
     }
     // Not one that lay there already.
     if String::from_utf8_lossy(&said).contains("npm install succeeded") { std::fs::write(dir.join("gateway-brought"), env!("CARGO_PKG_VERSION")).map_err(say)?; }
+    let _ = std::fs::remove_file(dir.join("gateway-begun")); // Somebody was there to the end, and knows.
     if raptr(home).is_none() && !old_command(home) { return Err("it was installed, and I can't find it".into()); }
     Ok(())
 }
@@ -314,6 +322,21 @@ pub fn login(home: &Path, path: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_whose_installer_outlived_the_window_is_still_known_as_brought() {
+        let home = std::env::temp_dir().join(format!("gateway-begun-{}", std::process::id()));
+        let (mind, bin) = (home.join("mind"), home.join("node").join("bin"));
+        std::fs::create_dir_all(&mind).and_then(|_| std::fs::create_dir_all(&bin)).unwrap();
+        std::fs::write(bin.join(if cfg!(windows) { "raptr.cmd" } else { "raptr" }), "#!/bin/sh\n").unwrap();
+        assert!(!brought(&home), "the person put it there");
+        std::fs::write(mind.join("gateway-begun"), "5.0.0").unwrap();
+        assert!(brought(&home));
+        std::fs::remove_dir_all(&bin).unwrap();
+        assert!(!brought(&home), "begun, and nothing came of it");
+        std::fs::write(mind.join("gateway-brought"), "5.0.0").unwrap();
+        assert!(brought(&home));
+        let _ = std::fs::remove_dir_all(&home);
+    }
     #[test]
     fn an_installer_that_still_runs_is_known_again() {
         let f = std::env::temp_dir().join(format!("gateway-pid-{}", std::process::id()));

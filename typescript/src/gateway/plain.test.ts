@@ -91,7 +91,7 @@ it('keeps a note without an AI, and reminds when a time is in it', async () => {
   const kept = vi.fn(async ({ message }: { message: string }) => JSON.stringify({ status: 'success', message: `Remembered: "${message}"` }));
   const remind = vi.fn(async ({ query }: { query: string }) => JSON.stringify(/\d/.test(query) ? { status: 'success', message: `I will remind you: ${query}` } : /before/.test(query) ? { status: 'error', message: 'I am not sure which time you mean' } : { status: 'error', message: 'When? Nothing was set yet.' }));
   const tools = new Map([['Memory', { metadata: {}, execute: kept }], ['Reminder', { metadata: {}, execute: remind }]] as never) as Map<string, BasicAgent>;
-  expect(await basics('Note: buy stamps', tools)).toBe('Remembered: "buy stamps"'); expect(await basics('make a note that Sam is away', tools)).toBe('Remembered: "Sam is away"'); expect(remind).not.toHaveBeenCalled();
+  expect(await basics('Note: buy stamps', tools)).toBe('Remembered: "buy stamps"'); expect(await basics('make a note that Sam is away', tools)).toBe('Remembered: "Sam is away"'); expect(remind).not.toHaveBeenCalled(); expect(await basics('keep a note: the key is under the blue pot', tools)).toBe('Remembered: "the key is under the blue pot"');
   expect(await basics("don't forget that Kim likes tea", tools)).toBe('Remembered: "Kim likes tea"');
   expect(await basics('Don’t forget to water the plants!', tools, true)).toBe('Remembered: "water the plants!"\nIt will not come up by itself. For that, say when: remind me tomorrow at 9 to water the plants');
   kept.mockClear(); expect(await basics("don't forget to call Kim at 5pm", tools)).toBe('I will remind you: remind me to call Kim at 5pm'); expect(kept).not.toHaveBeenCalled();

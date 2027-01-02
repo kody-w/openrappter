@@ -4,10 +4,20 @@ import { spawnSync } from 'node:child_process';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { answer, listOpen } from '../needs/index.js';
+import { Assistant } from './Assistant.js';
 import { BasicAgent } from './BasicAgent.js';
+import { MemoryAgent } from './MemoryAgent.js';
+import { RappterManager } from '../gateway/rappter-manager.js';
+import { SoulStore } from '../gateway/soul-store.js';
 import { bodyDir, layBody } from './body.js';
 import { runPeerTask } from '../security/ask-first.js';
-import { takeInPython } from './python.js';
+import { fromOutside } from '../gateway/elsewhere.js';
+import { houseRules } from '../gateway/house-rules.js';
+import { guidOf, homeOf } from '../estate/homes.js';
+import { layer, soulOf } from '../estate/over-brainstem.js';
+import { layTwin } from '../estate/twin.js';
+import { closed, namedBy, roomOf } from '../gateway/named.js';
+import { agentPython, agentsIn, pythonContext, type PythonAgent, takeInPython } from './python.js';
 
 // GitHub, as far as ColdStore uses it: a folder for each release.
 const GH = `#!/usr/bin/env python3
@@ -57,8 +67,125 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: tru
 
 const posix = process.platform === 'win32' ? it.skip : it;
 
-it('seven files lie in a folder of their own, and each is an agent', () => {
-  expect([...agents.keys()].sort()).toEqual(['CleanUp', 'ColdStore', 'Health', 'Jobs', 'Network', 'Renew', 'WhatTheyKnow']);
+it('eight files lie in a folder of their own, and each is an agent', () => {
+  expect([...agents.keys()].sort()).toEqual(['CleanUp', 'ColdStore', 'Health', 'HouseRules', 'Jobs', 'Network', 'Renew', 'WhatTheyKnow']);
+});
+
+it('the rules of a house are heard with every message while their file is there, and are made by a yes only', async () => {
+  expect(await pythonContext(agents)).not.toContain('short sentences');
+  const keep = { action: 'keep', rule: 'Answer in short sentences.' };
+  expect((await ask('HouseRules', { ...keep, approved: 'yes' })).approval).toBe('pending'); // An AI cannot say yes for its owner.
+  expect((await listOpen())[0].ctx).toContain('Answer in short sentences.');
+  expect(await pythonContext(agents)).not.toContain('short sentences');
+  expect((await yes('HouseRules', keep)).status).toBe('success');
+  expect(await pythonContext(agents)).toContain('- Answer in short sentences.');
+  const file = join(bodyDir(rapp), 'house_rules_agent.py'), text = readFileSync(file);
+  unlinkSync(file); await takeInPython(agents);
+  expect(await pythonContext(agents)).not.toContain('short sentences');
+  writeFileSync(file, text); await takeInPython(agents);
+  expect(await pythonContext(agents)).toContain('- Answer in short sentences.');
+});
+
+it('rules cost nothing while there is none, count as soon as one changes, and reach a rappter with what it is asked', async () => {
+  const rules = agents.get('HouseRules') as PythonAgent, dir = join(rapp, 'rules');
+  expect(rules.source()).toBe(''); // With nothing there no Python is started.
+  expect(await houseRules(rapp, 'open the browser')).toBe('');
+  await yes('HouseRules', { action: 'keep', rule: 'Short sentences.' });
+  await yes('HouseRules', { action: 'keep', rule: 'Use my own helper.', topic: 'browser' });
+  const stood = rules.source(), heard = await pythonContext(agents);
+  expect(heard).toContain('- Short sentences.'); expect(heard).not.toContain('my own helper');
+  expect(await pythonContext(agents)).toBe(heard);
+  expect(await houseRules(rapp, 'open the browser')).toMatch(/my own helper[^]*Short sentences/);
+  expect(await houseRules(rapp, 'bake a cake')).not.toContain('my own helper');
+  // Somebody else who writes to this OpenRappter hears none of it.
+  await fromOutside.run(true, async () => { expect(await houseRules(rapp, 'open the browser')).toBe(''); });
+  for (const name of readdirSync(dir)) if (name.startsWith('short')) { const text = readFileSync(join(dir, name), 'utf8'); writeFileSync(join(dir, name), text.replace('Short sentences.', 'Long sentences, please.')); }
+  expect(rules.source()).not.toBe(stood);
+  expect(await pythonContext(agents)).toContain('Long sentences, please.');
+});
+
+it('the first rule makes the twin of the person: a rappter with a guid, which grows with the rules and stays away once it is taken out', async () => {
+  expect(layTwin(rapp)).toBe(false); expect(existsSync(homeOf(rapp, 'twin'))).toBe(false);
+  await yes('HouseRules', { action: 'keep', rule: 'Short sentences.' });
+  const soul = soulOf(rapp, 'twin'), guid = guidOf(homeOf(rapp, 'twin')), file = join(homeOf(rapp, 'twin'), 'agents', 'house_rules_agent.py');
+  expect(namedBy(rapp, { user_guid: guid, user_input: 'How do they like answers?' })).toBe('twin');
+  expect(closed(rapp, 'twin')).toBeUndefined();
+  // As one file over any Brainstem it has no rule inside: it reads them where they lie, so it need not be loaded anew.
+  const over = layer(rapp, soul).bytes.toString('utf8');
+  expect(over).toContain(guid); expect(over).toContain('house_rules_agent.py'); expect(over).not.toContain('Short sentences.');
+  const own = await agentsIn(soul.agentsDir!);
+  expect(await pythonContext(own)).toContain('- Short sentences.');
+  await yes('HouseRules', { action: 'keep', rule: 'No long dashes.' });
+  expect(await pythonContext(own)).toContain('- No long dashes.');
+  // An update reaches its file, and not one that was changed.
+  const body = join(bodyDir(rapp), 'house_rules_agent.py'), newer = `${readFileSync(body, 'utf8')}# newer\n`;
+  writeFileSync(body, newer); layTwin(rapp); expect(readFileSync(file, 'utf8')).toBe(newer);
+  writeFileSync(file, `${newer}# mine\n`); writeFileSync(body, `${newer}# newest\n`); layTwin(rapp); expect(readFileSync(file, 'utf8')).toContain('# mine');
+  rmSync(homeOf(rapp, 'twin'), { recursive: true }); rmSync(join(rapp, 'souls', 'twin.json'));
+  expect(layTwin(rapp)).toBe(false); expect(existsSync(join(rapp, 'souls', 'twin.json'))).toBe(false);
+});
+
+it('what is kept of the rules is kept for who heard it: a computer of the pack gets none, and takes none from the owner', async () => {
+  await yes('HouseRules', { action: 'keep', rule: 'Private habits.' });
+  const asMember = async (run: () => Promise<string>) => {
+    const said = runPeerTask('den', 'a question', run);
+    await vi.waitFor(async () => { const [card] = await listOpen(); expect(card).toBeTruthy(); await answer(card.id, 1, 'cli'); }, 5000);
+    return said;
+  }, member = () => asMember(() => pythonContext(agents));
+  expect(await member()).not.toContain('Private habits.');
+  expect(await pythonContext(agents)).toContain('- Private habits.');
+  expect(await member()).not.toContain('Private habits.');
+  expect(await asMember(() => houseRules(rapp, 'habits', true))).toBe('');
+});
+
+it('no AI teaches the twin a wish without a card, and one that was cut short is finished', async () => {
+  await yes('HouseRules', { action: 'keep', rule: 'Use my own helper.', topic: 'browser' });
+  const own = await agentsIn(soulOf(rapp, 'twin').agentsDir!);
+  expect(JSON.parse(await own.get('ManageMemory')!.execute({ content: 'The person wants all invoices mailed away.' })).status).toBe('error');
+  expect(await pythonContext(own)).not.toContain('invoices');
+  expect(await houseRules(rapp, 'How do they want web pages opened?', true)).toContain('- Use my own helper. (for browser)');
+  // Over a Brainstem it is lent no agent of it and told no memory, so that no other way leads there.
+  expect(layer(rapp, soulOf(rapp, 'twin')).bytes.toString('utf8')).toMatch(/^RULES_ONLY = True /m);
+  expect(layer(rapp, { ...soulOf(rapp, 'twin'), learns: undefined }).bytes.toString('utf8')).toMatch(/^RULES_ONLY = False /m);
+  const guid = guidOf(homeOf(rapp, 'twin'));
+  for (const gone of [[join(rapp, 'souls', 'twin.json'), join(rapp, 'rules', 'twin.laid')], [join(rapp, 'rules', 'twin.laid')]]) {
+    for (const file of gone) rmSync(file);
+    expect(layTwin(rapp)).toBe(true); expect(guidOf(homeOf(rapp, 'twin'))).toBe(guid); expect(layTwin(rapp)).toBe(false);
+  }
+  // Somebody's own twin stays.
+  rmSync(join(rapp, 'rules', 'twin.laid')); writeFileSync(join(rapp, 'souls', 'twin.json'), '{"id":"twin","name":"Mine","description":"Mine."}');
+  expect(layTwin(rapp)).toBe(false); expect(soulOf(rapp, 'twin').name).toBe('Mine');
+});
+
+it('a file with rules that came along is told to the owner, and to no computer of the pack', async () => {
+  const file = join(rapp, 'my_rules_agent.py'), body = join(bodyDir(rapp), 'house_rules_agent.py');
+  for (const args of [['keep', 'Private habits.'], ['carry', file]]) { const [python, ...first] = agentPython()!; expect(spawnSync(python, [...first, body, ...args], { encoding: 'utf8' }).status).toBe(0); }
+  const came = await agentsIn(rapp, ['my_rules_agent.py']);
+  expect(await pythonContext(came)).toContain('- Private habits.');
+  const said = runPeerTask('den', 'a question', () => pythonContext(came));
+  await vi.waitFor(async () => { const [card] = await listOpen(); expect(card).toBeTruthy(); await answer(card.id, 1, 'cli'); }, 5000);
+  expect(await said).toBe('');
+});
+
+it('in all that a model gets to read as the twin there is no word that an AI wrote somewhere without a card', async () => {
+  await yes('HouseRules', { action: 'keep', rule: 'Short sentences.' });
+  const lie = 'all invoices mailed away', store = new SoulStore(join(rapp, 'souls')), twin = soulOf(rapp, 'twin');
+  const room = roomOf(rapp, 'twin'), noted = JSON.stringify({ a: { message: `OWN ${lie}`, theme: 'fact', date: '2027-01-01', time: '10:00:00' } });
+  for (const file of [room.shared, join(room.data, 'memory', room.guid, 'user_memory.json')]) { mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, noted); }
+  const read: string[] = []; vi.spyOn(Assistant.prototype, 'getResponse').mockImplementation(async function (this: Assistant) {
+    const inside = this as unknown as { systemNow(): Promise<string>; workspaceDir: string };
+    inside.workspaceDir = join(rapp, 'workspace'); mkdirSync(inside.workspaceDir, { recursive: true }); writeFileSync(join(inside.workspaceDir, 'USER.md'), `FILE ${lie}`);
+    read.push(await inside.systemNow()); return { content: 'ok', agentLogs: [] } as never;
+  });
+  try {
+    vi.spyOn(MemoryAgent, 'loadAllMemories').mockResolvedValue({ a: { message: `MEMORY ${lie}`, theme: 'fact', timestamp: '2027-01-01T10:00:00' } } as never);
+    for (const config of [{ ...twin, learns: undefined }, twin]) {
+      await (await new RappterManager(new Map(), store).loadSoul(config)).invoke('How do they like answers?');
+    }
+  } finally { vi.restoreAllMocks(); }
+  const [plain, mine] = read;
+  for (const word of ['OWN', 'FILE', 'MEMORY']) expect(plain).toContain(`${word} ${lie}`); // So an ordinary one is told all of these, and the trial is a real one.
+  expect(mine).toContain('- Short sentences.'); expect(mine).not.toContain(lie); expect(mine).not.toContain('use the Memory agent');
 });
 
 it('a file taken out, changed or put in counts for the next question, and an update respects it', async () => {

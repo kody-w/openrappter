@@ -13,7 +13,7 @@ export const NOBODY = 'c0p110t0-aaaa-bbbb-cccc-123456789abc';
 /** What its file calls itself among its agents. */
 export const SELF = 'Raptr';
 
-export const raptrFile = (it: { id: string; guid: string; name: string; words: string; seed: Record<string, string> }) => `"""${it.id}: a raptr, one AI in one file, for any Brainstem. Copy this file into its agents folder, and it is there from the next message.
+export const raptrFile = (it: { id: string; guid: string; name: string; words: string; seed: Record<string, string>; rulesOnly?: boolean }) => `"""${it.id}: a raptr, one AI in one file, for any Brainstem. Copy this file into its agents folder, and it is there from the next message.
 
 To talk to it, name its guid: as "user_guid" in the call to /chat, or as the first message of the conversation.
 ${it.guid}
@@ -44,6 +44,7 @@ NAME = ${JSON.stringify(it.name)}
 ROOM = ${JSON.stringify(it.id.includes('.') ? it.id.slice(0, it.id.lastIndexOf('.')) : '')}
 SOUL = ${JSON.stringify(it.words)}
 SEED = ${JSON.stringify(it.seed, null, 1)}
+RULES_ONLY = ${it.rulesOnly ? 'True' : 'False'}  # It is told no memory and is lent no agent: what others keep teaches it nothing.
 RAPTR_DOOR = 1  # So that one door knows another.
 
 
@@ -337,7 +338,7 @@ def computer(room):
 def take(at, agents, lends=None):
     """Its own agents, and then the Brainstem's, or only those files of it that are named. One that does not load costs only itself."""
     own, left, tools = [], {}, []
-    for folder, mine in ((at["agents"], True), (at["folder"], False)):
+    for folder, mine in ((at["agents"], True), (at["folder"], False))[:1 if RULES_ONLY else 2]:
         modules = {}
         for file in sorted(glob.glob(os.path.join(glob.escape(folder), "*_agent.py"))):
             name = os.path.basename(file)
@@ -363,7 +364,7 @@ def take(at, agents, lends=None):
                 left[name] = "it needs %s, which is not here" % error.name
             except (Exception, SystemExit) as error:
                 left[name] = "it did not load: %s" % error
-        if mine and "Computer" not in agents:
+        if mine and not RULES_ONLY and "Computer" not in agents:
             its, wrong = computer(at["room"])
             left.update(wrong)
             if its:
@@ -398,8 +399,8 @@ def told(at, manager, agents):
             shared = json.load(f)
     except (OSError, ValueError):
         shared = {}
-    said = [memories(shared, "shared_memory", "This is common knowledge, shared across all conversations here.")]
-    if "ContextMemory" not in agents:  # The grail's own, which tells it already.
+    said = [] if RULES_ONLY else [memories(shared, "shared_memory", "This is common knowledge, shared across all conversations here.")]
+    if not RULES_ONLY and "ContextMemory" not in agents:  # The grail's own, which tells it already.
         said.append(memories(manager().read_json(), "own_memory", "This is what you yourself were told before."))
     for name, agent in agents.items():
         try:

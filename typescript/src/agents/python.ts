@@ -8,7 +8,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { byItself, elsewhere } from '../gateway/elsewhere.js';
@@ -131,6 +131,14 @@ let staying: (() => void) | undefined;
 /** A command in a terminal can wait for the answer on a card. Nobody would ask again after it ended. */
 export const stayForCards = (told: () => void) => { staying = told; };
 
+/** The first rule makes the twin of the person (estate/twin.ts). That it cannot be made takes nothing from the rule. */
+async function grow() {
+  try { if ((await import('../estate/twin.js')).layTwin(homeDir())) await (await import('../estate/build.js')).estateChanged(); } catch (error) { console.warn(`Your twin could not be made: ${(error as Error).message}`); }
+}
+
+/** What a file told last, for as long as nothing of that changed. */
+const toldLast = new Map<string, { stands: string; told?: string }>();
+
 export class PythonAgent extends BasicAgent {
   constructor(metadata: AgentMetadata, readonly file: string, readonly sha256: string, private readonly tells: boolean) {
     super(metadata.name, metadata);
@@ -148,6 +156,7 @@ export class PythonAgent extends BasicAgent {
     if (q?.status !== 'asks' || typeof q.title !== 'string' || typeof q.approved !== 'string') return first;
     const go = async () => {
       const done = await this.once({ ...args, approved: q.approved }, _context, takes_seconds, outside);
+      if (this.metadata.tells_from === 'rules') await grow();
       // It asks anew when what it was about changed since: that yes was for something else.
       return /^\s*\{\s*"status":\s*"asks"/.test(done) ? JSON.stringify({ status: 'error', message: 'What this is about changed after your yes, so nothing was done. Ask again.' }) : done;
     };
@@ -169,10 +178,26 @@ export class PythonAgent extends BasicAgent {
 
   /** What it wants known before every answer, as a memory agent does. One that is slow or fails is left out of this answer. */
   async systemContext(): Promise<string | undefined> {
-    if (!this.tells) return;
-    const { error, result } = await run({ op: 'context', file: this.file, sha256: this.sha256, name: this.name }, 5000, elsewhere() || !!byItself.getStore());
+    if (!this.tells || this.metadata.for_owner && forMember()) return; // A chat of somebody else is looked at where this is called.
+    const outside = elsewhere() || !!byItself.getStore(), stands = this.source(), key = `${this.file} ${this.name} ${outside} ${!!forMember()}`; // Each hears their own: the owner, a chat, a computer of the pack.
+    if (stands === '') return; // Nothing lies there, so no Python is started for it.
+    const before = stands && toldLast.get(key);
+    if (before && before.stands === stands) return before.told;
+    const { error, result } = await run({ op: 'context', file: this.file, sha256: this.sha256, name: this.name }, 5000, outside);
     if (error) console.warn(`${this.name} did not tell what it knows: ${error}.`);
-    return result?.trim().slice(0, 16_000) || undefined;
+    const told = result?.trim().slice(0, 16_000) || undefined;
+    if (stands && !error) toldLast.set(key, { stands, told });
+    return told;
+  }
+
+  /** How what it tells from stands now: '' with nothing there, undefined when it does not say where that is. */
+  source(): string | undefined {
+    const { tells_from } = this.metadata;
+    if (typeof tells_from !== 'string' || !/^[a-z][a-z0-9_-]*$/.test(tells_from)) return;
+    const home = homeDir(), dir = join(home, tells_from), look = (file: string) => { try { const { mtimeMs, size, ino } = statSync(file); return `${mtimeMs} ${size} ${ino}`; } catch { return 'gone'; } };
+    let files: string[] = [];
+    try { files = readdirSync(dir).filter(name => name.endsWith('.json')).sort(); } catch { /* There is no such folder. */ }
+    return files.length ? [this.sha256, look(join(home, 'config.json')), ...files.map(name => `${name} ${look(join(dir, name))}`)].join('\n') : '';
   }
 }
 

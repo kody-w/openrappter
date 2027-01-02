@@ -43,6 +43,7 @@ import { asking } from '../gateway/limits.js';
 import { FEW, inShort, needed, opened, opener, openTool } from './needed.js';
 import { HandedBack, handed, handTool, offering } from './hands.js';
 import { nobodyThought, RappterAgent } from './RappterAgent.js';
+import { ImageAgent } from './ImageAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
 import { pythonContext, takeInPython } from './python.js';
 import { MemoryAgent } from './MemoryAgent.js';
@@ -193,9 +194,11 @@ export class Assistant {
     this.agents = agents;
   }
 
-  /** LearnNew writes with the model and the sign-in of whoever calls it: several assistants can share one. */
+  /** LearnNew writes, and Image looks, with the model and the sign-in of whoever calls it: several assistants can share one. */
   private teach() {
     const learn = this.agents.get('LearnNew');
+    const image = this.agents.get('Image');
+    if (image instanceof ImageAgent) image.useProvider(this.provider, this.config.model);
     if (learn instanceof LearnNewAgent) learn.useProvider(this.provider, this.config.model, name => { const agent = this.agents.get(name); return !!agent && !grownAgents.has(agent); });
   }
 
@@ -826,7 +829,7 @@ const now = learn.getLoadedAgents();
     });
     const agentName = tc.function.name;
     if (this.opens(agentName)) { const said = opened(tc.function.arguments, [...this.agents.values()].filter(offered)); return toolResult(said, failed(said) ? 'error' : 'success'); }
-    if (agentName === 'LearnNew') this.teach();
+    if (agentName === 'LearnNew' || agentName === 'Image') this.teach();
     const agent = this.agents.get(agentName);
 
     // A small model calls the rappter itself, as if it were a tool. It is asked the way it can be.

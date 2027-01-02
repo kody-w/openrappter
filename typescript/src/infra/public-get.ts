@@ -6,12 +6,12 @@ import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from 'n
 import { isPrivateIP } from './ssrf.js';
 
 const MOST = 5_000_000, HOPS = 5;
-export interface Got { ok: boolean; status: number; statusText: string; text: string }
+export interface Got { ok: boolean; status: number; statusText: string; text: string; /** As it came, for what is no text. */ bytes: Buffer }
 
 /** Some servers pack what they send without being asked. */
-function unpacked(body: Buffer, how = ''): string {
+function unpacked(body: Buffer, how = ''): Buffer {
   const by = { gzip: gunzipSync, 'x-gzip': gunzipSync, deflate: (body[0] & 15) === 8 ? inflateSync : inflateRawSync, br: brotliDecompressSync }[how.trim().toLowerCase()];
-  return (by && body.length ? by(body, { maxOutputLength: MOST * 4 }) : body).toString('utf8');
+  return by && body.length ? by(body, { maxOutputLength: MOST * 4 }) : body;
 }
 
 /** A page from the web, and never one of this computer or its network. A name says nothing about where it leads, and neither does a page that
@@ -31,8 +31,8 @@ export async function publicGet(url: string, refused: (address: string) => boole
           if (options.all) (back as unknown as (e: null, all: LookupAddress[]) => void)(null, good); else back(null, good[0].address, good[0].family);
         }); } }, answer => {
         const status = answer.statusCode ?? 0, parts: Buffer[] = []; let size = 0;
-        const said = (text: string, onward?: string) => done({ ok: status >= 200 && status < 300, status, statusText: answer.statusMessage ?? '', text, onward });
-        if ([301, 302, 303, 307, 308].includes(status) && answer.headers.location) { answer.destroy(); return said('', answer.headers.location); }
+        const said = (bytes: Buffer, onward?: string) => done({ ok: status >= 200 && status < 300, status, statusText: answer.statusMessage ?? '', text: bytes.toString('utf8'), bytes, onward });
+        if ([301, 302, 303, 307, 308].includes(status) && answer.headers.location) { answer.destroy(); return said(Buffer.alloc(0), answer.headers.location); }
         const over = () => { try { said(unpacked(Buffer.concat(parts), answer.headers['content-encoding'])); } catch (error) { fail(error); } };
         answer.on('data', (part: Buffer) => { parts.push(part); if ((size += part.length) > MOST) { over(); answer.destroy(); } }).on('end', over).on('error', fail);
       });

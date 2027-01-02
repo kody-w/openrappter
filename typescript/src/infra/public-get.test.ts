@@ -30,7 +30,7 @@ it('opens nothing of this computer, however it is written', async () => {
 
 it('judges each address a page sends on to', async () => {
   const outside = () => false; let times = 0;
-  expect(await publicGet(`http://127.0.0.1:${port}/on`, outside)).toMatchObject({ ok: true, text: 'of this computer' });
+  expect(await publicGet(`http://127.0.0.1:${port}/on`, outside)).toMatchObject({ ok: true, text: 'of this computer', bytes: Buffer.from('of this computer') });
   asked = []; await expect(publicGet(`http://127.0.0.1:${port}/on`, () => times++ > 0)).rejects.toThrow('private IP range');
   times = 0; await expect(publicGet(`http://localhost:${port}/on`, () => times++ > 0)).rejects.toThrow();
   expect(asked).not.toContain('/secret');

@@ -18,7 +18,7 @@ ERROR='\033[38;2;230;57;70m'         # coral-mid     #e63946
 MUTED='\033[38;2;90;100;128m'        # text-muted    #5a6480
 NC='\033[0m' # No Color
 
-DEFAULT_TAGLINE="AI agents powered by your existing GitHub Copilot subscription."
+DEFAULT_TAGLINE="The AI that eats other AIs. Specialization is for insects."
 
 ORIGINAL_PATH="${PATH:-}"
 
@@ -296,6 +296,7 @@ detect_arch() {
 }
 
 ui_info() {
+    if [[ "${compact:-false}" == true ]]; then return; fi
     local msg="$*"
     if [[ -n "$GUM" ]]; then
         "$GUM" log --level info "$msg"
@@ -349,6 +350,7 @@ ui_section() {
 ui_stage() {
     local title="$1"
     INSTALL_STAGE_CURRENT=$((INSTALL_STAGE_CURRENT + 1))
+    if [[ "${compact:-false}" == true ]]; then return; fi
     ui_section "[${INSTALL_STAGE_CURRENT}/${INSTALL_STAGE_TOTAL}] ${title}"
 }
 
@@ -534,7 +536,7 @@ TAGLINES+=("I'm like tmux: confusing at first, then suddenly you can't live with
 TAGLINES+=("If you can describe it, I can probably automate it — or at least make it funnier.")
 TAGLINES+=("Your config is valid, your assumptions are not.")
 TAGLINES+=("Less clicking, more shipping, fewer \"where did that file go\" moments.")
-TAGLINES+=("AI agents powered by your existing GitHub Copilot subscription.")
+TAGLINES+=("The AI that eats other AIs. Specialization is for insects.")
 TAGLINES+=("No extra API keys. No new accounts. No additional monthly bills.")
 TAGLINES+=("Your data stays local. Your agents stay loyal. 🦖")
 TAGLINES+=("Dual runtime. Single file agents. Zero API keys.")
@@ -618,10 +620,25 @@ OPENRAPPTER_USE_GUM="${OPENRAPPTER_USE_GUM:-auto}"
 HELP=0
 
 REPO_URL="https://github.com/kody-w/openrappter.git"
-INSTALL_DIR="${OPENRAPPTER_HOME:-$HOME/.openrappter}"
+# One folder has one name here: "$HOME/.openrappter/" and "." while standing in it are the same home, and are kept the same way.
+full_path() (
+    set -f
+    case "$1" in /*) path="$1" ;; *) path="$PWD/$1" ;; esac
+    out=""
+    IFS=/
+    for part in $path; do
+        case "$part" in ''|.) ;; ..) out="${out%/*}" ;; *) out="$out/$part" ;; esac
+    done
+    printf '%s\n' "${out:-/}"
+)
+INSTALL_DIR="$(full_path "${OPENRAPPTER_HOME:-$HOME/.openrappter}")"
+# Where settings, sign-in and logs belong. The program itself can lie one deeper, in source/, beside what was there before.
+HOME_BESIDE=""
+the_home() { printf '%s\n' "${HOME_BESIDE:-$INSTALL_DIR}"; }
 MIN_NODE=20
 MIN_PYTHON_MINOR=10
 BIN_NAME="openrappter"
+PACK_PORT=""
 NPM_PACKAGE="openrappter"
 
 # Keep in step with keeper/src/brainstem.rs (RAR Keeper).
@@ -634,6 +651,9 @@ BRAINSTEM_READY=false
 INSTALL_METHOD="${OPENRAPPTER_INSTALL_METHOD:-}"
 OPT_NO_PROMPT="${OPENRAPPTER_NO_PROMPT:-false}"
 OPT_SET_NPM_PREFIX=false
+OPT_JOIN=false
+OPT_FORCE=false
+JOIN_HOST=""
 
 print_usage() {
     cat <<EOF
@@ -644,6 +664,8 @@ Usage:
   curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- [options]
 
 Options:
+  --join [host[:port]]               Install and join a pack using phone cards
+  --force                            Override a live lease or open gateway card
   --method npm|git                   Install method (default: npm)
   --dir <path>                       Install directory for git method (default: ~/.openrappter)
   --dry-run                          Print what would happen (no changes)
@@ -681,6 +703,13 @@ EOF
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            --force) OPT_FORCE=true; shift ;;
+            --join)
+                OPT_JOIN=true
+                OPT_NO_PROMPT=true
+                shift
+                if [[ $# -gt 0 && "$1" != -* ]]; then JOIN_HOST="$1"; shift; fi
+                ;;
             --method)
                 INSTALL_METHOD="$2"
                 shift 2
@@ -722,7 +751,8 @@ parse_args() {
                 shift
                 ;;
             --dir)
-                INSTALL_DIR="$2"
+                if [[ -z "${2:-}" ]]; then ui_error "--dir needs a folder"; exit 2; fi
+                INSTALL_DIR="$(full_path "$2")"
                 shift 2
                 ;;
             --help|-h)
@@ -755,7 +785,7 @@ maybe_sudo() {
         fi
         "$@"
     else
-        sudo "$@"
+        sudo -n "$@"
     fi
 }
 
@@ -766,15 +796,10 @@ require_sudo() {
     if is_root; then
         return 0
     fi
-    if command -v sudo &> /dev/null; then
-        if ! sudo -n true >/dev/null 2>&1; then
-            ui_info "Administrator privileges required; enter your password"
-            sudo -v
-        fi
+    if command -v sudo &> /dev/null && sudo -n true >/dev/null 2>&1; then
         return 0
     fi
-    ui_error "sudo is required for system installs on Linux"
-    echo "  Install sudo or re-run as root."
+    ui_error "No non-interactive sudo. Ask an administrator to install $1 on this machine, then rerun the installer."
     exit 1
 }
 
@@ -796,6 +821,7 @@ install_homebrew() {
             done
         fi
         if ! command -v brew &> /dev/null; then
+            [[ "${1:-}" == "discover" ]] && return 0
             if [[ "$DRY_RUN" == "1" ]]; then
                 ui_info "Homebrew not found: would install it (dry run, nothing changed)"
                 return 0
@@ -829,83 +855,94 @@ get_node_major() {
     fi
 }
 
-check_node() {
-    # Try to find node on PATH first
-    if command -v node &>/dev/null; then
-        local node_ver
-        node_ver=$(node -v | cut -d'v' -f2 | cut -d'.' -f1)
-        if [[ "$node_ver" -ge "$MIN_NODE" ]]; then
-            ui_success "Node.js v$(node -v | cut -d'v' -f2) found"
-            return 0
-        else
-            ui_info "Node.js $(node -v) found but need v${MIN_NODE}+"
-        fi
+filter_wsl_path() {
+    if [[ -n "${WSL_DISTRO_NAME:-}${WSL_INTEROP:-}" ]] || grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+        is_wsl=true
+        local dir clean=""
+        local -a dirs
+        IFS=: read -ra dirs <<< "$PATH"
+        for dir in "${dirs[@]}"; do
+            [[ "$dir" == /mnt/* ]] && continue
+            clean="${clean:+$clean:}$dir"
+        done
+        export PATH="$clean"
     fi
+}
 
-    # Node not found or too old — try sourcing version managers
-    # (they may have installed node but not sourced into this shell)
-    source_nvm_if_present
-    source_fnm_if_present
-
-    # Check common install locations not yet on PATH
-    local extra_paths=(
-        "$HOME/.local/bin"
-        "/usr/local/bin"
-        "/opt/homebrew/bin"
-        "$HOME/.volta/bin"
-    )
-    # mise shims
-    local mise_data="${MISE_DATA_DIR:-$HOME/.local/share/mise}"
-    if [[ -d "$mise_data/shims" ]]; then
-        extra_paths+=("$mise_data/shims")
+use_node_dir() {
+    local dir="$1" ver
+    [[ "${is_wsl:-false}" == true && "$dir" == /mnt/* ]] && return 1
+    [[ -x "$dir/node" && -x "$dir/npm" ]] || return 1
+    ver="$("$dir/node" --version 2>/dev/null)" || return 1
+    [[ "$ver" =~ ^v([0-9]+)\. ]] || return 1
+    [[ "${BASH_REMATCH[1]}" -ge "$MIN_NODE" ]] || return 1
+    # npm's env shebang must resolve to the same Node we just checked.
+    if [[ "${check_npm:-true}" == true ]]; then
+        PATH="$dir:$PATH" "$dir/npm" --version >/dev/null 2>&1 || return 1
     fi
-    for p in "${extra_paths[@]}"; do
-        if [[ -x "$p/node" ]] && ! command -v node &>/dev/null; then
-            export PATH="$p:$PATH"
-        fi
+    export PATH="$dir:$PATH"
+}
+
+verify_node_version() {
+    local dir
+    local -a dirs
+    filter_wsl_path
+    IFS=: read -ra dirs <<< "$PATH"
+    for dir in "${dirs[@]}"; do
+        [[ "$dir" == /* ]] && use_node_dir "$dir" && return 0
     done
-
-    refresh_shell_command_cache
-
-    if command -v node &>/dev/null; then
-        local node_ver
-        node_ver=$(node -v | cut -d'v' -f2 | cut -d'.' -f1)
-        if [[ "$node_ver" -ge "$MIN_NODE" ]]; then
-            ui_success "Node.js v$(node -v | cut -d'v' -f2) found (via PATH discovery)"
-            return 0
-        else
-            ui_info "Node.js $(node -v) found but need v${MIN_NODE}+ — upgrading"
-            return 1
-        fi
-    fi
-
-    ui_info "Node.js not found, installing it now"
     return 1
 }
 
-install_node() {
-    # ── Strategy: try multiple approaches in order of preference ──
-    # 1. Existing version managers (nvm, fnm, volta, mise, asdf)
-    # 2. Platform package manager (Homebrew / NodeSource)
-    # 3. Fresh nvm install
-    # 4. Direct Node.js tarball download (last resort, no root needed)
+find_node() {
+    local dir
+    filter_wsl_path
+    use_node_dir "$INSTALL_DIR/node/bin" && return 0
+    verify_node_version && return 0
+    source_nvm_if_present
+    source_fnm_if_present
+    verify_node_version && return 0
+    for dir in "$INSTALL_DIR"/tools/node-v*/bin "$HOME/.local/bin" /usr/local/bin /opt/homebrew/bin \
+        /opt/homebrew/opt/node@"$MIN_NODE"/bin /usr/local/opt/node@"$MIN_NODE"/bin \
+        "$HOME/.volta/bin" "${MISE_DATA_DIR:-$HOME/.local/share/mise}/shims"; do
+        use_node_dir "$dir" && return 0
+    done
+    return 1
+}
 
+check_node() {
+    if find_node; then
+        node_result
+        return 0
+    fi
+    ui_info "No matching Node.js ${MIN_NODE}+ and npm found"
+    return 1
+}
+
+node_result() {
+    local node_dir
+    node_dir="$(command -v node)"
+    node_dir="${node_dir%/*}"
+    ui_success "Node $(node --version) in ${node_dir/#$HOME/\~}"
+}
+
+install_node() {
     if [[ "$DRY_RUN" == "1" ]]; then
-        ui_info "Node.js ${MIN_NODE}+ not found: would install it (dry run, nothing changed)"
+        ui_info "Node.js ${MIN_NODE}+ not found: would install it (dry run, nothing changed) from a verified nodejs.org tarball into $INSTALL_DIR/node"
         return 0
     fi
 
-    # Source any existing version manager environments first
-    source_nvm_if_present
-    source_fnm_if_present
+    if install_node_tarball; then
+        return 0
+    fi
 
-    # 1. Try existing version managers
+    ui_warn "Direct Node.js download unavailable; trying version managers"
     if try_version_managers; then
         return 0
     fi
 
-    # 2. Try platform package manager
     if [[ "$OS" == "macos" ]]; then
+        install_homebrew
         if command -v brew &>/dev/null; then
             ui_info "Installing Node.js via Homebrew"
             if run_quiet_step "Installing node@${MIN_NODE}" brew install "node@${MIN_NODE}"; then
@@ -922,7 +959,7 @@ install_node() {
         local nodesource_ok=false
         if command -v apt-get &>/dev/null; then
             ui_info "Installing Node.js via NodeSource (apt)"
-            require_sudo
+            require_sudo "Node.js ${MIN_NODE}+ and npm together"
             local tmp
             tmp="$(mktempfile)"
             if download_file "https://deb.nodesource.com/setup_${MIN_NODE}.x" "$tmp" 2>/dev/null; then
@@ -930,13 +967,13 @@ install_node() {
                     run_quiet_step "Configuring NodeSource repository" bash "$tmp" && \
                     run_quiet_step "Installing Node.js" apt-get install -y -qq nodejs && nodesource_ok=true
                 else
-                    run_quiet_step "Configuring NodeSource repository" sudo -E bash "$tmp" && \
-                    run_quiet_step "Installing Node.js" sudo apt-get install -y -qq nodejs && nodesource_ok=true
+                    run_quiet_step "Configuring NodeSource repository" sudo -n -E bash "$tmp" && \
+                    run_quiet_step "Installing Node.js" sudo -n apt-get install -y -qq nodejs && nodesource_ok=true
                 fi
             fi
         elif command -v dnf &>/dev/null; then
             ui_info "Installing Node.js via NodeSource (dnf)"
-            require_sudo
+            require_sudo "Node.js ${MIN_NODE}+ and npm together"
             local tmp
             tmp="$(mktempfile)"
             if download_file "https://rpm.nodesource.com/setup_${MIN_NODE}.x" "$tmp" 2>/dev/null; then
@@ -944,13 +981,13 @@ install_node() {
                     run_quiet_step "Configuring NodeSource repository" bash "$tmp" && \
                     run_quiet_step "Installing Node.js" dnf install -y -q nodejs && nodesource_ok=true
                 else
-                    run_quiet_step "Configuring NodeSource repository" sudo bash "$tmp" && \
-                    run_quiet_step "Installing Node.js" sudo dnf install -y -q nodejs && nodesource_ok=true
+                    run_quiet_step "Configuring NodeSource repository" sudo -n bash "$tmp" && \
+                    run_quiet_step "Installing Node.js" sudo -n dnf install -y -q nodejs && nodesource_ok=true
                 fi
             fi
         elif command -v yum &>/dev/null; then
             ui_info "Installing Node.js via NodeSource (yum)"
-            require_sudo
+            require_sudo "Node.js ${MIN_NODE}+ and npm together"
             local tmp
             tmp="$(mktempfile)"
             if download_file "https://rpm.nodesource.com/setup_${MIN_NODE}.x" "$tmp" 2>/dev/null; then
@@ -958,8 +995,8 @@ install_node() {
                     run_quiet_step "Configuring NodeSource repository" bash "$tmp" && \
                     run_quiet_step "Installing Node.js" yum install -y -q nodejs && nodesource_ok=true
                 else
-                    run_quiet_step "Configuring NodeSource repository" sudo bash "$tmp" && \
-                    run_quiet_step "Installing Node.js" sudo yum install -y -q nodejs && nodesource_ok=true
+                    run_quiet_step "Configuring NodeSource repository" sudo -n bash "$tmp" && \
+                    run_quiet_step "Installing Node.js" sudo -n yum install -y -q nodejs && nodesource_ok=true
                 fi
             fi
         fi
@@ -974,19 +1011,13 @@ install_node() {
         ui_info "NodeSource install didn't succeed — trying next method"
     fi
 
-    # 3. Try fresh nvm install
+    # Try fresh nvm install
     ui_info "Trying Node.js installation via nvm (fresh install)"
     if install_node_nvm 2>/dev/null; then
         refresh_shell_command_cache
         if verify_node_version; then
             return 0
         fi
-    fi
-    ui_info "nvm install didn't succeed — trying direct download"
-
-    # 4. Last resort: direct tarball download (no root needed)
-    if install_node_tarball; then
-        return 0
     fi
 
     # All methods failed — give a helpful error
@@ -1017,20 +1048,6 @@ install_node_nvm() {
     nvm install "$MIN_NODE" --default
     nvm use "$MIN_NODE"
     ui_success "Node.js $(node --version) installed via nvm"
-}
-
-# ── Node.js verification ────────────────────────────────────
-verify_node_version() {
-    refresh_shell_command_cache
-    if ! command -v node &>/dev/null; then
-        return 1
-    fi
-    local ver
-    ver="$(node --version 2>/dev/null | sed 's/^v//' | cut -d. -f1)"
-    if [[ "$ver" -ge "$MIN_NODE" ]] 2>/dev/null; then
-        return 0
-    fi
-    return 1
 }
 
 # ── Version Manager Detection ───────────────────────────────
@@ -1121,28 +1138,26 @@ try_version_managers() {
     return 1
 }
 
-# ── Direct Node.js tarball download (last-resort fallback) ──
+# ── Direct Node.js tarball download ─────────────────────────
 NODE_TARBALL_VERSION="${OPENRAPPTER_NODE_VERSION:-22.14.0}"
 
 install_node_tarball() {
     local node_ver="$NODE_TARBALL_VERSION"
     local os_name arch_name
     os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
-    arch_name="$(uname -m)"
-
-    case "$arch_name" in
-        x86_64|amd64) arch_name="x64" ;;
-        aarch64)      arch_name="arm64" ;;
-    esac
+    arch_name="$(detect_arch)"
 
     local tarball="node-v${node_ver}-${os_name}-${arch_name}.tar.xz"
     local url="https://nodejs.org/dist/v${node_ver}/${tarball}"
-    local node_dir="$INSTALL_DIR/tools/node-v${node_ver}"
+    local node_dir="$INSTALL_DIR/node"
 
-    ui_info "Downloading Node.js v${node_ver} tarball directly (fallback)..."
+    ui_info "Downloading Node.js v${node_ver} from nodejs.org into $node_dir"
 
-    local tmp_tar
-    tmp_tar="$(mktempfile)"
+    local tmp_tar shasums_tmp
+    tmp_tar="$(mktemp)" || return 1
+    TMPFILES+=("$tmp_tar")
+    shasums_tmp="$(mktemp)" || return 1
+    TMPFILES+=("$shasums_tmp")
 
     # Try .tar.xz first, fall back to .tar.gz
     local use_xz=true
@@ -1164,30 +1179,17 @@ install_node_tarball() {
     fi
 
     # Verify SHA-256
-    local shasums_tmp
-    shasums_tmp="$(mktempfile)"
-    if download_file "https://nodejs.org/dist/v${node_ver}/SHASUMS256.txt" "$shasums_tmp" 2>/dev/null; then
-        local expected_sha actual_sha=""
-        expected_sha="$(grep "$tarball" "$shasums_tmp" | awk '{print $1}' | head -1)"
-        if [[ -n "$expected_sha" ]]; then
-            if command -v sha256sum &>/dev/null; then
-                actual_sha="$(sha256sum "$tmp_tar" | awk '{print $1}')"
-            elif command -v shasum &>/dev/null; then
-                actual_sha="$(shasum -a 256 "$tmp_tar" | awk '{print $1}')"
-            fi
-            if [[ -n "$actual_sha" && "$actual_sha" != "$expected_sha" ]]; then
-                ui_error "Node.js checksum mismatch (expected $expected_sha, got $actual_sha)"
-                return 1
-            fi
-            if [[ -n "$actual_sha" ]]; then
-                ui_success "Node.js checksum verified"
-            fi
-        fi
-    else
-        ui_warn "Could not download checksums — skipping verification"
+    local expected_sha
+    if ! download_file "https://nodejs.org/dist/v${node_ver}/SHASUMS256.txt" "$shasums_tmp" ||
+       ! expected_sha="$(awk -v name="$tarball" '$2 == name {print $1}' "$shasums_tmp")" ||
+       [[ ! "$expected_sha" =~ ^[[:xdigit:]]{64}$ ]] ||
+       ! printf '%s  %s\n' "$expected_sha" "$tmp_tar" | verify_sha256sum_file -; then
+        ui_error "Could not verify SHA-256 for $tarball; refusing to extract it"
+        return 1
     fi
+    ui_success "Node.js checksum verified"
 
-    mkdir -p "$node_dir"
+    mkdir -p "$node_dir" || return 1
     if [[ "$use_xz" == "true" ]]; then
         if ! tar -xJf "$tmp_tar" -C "$node_dir" --strip-components=1 2>/dev/null; then
             ui_error "Failed to extract Node.js tarball (.tar.xz)"
@@ -1200,15 +1202,12 @@ install_node_tarball() {
         fi
     fi
 
-    export PATH="$node_dir/bin:$PATH"
-    refresh_shell_command_cache
-
-    if verify_node_version; then
-        ui_success "Node.js $(node --version) installed via direct download to $node_dir"
+    if use_node_dir "$node_dir/bin"; then
+        node_result
         return 0
     fi
 
-    ui_error "Node.js tarball extracted but node binary not working"
+    ui_error "Node.js tarball extracted but Node.js ${MIN_NODE}+ and npm are not usable"
     return 1
 }
 
@@ -1235,16 +1234,14 @@ fix_npm_prefix_if_needed() {
 
 # ── Installation Method Detection ───────────────────────────
 detect_existing_install() {
-    # Check for npm global install
-    local npm_bin=""
-    npm_bin="$(npm list -g --depth=0 openrappter 2>/dev/null || true)"
-    if [[ "$npm_bin" == *"openrappter"* ]]; then
+    # The npm prefix itself may contain ".openrappter" even on a fresh install.
+    if npm list -g --depth=0 openrappter >/dev/null 2>&1; then
         echo "npm"
         return 0
     fi
 
     # Check for git clone install
-    if [[ -d "$INSTALL_DIR/.git" ]]; then
+    if [[ -e "$INSTALL_DIR/.git" ]]; then
         echo "git"
         return 0
     fi
@@ -1302,8 +1299,12 @@ ensure_build_tools() {
         return 0
     fi
 
-    # Check if gcc and make are available
-    if command -v gcc &>/dev/null && command -v make &>/dev/null; then
+    if command -v g++ &>/dev/null && command -v make &>/dev/null; then
+        return 0
+    fi
+
+    if ! is_root; then
+        ui_warn "Using npm prebuilt binaries. If a native module must compile, ask an administrator to install make and a C++ compiler (build-essential on Ubuntu), then retry."
         return 0
     fi
 
@@ -1313,36 +1314,14 @@ ensure_build_tools() {
     fi
 
     ui_info "Installing build tools for native modules"
-    require_sudo
-
     if command -v apt-get &>/dev/null; then
-        if is_root; then
-            run_quiet_step "Installing build-essential" apt-get install -y -qq build-essential
-        else
-            run_quiet_step "Installing build-essential" sudo apt-get install -y -qq build-essential
-        fi
+        run_quiet_step "Installing build-essential" apt-get install -y -qq build-essential
     elif command -v dnf &>/dev/null; then
-        if is_root; then
-            # shellcheck disable=SC2046
-            run_quiet_step "Installing Development Tools" dnf groupinstall -y -q "Development Tools"
-        else
-            # shellcheck disable=SC2046
-            run_quiet_step "Installing Development Tools" sudo dnf groupinstall -y -q "Development Tools"
-        fi
+        run_quiet_step "Installing Development Tools" dnf groupinstall -y -q "Development Tools"
     elif command -v yum &>/dev/null; then
-        if is_root; then
-            # shellcheck disable=SC2046
-            run_quiet_step "Installing Development Tools" yum groupinstall -y -q "Development Tools"
-        else
-            # shellcheck disable=SC2046
-            run_quiet_step "Installing Development Tools" sudo yum groupinstall -y -q "Development Tools"
-        fi
+        run_quiet_step "Installing Development Tools" yum groupinstall -y -q "Development Tools"
     elif command -v apk &>/dev/null; then
-        if is_root; then
-            run_quiet_step "Installing build-base" apk add --no-cache build-base
-        else
-            run_quiet_step "Installing build-base" sudo apk add --no-cache build-base
-        fi
+        run_quiet_step "Installing build-base" apk add --no-cache build-base
     else
         ui_warn "Could not detect package manager for build tools — native modules may fail"
         return 0
@@ -1353,6 +1332,15 @@ ensure_build_tools() {
 
 # ── npm Global Install ─────────────────────────────────────
 install_via_npm() {
+    # The app only brings what is missing. One that npm put beside this Node.js stays as it is, whatever its version.
+    local there
+    if [[ "${OPENRAPPTER_ONLY_IF_MISSING:-0}" == "1" ]]; then
+        there="$(npm config get prefix 2>/dev/null)/bin/openrappter"
+        if [[ -e "$there" ]]; then
+            ui_success "openrappter binary found at $there"
+            return 0
+        fi
+    fi
     ui_info "Installing openrappter via npm (global)"
 
     # Determine version spec
@@ -1389,23 +1377,35 @@ install_via_npm() {
 
     refresh_shell_command_cache
 
-    # Verify binary is on PATH
-    if command -v openrappter &>/dev/null; then
-        ui_success "openrappter binary found on PATH"
+    # The private npm bin is already on this process's PATH, not the next shell's.
+    if [[ "${PATH%%:*}" == "$INSTALL_DIR/node/bin" ]]; then
+        ensure_path "$INSTALL_DIR/node/bin"
+    fi
+    # Its place is always named: whoever started this may not have Node.js on the path (an app opened by a click).
+    local npm_bin_dir
+    npm_bin_dir="$(npm config get prefix 2>/dev/null)/bin"
+    if [[ -x "$npm_bin_dir/openrappter" ]]; then
+        [[ ":$PATH:" == *":$npm_bin_dir:"* ]] || ensure_path "$npm_bin_dir"
+        ui_success "openrappter binary found at $npm_bin_dir/openrappter"
+    elif command -v openrappter &>/dev/null; then
+        ui_success "openrappter binary found at $(command -v openrappter)"
     else
-        # Check npm global bin directory
-        local npm_bin_dir
-        npm_bin_dir="$(npm config get prefix 2>/dev/null)/bin"
-        if [[ -x "$npm_bin_dir/openrappter" ]]; then
-            ensure_path "$npm_bin_dir"
-            ui_success "openrappter binary found at $npm_bin_dir/openrappter"
-        else
-            ui_warn "openrappter binary not found on PATH — you may need to restart your shell"
-        fi
+        ui_warn "openrappter binary not found on PATH — you may need to restart your shell"
     fi
 }
 
-# ── npm Conflict Resolution ────────────────────────────────
+keep_launcher() {
+    local file="$1" digest version
+    digest="$(node -e 'console.log(require("crypto").createHash("sha256").update(require("fs").readFileSync(process.argv[1])).digest("hex"))' "$file")" || return 1
+    version="$file@${digest:0:12}"
+    if [[ -e "$version" ]]; then
+        cmp -s "$file" "$version" || return 1
+    else
+        cp -p "$file" "$version" || return 1
+    fi
+    echo "Kept previous launcher at $version" >&2
+}
+
 resolve_npm_conflicts() {
     local bin_dir
     bin_dir="$(get_bin_dir)"
@@ -1414,69 +1414,15 @@ resolve_npm_conflicts() {
     # (npm creates its own symlink via package.json "bin")
     if [[ "$INSTALL_METHOD" == "npm" && -f "$bin_dir/$BIN_NAME" ]]; then
         # Check if it's our handwritten launcher (not an npm symlink)
-        if grep -q "openrappter launcher" "$bin_dir/$BIN_NAME" 2>/dev/null; then
-            local backup
-            backup="${bin_dir}/${BIN_NAME}.git-backup.$(date +%s)"
-            mv "$bin_dir/$BIN_NAME" "$backup"
-            ui_info "Backed up old git launcher to $backup"
+        if [[ ! -L "$bin_dir/$BIN_NAME" ]] && grep -q "openrappter launcher" "$bin_dir/$BIN_NAME" 2>/dev/null; then
+            keep_launcher "$bin_dir/$BIN_NAME" || return 1
+            rm "$bin_dir/$BIN_NAME"
+            # npm makes these itself, and stops when one is there.
+            local name
+            for name in raptr airaptr; do
+                if [[ "$(readlink "$bin_dir/$name" 2>/dev/null || true)" == "$BIN_NAME" ]]; then rm "$bin_dir/$name"; fi
+            done
         fi
-    fi
-
-    # Remove dangling npm symlinks
-    if [[ "$INSTALL_METHOD" == "git" ]]; then
-        local npm_bin_dir
-        npm_bin_dir="$(npm config get prefix 2>/dev/null)/bin" || true
-        if [[ -n "$npm_bin_dir" && -L "$npm_bin_dir/openrappter" && ! -e "$npm_bin_dir/openrappter" ]]; then
-            rm -f "$npm_bin_dir/openrappter"
-            ui_info "Removed dangling npm symlink at $npm_bin_dir/openrappter"
-        fi
-    fi
-}
-
-# ── Gateway Daemon Restart ─────────────────────────────────
-detect_and_restart_gateway() {
-    local pid_file="$HOME/.openrappter/gateway.pid"
-    if [[ ! -f "$pid_file" ]]; then
-        return 0
-    fi
-
-    local pid
-    pid="$(cat "$pid_file" 2>/dev/null || true)"
-    if [[ -z "$pid" ]]; then
-        return 0
-    fi
-
-    # Check if process is still alive
-    if ! kill -0 "$pid" 2>/dev/null; then
-        rm -f "$pid_file"
-        return 0
-    fi
-
-    ui_info "Gateway daemon running (PID $pid)"
-
-    if [[ "$OPT_NO_PROMPT" == "true" ]]; then
-        ui_info "Restarting gateway (--no-prompt)"
-        kill "$pid" 2>/dev/null || true
-        sleep 1
-        # The gateway will auto-start on next openrappter invocation
-        rm -f "$pid_file"
-        ui_success "Gateway stopped (will auto-start on next use)"
-        return 0
-    fi
-
-    if [[ -n "$GUM" ]] && gum_is_tty; then
-        local choice
-        choice="$(ui_choose "Restart gateway daemon?" "Yes (recommended)" "No")" || true
-        if [[ "$choice" == "Yes (recommended)" ]]; then
-            kill "$pid" 2>/dev/null || true
-            sleep 1
-            rm -f "$pid_file"
-            ui_success "Gateway stopped (will auto-start on next use)"
-        else
-            ui_info "Gateway left running (you may want to restart it manually)"
-        fi
-    else
-        ui_info "Restart the gateway manually if needed: kill $pid"
     fi
 }
 
@@ -1510,26 +1456,26 @@ install_git() {
     if [[ "$OS" == "macos" ]]; then
         run_quiet_step "Installing Git" brew install git
     elif [[ "$OS" == "linux" ]]; then
-        require_sudo
+        require_sudo "Git (git)"
         if command -v apt-get &> /dev/null; then
             if is_root; then
                 run_quiet_step "Updating package index" apt-get update -qq
                 run_quiet_step "Installing Git" apt-get install -y -qq git
             else
-                run_quiet_step "Updating package index" sudo apt-get update -qq
-                run_quiet_step "Installing Git" sudo apt-get install -y -qq git
+                run_quiet_step "Updating package index" sudo -n apt-get update -qq
+                run_quiet_step "Installing Git" sudo -n apt-get install -y -qq git
             fi
         elif command -v dnf &> /dev/null; then
             if is_root; then
                 run_quiet_step "Installing Git" dnf install -y -q git
             else
-                run_quiet_step "Installing Git" sudo dnf install -y -q git
+                run_quiet_step "Installing Git" sudo -n dnf install -y -q git
             fi
         elif command -v yum &> /dev/null; then
             if is_root; then
                 run_quiet_step "Installing Git" yum install -y -q git
             else
-                run_quiet_step "Installing Git" sudo yum install -y -q git
+                run_quiet_step "Installing Git" sudo -n yum install -y -q git
             fi
         else
             ui_error "Could not detect package manager for Git"
@@ -1579,6 +1525,29 @@ check_python_meets_min() {
     [[ -n "$(get_python_cmd)" ]]
 }
 
+ensure_venv() {
+    local python="$1" dir="$2" bootstrap
+    local commit=3897b07008457fda1295d51757966f9190d612b1
+    local sha=5e94c07a6edd97b0253953e677990add4f01a9ae5a56ee3ff00fbfa17156985f
+    if [[ -x "$dir/bin/pip" ]] && "$dir/bin/python" -m pip --version >/dev/null 2>&1; then
+        return 0
+    fi
+    if "$python" -c 'import ensurepip' 2>/dev/null && "$python" -m venv "$dir"; then
+        return 0
+    fi
+
+    # Debian can ship venv without ensurepip. Bootstrap only inside this venv.
+    "$python" -m venv --without-pip "$dir" || return 1
+    bootstrap="$(mktemp)" || return 1
+    TMPFILES+=("$bootstrap")
+    if ! download_file "https://raw.githubusercontent.com/pypa/get-pip/$commit/public/get-pip.py" "$bootstrap" ||
+       ! printf '%s  %s\n' "$sha" "$bootstrap" | verify_sha256sum_file -; then
+        ui_error "Could not verify get-pip.py; refusing to run it"
+        return 1
+    fi
+    "$dir/bin/python" "$bootstrap" --quiet
+}
+
 # Only a refused connection proves the port is free. A timeout or probe error is unsafe.
 brainstem_port_free() {
     node -e '
@@ -1598,49 +1567,58 @@ run_brainstem_installer() {
     HOME="$HOME" BROWSER=true BASH_ENV="$1/guard" bash "$1/install.sh" --version "$BRAINSTEM_TAG"
 }
 
+brainstem_problem() {
+    if [[ "$OPT_JOIN" == true ]]; then
+        join_failed "Brainstem: ${1/$HOME/\~}"
+    fi
+    ui_warn "Brainstem $1. OpenRappter will use its own sign-in."
+}
+
 install_brainstem() {
     local kernel="$HOME/.brainstem/src/rapp_brainstem/brainstem.py"
-    local log="$INSTALL_DIR/logs/brainstem-installer.log"
-    local fallback="OpenRappter will use its own sign-in."
+    local log
+    log="$(the_home)/logs/brainstem-installer.log"
     local tmp pid deadline limit="${OPENRAPPTER_BRAINSTEM_WAIT:-600}"
     local marker="$HOME/.brainstem/openrappter-installer.pid"
+    BRAINSTEM_READY=false
     if [[ "${OPENRAPPTER_NO_BRAINSTEM:-0}" == 1 ]]; then
-        ui_info "Brainstem skipped (--no-brainstem or OPENRAPPTER_NO_BRAINSTEM=1)"
+        brainstem_problem "skipped (--no-brainstem or OPENRAPPTER_NO_BRAINSTEM=1)"
     elif [[ -f "$kernel" ]]; then
-        ui_info "Your Brainstem is already installed"
+        ui_success "Brainstem already installed"
         BRAINSTEM_READY=true
     elif [[ "$DRY_RUN" == 1 ]] && ! command -v node >/dev/null; then
         ui_info "Would check port 7071 after installing Node.js, then verify and start $BRAINSTEM_TAG if free (dry run)"
     elif ! brainstem_port_free; then
-        ui_info "Brainstem skipped: port 7071 is in use or could not be checked"
+        brainstem_problem "port 7071 is in use or could not be checked"
     elif [[ "$DRY_RUN" == 1 ]]; then
         ui_info "Would download, verify and start $BRAINSTEM_TAG in ~/.brainstem (dry run)"
     else
         if ! tmp="$(mktemp -d)"; then
-            ui_warn "Could not prepare the Brainstem installer. $fallback"
+            brainstem_problem "could not prepare installer"
             return 0
         fi
         TMPFILES+=("$tmp")
         if ! curl -fsSL --max-time 120 -o "$tmp/install.sh" \
             "https://raw.githubusercontent.com/kody-w/rapp-installer/$BRAINSTEM_COMMIT/install.sh"; then
-            ui_warn "Could not download the Brainstem installer. $fallback"
+            brainstem_problem "download failed"
             return 0
         fi
         if ! printf '%s  %s\n' "$BRAINSTEM_SHA256" "$tmp/install.sh" | verify_sha256sum_file -; then
-            ui_warn "Brainstem installer checksum failed; not running it. $fallback"
+            brainstem_problem "installer checksum failed"
             return 0
         fi
         # Grail calls kill after a potentially long device login. Refuse that call even
         # if a listener appeared after our probe. Scope the guard to this bash only.
-        if ! mkdir -p "$INSTALL_DIR/logs" "$HOME/.brainstem" || ! cat > "$tmp/guard" <<'EOF'
+        if ! mkdir -p "$(the_home)/logs" "$HOME/.brainstem" || ! cat > "$tmp/guard" <<'EOF'
 unset BASH_ENV
+sudo() { command sudo -n "$@"; }
 kill() { echo "Port 7071 became busy; refusing to stop another process."; exit 1; }
 pidfile="$HOME/.brainstem/openrappter-installer.pid"
 (set -C; echo "$$" > "$pidfile") || exit 1
 trap 'rm -f "$pidfile"' EXIT
 EOF
         then
-            ui_warn "Could not prepare Brainstem startup. $fallback"
+            brainstem_problem "could not prepare startup"
             return 0
         fi
         if [[ -s "$marker" ]] && read -r pid < "$marker"; then
@@ -1649,54 +1627,73 @@ EOF
             fi
         fi
         if [[ -f "$kernel" || -e "$marker" ]] || ! brainstem_port_free; then
-            ui_info "Brainstem skipped: another installation or listener appeared on 7071"
+            brainstem_problem "another installation or listener appeared on 7071"
+            return 0
+        fi
+        # The pinned installer reuses ~/.brainstem/venv but cannot bootstrap pip.
+        local python_cmd
+        python_cmd="$(MIN_PYTHON_MINOR=11 get_python_cmd)"
+        if [[ -n "$python_cmd" ]] && ! run_quiet_step "Preparing Brainstem virtual environment" \
+            ensure_venv "$python_cmd" "$HOME/.brainstem/venv"; then
+            brainstem_problem "could not prepare Python environment"
             return 0
         fi
         [[ "$limit" =~ ^[0-9]+$ ]] || limit=600
         deadline=$((SECONDS + 10#$limit))
-        ui_info "Starting your Brainstem. For the GitHub device code, see $log"
+        if [[ "${shared_login:-false}" == true ]]; then
+            log="$(mktemp "$(the_home)/logs/brainstem-join.XXXXXX")"
+            # The verified pin has no install-only flag. Leave startup intact but
+            # let login --remote own the grant after the kernel directory exists.
+            if ! grep -q '^    local needs_auth=true$' "$tmp/install.sh"; then
+                brainstem_problem "unexpected installer sign-in step"
+                return 0
+            fi
+            sed 's/^    local needs_auth=true$/    local needs_auth=false/' "$tmp/install.sh" > "$tmp/join.sh"
+            mv "$tmp/join.sh" "$tmp/install.sh"
+            cat >> "$tmp/guard" <<'EOF'
+export NONINTERACTIVE=1
+open() { :; }
+xdg-open() { :; }
+EOF
+        else
+            ui_info "Starting your Brainstem. For the GitHub device code, see $log"
+        fi
         (umask 077; run_brainstem_installer "$tmp" </dev/null >>"$log" 2>&1) &
         pid=$!
         local shown_code=""
         while (( SECONDS < deadline )); do
             # The grail installer prints the GitHub sign-in code into its log; a person should never have to open a log.
-            if [[ -z "$shown_code" && -f "$log" ]]; then
+            if [[ "${shared_login:-false}" != true && -z "$shown_code" && -f "$log" ]]; then
                 shown_code="$(brainstem_code_from_log "$log")"
                 if [[ -n "$shown_code" ]]; then
-                    ui_info "Sign in to GitHub once: open https://github.com/login/device and enter the code  $shown_code"
-                    ui_info "Your Brainstem keeps that sign-in alive; OpenRappter uses it."
+                    echo "… waiting for sign-in: https://github.com/login/device $shown_code"
                 fi
             fi
             if [[ -f "$kernel" ]] && curl -fsS --noproxy '*' --max-time 1 -o /dev/null \
                 http://127.0.0.1:7071/health 2>/dev/null; then
                 BRAINSTEM_READY=true
-                ui_success "Your Brainstem is running"
+                ui_success "Brainstem is running"
                 return 0
             fi
             if ! kill -0 "$pid" 2>/dev/null; then
-                ui_warn "Brainstem setup stopped before it was ready. Check Python 3.11+ and $log. $fallback"
+                brainstem_problem "setup stopped before it was ready (log: $log)"
                 return 0
             fi
             if (( SECONDS < deadline )); then sleep 1; fi
         done
-        ui_warn "Brainstem did not answer within ${limit}s. See $log. $fallback"
+        brainstem_problem "did not answer within ${limit}s (log: $log)"
     fi
 }
 
 # ── PATH Management ────────────────────────────────────────
 get_bin_dir() {
-    if [[ -d "/usr/local/bin" ]] && [[ -w "/usr/local/bin" ]]; then
-        echo "/usr/local/bin"
-    else
-        local user_bin="$HOME/.local/bin"
-        mkdir -p "$user_bin"
-        echo "$user_bin"
-    fi
+    mkdir -p "$HOME/.local/bin"
+    echo "$HOME/.local/bin"
 }
 
 ensure_path() {
     local bin_dir="$1"
-    if [[ ":$PATH:" != *":$bin_dir:"* ]]; then
+    if ! path_has_dir "$ORIGINAL_PATH" "$bin_dir"; then
         local shell_rc=""
         case "$(basename "${SHELL:-/bin/bash}")" in
             zsh)  shell_rc="$HOME/.zshrc" ;;
@@ -1727,7 +1724,15 @@ ensure_path() {
             fi
         fi
 
-        export PATH="$bin_dir:$PATH"
+    fi
+    if ! path_has_dir "$PATH" "$bin_dir"; then
+        local own_node
+        own_node="$(the_home)/node/bin"
+        if [[ "${PATH%%:*}" == "$own_node" ]]; then
+            export PATH="$own_node:$bin_dir:${PATH#*:}"
+        else
+            export PATH="$bin_dir:$PATH"
+        fi
     fi
 }
 
@@ -1785,46 +1790,38 @@ needs_path_activation() {
 # ── Launcher Script ────────────────────────────────────────
 create_launcher() {
     local bin_dir="$1"
-    local launcher="$bin_dir/$BIN_NAME"
+    local launcher_home
+    launcher_home="$(the_home)"
+    if [[ "$OPT_JOIN" == true ]]; then launcher_home="$OPENRAPPTER_HOME"; fi
+    local target="$bin_dir/$BIN_NAME" launcher
+    launcher="$(mktemp "$bin_dir/.launcher.XXXXXX")" || return 1
+    TMPFILES+=("$launcher")
 
+    # Never write through a previous npm shim into a global installation.
     cat > "$launcher" << 'LAUNCHER'
 #!/usr/bin/env bash
 # openrappter launcher — routes to the installed runtime
 set -euo pipefail
-
-OPENRAPPTER_HOME="${OPENRAPPTER_HOME:-$HOME/.openrappter}"
-
-# ── Ensure Node.js is discoverable ──
-# 1. Bundled Node.js (direct tarball install)
-if [[ -d "$OPENRAPPTER_HOME/tools" ]]; then
-    for node_dir in "$OPENRAPPTER_HOME"/tools/node-v*/bin; do
-        if [[ -x "$node_dir/node" ]]; then
-            export PATH="$node_dir:$PATH"
-            break
+LAUNCHER
+    # Share discovery with the installer without starting npm on every launch.
+    {
+        if [[ -n "$PACK_PORT" ]]; then
+            printf 'export OPENRAPPTER_HOME=%q OPENRAPPTER_PORT=%q OPENRAPPTER_PACK=1\n' "$launcher_home" "$PACK_PORT"
+            echo 'readonly OPENRAPPTER_HOME OPENRAPPTER_PORT OPENRAPPTER_PACK'
+        else
+            # shellcheck disable=SC2016  # written literally into the launcher; it expands when the launcher runs
+            printf 'default_home=%q\nexport OPENRAPPTER_HOME="${OPENRAPPTER_HOME:-$default_home}"\n' "$launcher_home"
         fi
-    done
-fi
-
-# 2. Source nvm if needed
-if [[ -s "$HOME/.nvm/nvm.sh" ]]; then
-    export NVM_DIR="$HOME/.nvm"
-    . "$NVM_DIR/nvm.sh" 2>/dev/null || true
-fi
-
-# 3. Source fnm if available
-if command -v fnm &>/dev/null; then
-    eval "$(fnm env 2>/dev/null)" || true
-fi
-
-# 4. Check common paths
-for _p in "$HOME/.volta/bin" "$HOME/.local/bin" "/opt/homebrew/bin"; do
-    if [[ -x "$_p/node" ]] && ! command -v node &>/dev/null; then
-        export PATH="$_p:$PATH"
-    fi
-done
+        printf 'MIN_NODE=%s\n' "$MIN_NODE"
+        declare -f filter_wsl_path use_node_dir verify_node_version find_node \
+            source_nvm_if_present source_fnm_if_present
+        cat << 'LAUNCHER'
 
 # TypeScript runtime (primary)
 TS_DIR="$OPENRAPPTER_HOME/typescript"
+if [[ ! -f "$TS_DIR/dist/index.js" && -f "$OPENRAPPTER_HOME/source/typescript/dist/index.js" ]]; then
+    TS_DIR="$OPENRAPPTER_HOME/source/typescript"
+fi
 if [[ -f "$TS_DIR/dist/index.js" ]]; then
     # Load env vars (GITHUB_TOKEN etc.)
     if [[ -f "$OPENRAPPTER_HOME/.env" ]]; then
@@ -1833,8 +1830,10 @@ if [[ -f "$TS_DIR/dist/index.js" ]]; then
         . "$OPENRAPPTER_HOME/.env" 2>/dev/null || true
         set +a
     fi
-    if ! command -v node &>/dev/null; then
-        echo "Error: Node.js not found. Install Node.js 20+ and try again."
+    INSTALL_DIR="$OPENRAPPTER_HOME"
+    check_npm=false
+    if ! find_node; then
+        echo "Error: Install Node.js ${MIN_NODE}+ and npm together and try again."
         echo "  https://nodejs.org/en/download"
         exit 1
     fi
@@ -1842,6 +1841,10 @@ if [[ -f "$TS_DIR/dist/index.js" ]]; then
 fi
 
 # Python runtime (fallback)
+if [[ "${OPENRAPPTER_PACK:-}" == 1 ]]; then
+    echo "Missing pack runtime: $TS_DIR/dist/index.js" >&2
+    exit 1
+fi
 PY_DIR="$OPENRAPPTER_HOME/python"
 if [[ -f "$PY_DIR/openrappter/cli.py" ]]; then
     VENV_PYTHON="$OPENRAPPTER_HOME/.venv/bin/python"
@@ -1858,8 +1861,35 @@ echo "Error: openrappter is not properly installed."
 echo "Run: curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash"
 exit 1
 LAUNCHER
+    } >> "$launcher"
+    chmod 755 "$launcher"
+    if [[ -n "$PACK_PORT" ]]; then
+        # Publish the complete pack launcher only if its name is still free.
+        [[ ! -e "$target" && ! -L "$target" ]] && ln "$launcher" "$target" || return 1
+        rm "$launcher"
+        return
+    fi
+    if [[ -f "$target" && ! -L "$target" ]]; then
+        if cmp -s "$launcher" "$target" && [[ -x "$target" ]]; then rm "$launcher"; return 0; fi
+        keep_launcher "$target" || return 1
+    fi
+    mv -f "$launcher" "$target"
+}
 
-    chmod +x "$launcher"
+# The same command by its other names: `raptr` is the one people are told. What is there already and not ours stays.
+more_names() {
+    local bin_dir="$1" name there
+    for name in raptr airaptr; do
+        there="$(type -P "$name" 2>/dev/null || true)"
+        if [[ "$(readlink "$bin_dir/$name" 2>/dev/null || true)" == openrappter ]]; then continue; fi
+        # One of another copy of OpenRappter, further on in the PATH, is no other program.
+        case "$(readlink "$there" 2>/dev/null || true)" in openrappter|*openrappter/bin/openrappter.mjs) there="" ;; esac
+        if [[ -n "$there" || -e "$bin_dir/$name" || -L "$bin_dir/$name" ]]; then
+            ui_warn "Another program is called $name already. Use openrappter instead; it is the same command."
+        else
+            ln -s openrappter "$bin_dir/$name" || return 1
+        fi
+    done
 }
 
 # ── Resolve Binary ──────────────────────────────────────────
@@ -1886,7 +1916,7 @@ resolve_openrappter_bin() {
 resolve_openrappter_version() {
     local version=""
 
-    # Try openrappter --version first (works for both npm and git installs)
+    # Try raptr --version first (works for both npm and git installs)
     local bin
     bin="$(resolve_openrappter_bin 2>/dev/null || true)"
     if [[ -n "$bin" ]]; then
@@ -1926,7 +1956,7 @@ install_gh_cli() {
             return 1
         fi
     elif [[ "$OS" == "linux" ]]; then
-        require_sudo
+        require_sudo "GitHub CLI (gh)"
         if command -v apt-get &>/dev/null; then
             # Official GitHub APT repo
             local keyring="/usr/share/keyrings/githubcli-archive-keyring.gpg"
@@ -1937,7 +1967,7 @@ install_gh_cli() {
                 if is_root; then
                     install -m 0644 "$tmp_key" "$keyring" 2>/dev/null || cp "$tmp_key" "$keyring"
                 else
-                    sudo install -m 0644 "$tmp_key" "$keyring" 2>/dev/null || sudo cp "$tmp_key" "$keyring"
+                    sudo -n install -m 0644 "$tmp_key" "$keyring" 2>/dev/null || sudo -n cp "$tmp_key" "$keyring"
                 fi
             fi
             local list_file="/etc/apt/sources.list.d/github-cli.list"
@@ -1949,21 +1979,21 @@ install_gh_cli() {
                 run_quiet_step "Updating package index" apt-get update -qq
                 run_quiet_step "Installing gh" apt-get install -y -qq gh
             else
-                echo "$entry" | sudo tee "$list_file" >/dev/null
-                run_quiet_step "Updating package index" sudo apt-get update -qq
-                run_quiet_step "Installing gh" sudo apt-get install -y -qq gh
+                echo "$entry" | sudo -n tee "$list_file" >/dev/null
+                run_quiet_step "Updating package index" sudo -n apt-get update -qq
+                run_quiet_step "Installing gh" sudo -n apt-get install -y -qq gh
             fi
         elif command -v dnf &>/dev/null; then
             if is_root; then
                 run_quiet_step "Installing gh" dnf install -y -q 'dnf-command(config-manager)' && dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && dnf install -y -q gh
             else
-                run_quiet_step "Installing gh" sudo dnf install -y -q 'dnf-command(config-manager)' && sudo dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && sudo dnf install -y -q gh
+                run_quiet_step "Installing gh" sudo -n dnf install -y -q 'dnf-command(config-manager)' && sudo -n dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && sudo -n dnf install -y -q gh
             fi
         elif command -v yum &>/dev/null; then
             if is_root; then
                 run_quiet_step "Installing gh" yum-config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && yum install -y -q gh
             else
-                run_quiet_step "Installing gh" sudo yum-config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && sudo yum install -y -q gh
+                run_quiet_step "Installing gh" sudo -n yum-config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && sudo -n yum install -y -q gh
             fi
         else
             ui_warn "Could not auto-install gh — install manually: https://cli.github.com"
@@ -2099,8 +2129,9 @@ copilot_validate_token() {
 save_github_token_to_env() {
     local github_token="$1"
     local token_source="$2"
-    local env_file="$INSTALL_DIR/.env"
-    mkdir -p "$INSTALL_DIR"
+    local env_file
+    env_file="$(the_home)/.env"
+    mkdir -p "$(the_home)"
 
     # Update or create .env
     if [[ -f "$env_file" ]]; then
@@ -2121,15 +2152,33 @@ save_github_token_to_env() {
     ui_success "GitHub token saved (from $token_source)"
 }
 
+# The opening (raptr onboard) comes at the end of a first install that somebody sits at. It finds a sign-in or a model by
+# itself, so nothing about that is asked before it. `curl | bash` has no terminal on its input, but there is one behind it.
+opening_follows() {
+    [[ "${OPT_NO_ONBOARD:-false}" != true && "${OPT_NO_PROMPT:-false}" != true ]] || return 1
+    ! grep -qs '"setupComplete": *true' "$(the_home)/config.json" || return 1
+    [[ "$(detect_existing_install)" == none ]] || return 1
+    somebody_there
+}
+somebody_there() { { : </dev/tty; } 2>/dev/null; }
+
 setup_copilot_sdk() {
+    if [[ "${opens:-false}" == true ]]; then return 0; fi
     # Skip if --no-copilot flag set
     if [[ "${OPT_NO_COPILOT:-false}" == "true" ]]; then
-        ui_info "Copilot setup skipped (--no-copilot)"
+        ui_success "Copilot setup skipped (--no-copilot)"
         return 0
     fi
 
+    if [[ "${shared_login:-false}" == true && "$OPT_NO_PROMPT" != true ]]; then
+        local args=(login --remote --if-needed)
+        if [[ "$BRAINSTEM_READY" == true ]]; then args+=(--share-brainstem); fi
+        OPENRAPPTER_HOME="$(the_home)" "$(get_bin_dir)/$BIN_NAME" "${args[@]}"
+        return
+    fi
     if [[ "$BRAINSTEM_READY" == true ]]; then
-        ui_info "Using your Brainstem for Copilot sign-in"
+        if [[ "$OPT_NO_PROMPT" == true ]]; then ui_success "Sign-in skipped (--no-prompt)"
+        else ui_success "Using Brainstem for Copilot sign-in"; fi
         return 0
     fi
     ui_info "Setting up GitHub Copilot (direct API integration)"
@@ -2160,7 +2209,7 @@ setup_copilot_sdk() {
     fi
 
     # 3. If still no token and interactive TTY — run device code OAuth
-    if [[ -z "$github_token" ]] && gum_is_tty; then
+    if [[ -z "$github_token" && "${compact:-false}" != true ]] && gum_is_tty; then
         ui_info "No GitHub token found — starting device code login"
         local dc_token
         dc_token="$(copilot_device_code_login)" || true
@@ -2172,7 +2221,7 @@ setup_copilot_sdk() {
 
     # 4. Non-interactive with no token — print instructions
     if [[ -z "$github_token" ]]; then
-        ui_info "No GitHub token found — run 'openrappter onboard' to configure"
+        ui_warn "Not signed in. Use raptr login --remote."
         return 0
     fi
 
@@ -2185,7 +2234,7 @@ setup_copilot_sdk() {
 
     # Token failed validation — if it came from gh CLI or env, try device code instead
     ui_warn "Token from ${token_source} does not have Copilot API access"
-    if gum_is_tty; then
+    if [[ "${compact:-false}" != true && "$token_source" != "device code OAuth" ]] && gum_is_tty; then
         ui_info "Starting Copilot device code login to get a valid token..."
         local dc_token
         dc_token="$(copilot_device_code_login)" || true
@@ -2196,80 +2245,222 @@ setup_copilot_sdk() {
                 return 0
             fi
         fi
-        ui_warn "Could not obtain a valid Copilot token — run 'openrappter onboard' to retry"
+        ui_warn "Could not obtain a valid Copilot token — run 'raptr onboard' to retry"
     else
-        ui_warn "Non-interactive shell — run 'openrappter onboard' to authenticate for Copilot"
+        ui_warn "Non-interactive shell — run 'raptr onboard' to authenticate for Copilot"
     fi
 }
 
 # ── Install via Git (extracted from original main) ─────────
-# The Node.js this installer downloads lives in $INSTALL_DIR/tools. On a Mac with no Node.js, that folder is the only
-# thing in $INSTALL_DIR when the git install backs the folder up, so carry it into the fresh clone: without it, npm
-# install runs with a Node.js that is no longer there (found rehearsing a fresh-Mac install, 2026-12-20).
-keep_tools_after_backup() {
-    local backup="$1"
-    if [[ -n "$backup" && -f "$backup/logs/brainstem-installer.log" ]]; then
-        mkdir -p "$INSTALL_DIR/logs"
-        mv "$backup/logs/brainstem-installer.log" "$INSTALL_DIR/logs/"
-    fi
-    if [[ -n "$backup" && -d "$backup/tools" && ! -e "$INSTALL_DIR/tools" ]]; then
-        mv "$backup/tools" "$INSTALL_DIR/tools"
-        ui_info "Kept the Node.js installed for OpenRappter ($INSTALL_DIR/tools)"
-    fi
+only_installer_files() {
+    local path
+    for path in "$INSTALL_DIR"/* "$INSTALL_DIR"/.[!.]* "$INSTALL_DIR"/..?*; do
+        [[ ! -L "$path" ]] || return 1
+        [[ -e "$path" ]] || continue
+        case "${path##*/}" in
+            logs) [[ -d "$path" ]] || return 1 ;;
+            *.log) [[ -f "$path" ]] || return 1 ;;
+            node) [[ -x "$path/bin/node" && -x "$path/bin/npm" ]] || return 1 ;;
+            *) return 1 ;;
+        esac
+    done
+}
+
+init_in_place() {
+    git init -b main "$INSTALL_DIR" &&
+        git -C "$INSTALL_DIR" remote add origin "$REPO_URL" &&
+        git -C "$INSTALL_DIR" pull --ff-only --set-upstream origin main
+}
+
+update_install() {
+    local override=""
+    if [[ "$OPT_FORCE" == true ]]; then override=--force; fi
+    node - "$INSTALL_DIR" "$REPO_URL" "$override" "$@" <<'UPDATE_INSTALL'
+// Embedded verbatim in both standalone installers. Node is already bootstrapped.
+const fs = require('node:fs');
+const { join, resolve } = require('node:path');
+const { execFileSync } = require('node:child_process');
+const dir = resolve(process.argv[2]);
+const url = process.argv[3];
+const flags = process.argv.slice(3);
+const option = name => flags.includes(name) ? flags[flags.indexOf(name) + 1] : undefined;
+const home = resolve(process.env.OPENRAPPTER_HOME || join(require('node:os').homedir(), '.openrappter'));
+const root = dir === join(home, 'source') ? home : dir;
+const stat = p => fs.lstatSync(p, { throwIfNoEntry: false });
+// A checkout kept outside the home (a release folder) is still governed by the home's leases and cards.
+for (const leases of [...new Set([join(root, 'leases'), join(home, 'leases')])]) {
+  if (!stat(dir)?.isDirectory() || !stat(leases)?.isDirectory()) continue;
+  for (const thing of ['install', 'gateway']) {
+    const file = join(leases, `${thing}.json`);
+    if (!stat(file)?.isFile()) continue;
+    const l = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (l.until <= Date.now() || (option('--holder') && l.who === option('--holder'))) continue;
+    const decision = flags.includes('--force') ? 'forced' : 'refused';
+    const action = flags.includes('--check-leases') ? 'install preflight' : 'install update';
+    fs.appendFileSync(join(leases, 'journal.jsonl'), JSON.stringify({ ...l, at: Date.now(), action, decision }) + '\n', { mode: 0o600 });
+    if (decision === 'refused') {
+      console.error(`${thing} held by ${l.who} until ${new Date(l.until).toISOString()}${l.why ? `: ${l.why}` : ''}`);
+      process.exit(75);
+    }
+  }
+}
+const tilde = p => p.replace(/^~(?=\/|$)/, require('node:os').homedir());
+const cardFolders = process.env.OPENRAPPTER_NEEDS_DIR ? [tilde(process.env.OPENRAPPTER_NEEDS_DIR)]
+  : [...new Set([join(root, 'needs'), join(home, 'needs')])];
+// A whole file without a numbered choice is somebody's note, not an answer (needs/index.ts). Any other file closes the card.
+const closed = (needs, id) => {
+  try {
+    const a = JSON.parse(fs.readFileSync(join(needs, `${id}.answer.json`), 'utf8'));
+    return a === null || (a.id === id && Number.isInteger(a.choice));
+  } catch (e) { return e.code !== 'ENOENT'; }
+};
+for (const needs of cardFolders) {
+  if (flags.includes('--force') || !stat(needs)?.isDirectory()) continue;
+  for (const file of fs.readdirSync(needs)) {
+    if (!/^[\w.-]{1,80}\.json$/.test(file) || file.endsWith('.answer.json')) continue;
+    if (!stat(join(needs, file))?.isFile()) continue;
+    let card;
+    try { card = JSON.parse(fs.readFileSync(join(needs, file), 'utf8')); }
+    catch (e) { if (e instanceof SyntaxError || e.code === 'ENOENT') continue; throw e; }
+    if (card?.v !== 1 || card.gateway !== true || `${card.id}.json` !== file || !Number.isFinite(card.created) ||
+        (card.expires != null && card.expires <= Date.now() / 1000) || closed(needs, card.id)) continue;
+    // `raptr update` restarts the gateway, and these questions are resumed from files alone (lan/repos.ts).
+    if (option('--to') !== undefined || option('--holder') !== undefined) {
+      if (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) continue;
+      if (card.source === 'doors' && /^door-[0-9a-f]{64}$/.test(card.id)) continue;
+      if (typeof card.source === 'string' && card.source.startsWith('relay:') && card.expires == null &&
+        /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(card.id)) continue;
+    }
+    console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
+    process.exit(75);
+  }
+}
+if (flags.includes('--check-leases')) process.exit(0);
+const git = (args, env = {}, input) => execFileSync('git', ['--no-optional-locks', ...args], {
+  cwd: dir, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ...env }, input,
+}).trim();
+
+function preserve(head, dirty) {
+  let wip;
+  if (dirty) {
+    const tmp = fs.mkdtempSync(join(require('node:os').tmpdir(), 'openrappter-index-'));
+    try {
+      const env = { GIT_INDEX_FILE: join(tmp, 'index'), GIT_AUTHOR_NAME: 'OpenRappter',
+        GIT_COMMITTER_NAME: 'OpenRappter', GIT_AUTHOR_EMAIL: 'local@invalid', GIT_COMMITTER_EMAIL: 'local@invalid',
+        GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z' };
+      fs.copyFileSync(git(['rev-parse', '--path-format=absolute', '--git-path', 'index']), env.GIT_INDEX_FILE);
+      const staged = git(['commit-tree', git(['write-tree'], env), '-p', head, '-m', 'Index'], env);
+      git(['add', '-A', '--', '.'], env);
+      wip = git(['commit-tree', git(['write-tree'], env), '-p', head, '-p', staged, '-m', 'Unsaved work'], env);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+  const previous = git(['for-each-ref', '--format=%(objectname) %(refname)', 'refs/absorbed/local']).split('\n');
+  const kept = previous.find(line => line.startsWith(`${wip || head} `) && line.endsWith('-wip') === !!wip);
+  const ref = kept ? kept.split(' ')[1].replace(/-wip$/, '') : `refs/absorbed/local/${Date.now()}`;
+  if (!kept) git(['update-ref', '--stdin'], {}, `create ${ref} ${head}\n` + (wip ? `create ${ref}-wip ${wip}\n` : ''));
+  console.log(`kept your local changes as ${ref}${wip ? ` and ${ref}-wip` : ''}`);
+}
+
+if (!fs.existsSync(join(dir, '.git'))) {
+  if (!url || fs.lstatSync(dir).isSymbolicLink()) throw new Error('Expected an installation directory');
+  const fresh = fs.mkdtempSync(`${dir}.install-`);
+  execFileSync('git', ['clone', '--quiet', '--', url, fresh]);
+  const meta = join(fresh, '.git');
+  const edits = git([`--git-dir=${meta}`, `--work-tree=${dir}`, 'diff', '--name-only', 'HEAD', '--']);
+  if (!edits) {
+    fs.renameSync(meta, join(dir, '.git'));
+    fs.rmSync(fresh, { recursive: true, force: true });
+    console.log(`Adopted ${dir} in place`);
+  } else {
+    const beside = `${dir}.kept-${Date.now()}`;
+    fs.renameSync(dir, beside);
+    console.log(`Kept your folder beside the install at ${beside}`);
+    fs.renameSync(fresh, dir);
+    for (const name of ['node', 'tools', 'logs/brainstem-installer.log']) {
+      const src = join(beside, name);
+      if (fs.existsSync(src) && !fs.existsSync(join(dir, name))) fs.cpSync(src, join(dir, name), { recursive: true });
+    }
+  }
+} else {
+  const head = git(['rev-parse', 'HEAD']);
+  const dirty = git(['status', '--porcelain', '--untracked-files=all']);
+  const branch = git(['branch', '--show-current']);
+  const upstream = branch && git(['for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`]);
+  if (dirty || !upstream || git(['rev-list', '-1', head, '--not', upstream])) preserve(head, dirty);
+  git(['fetch', '--no-tags', ...(git(['rev-parse', '--is-shallow-repository']) === 'true' ? ['--unshallow'] : []),
+    ...(upstream ? [] : ['origin', 'main'])]);
+  // `raptr update` names the exact commit it built and checked.
+  const next = git(['rev-parse', '--verify', `${option('--to') || upstream || 'FETCH_HEAD'}^{commit}`]);
+  if (head === next) console.log('Already up to date');
+  else if (!branch || git(['rev-list', '-1', head, '--not', next])) {
+    console.log(`Update fetched as ${next}; local history stays active`);
+  } else if (dirty && git(['diff', '--name-only', '-z', head, next]).split('\0')
+    .some(path => path && git(['status', '--porcelain', '--', `:(literal)${path}`]))) {
+    console.log(`Update fetched as ${next}; local history stays active with unsaved work`);
+  } else {
+    git(['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', next]);
+    console.log(`Updated to ${next}`);
+  }
+}
+UPDATE_INSTALL
 }
 
 install_via_git() {
-    local is_upgrade=false
-    if [[ -d "$INSTALL_DIR/.git" ]]; then
-        is_upgrade=true
-    fi
-
     # Git is required for this method
     if ! check_git; then
         install_git
     fi
 
     # Clone or update repo
-    if [[ "$is_upgrade" == "true" ]]; then
+    if [[ -e "$INSTALL_DIR/.git" ]]; then
         ui_info "Updating existing git installation..."
-        cd "$INSTALL_DIR"
-        # Runtime state intentionally lives beside the checkout and is
-        # untracked. Only tracked edits should prevent a safe fast-forward.
-        if [[ -z "$(git -C "$INSTALL_DIR" status --porcelain --untracked-files=no 2>/dev/null || true)" ]]; then
-            run_quiet_step "Updating repository" git -C "$INSTALL_DIR" pull --ff-only
-            ui_success "Updated to latest"
-        else
-            ui_warn "Repo has tracked local changes; skipping git pull"
-        fi
-    else
-        local backup=""
+        # Fail closed if a job edited the checkout while prerequisites were being prepared.
+        local status
+        status="$(git --no-optional-locks -C "$INSTALL_DIR" status --porcelain --untracked-files=all)" || return 1
+        if [[ -n "$status" ]]; then ui_error "Local changes; not updating $INSTALL_DIR"; return 1; fi
+        update_install >&2 || return $?
+    elif [[ -d "$INSTALL_DIR" ]] && only_installer_files; then
+        run_quiet_step "Installing alongside logs and private Node.js" init_in_place
+        ui_success "Installed to $INSTALL_DIR"
+    elif [[ -d "$INSTALL_DIR" && ! -e "$INSTALL_DIR/typescript" && ( "$INSTALL_DIR" == "$(full_path "${OPENRAPPTER_HOME:-$HOME/.openrappter}")" || "$INSTALL_DIR" == "$(full_path "$HOME/.openrappter")" ) ]]; then
+        ui_info "Kept user settings at $INSTALL_DIR; installing beside them in source"
+        HOME_BESIDE="$INSTALL_DIR"
+        INSTALL_DIR="$INSTALL_DIR/source"
         if [[ -d "$INSTALL_DIR" ]]; then
-            ui_warn "$INSTALL_DIR exists but is not a git repo — backing up"
-            backup="${INSTALL_DIR}.bak.$(date +%s)"
-            mv "$INSTALL_DIR" "$backup"
+            update_install >&2 || return $?
+        else
+            run_quiet_step "Cloning openrappter" git clone "$REPO_URL" "$INSTALL_DIR"
         fi
-        run_quiet_step "Cloning openrappter" git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
+    elif [[ -d "$INSTALL_DIR" ]]; then
+        update_install >&2 || return $?
+    else
+        run_quiet_step "Cloning openrappter" git clone "$REPO_URL" "$INSTALL_DIR"
         ui_success "Cloned to $INSTALL_DIR"
-        keep_tools_after_backup "$backup"
     fi
 
     cd "$INSTALL_DIR"
 
     # Fix npm prefix if needed (Linux EACCES)
-    fix_npm_prefix_if_needed
+    if [[ -z "$PACK_PORT" ]]; then fix_npm_prefix_if_needed; fi
 
     # TypeScript runtime
     ui_info "Installing TypeScript dependencies"
     cd "$INSTALL_DIR/typescript"
 
-    # Clean stale build artifacts (prevents old compiled files from lingering after upgrades)
-    if [[ -d dist ]]; then
-        rm -rf dist
-        ui_info "Cleaned stale dist/ directory"
-    fi
-
     if [[ -f package.json ]]; then
-        if ! retry 3 2 run_quiet_step "Installing npm dependencies" npm install --no-fund --no-audit; then
+        # `npm install` rewrites package-lock.json, and a changed checkout looks like someone's working copy: the next
+        # run would refuse to update it and install a second pack member beside it. `npm ci` installs exactly what the
+        # lockfile says and never writes to it. If it can't, fall back and put the committed lockfile back.
+        local deps_ok=false
+        if [[ -f package-lock.json ]] && retry 2 2 run_quiet_step "Installing npm dependencies" npm ci --no-fund --no-audit; then
+            deps_ok=true
+        elif retry 3 2 run_quiet_step "Installing npm dependencies" npm install --no-fund --no-audit; then
+            deps_ok=true
+            if [[ -f package-lock.json ]]; then
+                git -C "$INSTALL_DIR" checkout -- typescript/package-lock.json 2>/dev/null || true
+            fi
+        fi
+        if [[ "$deps_ok" != true ]]; then
             ui_error "npm install failed after retries"
             echo "  This is often caused by network issues. Try again or check your connection."
             echo "  You can also try: cd $INSTALL_DIR/typescript && npm install"
@@ -2291,7 +2482,8 @@ install_via_git() {
 
     # Python runtime (optional)
     local python_cmd
-    python_cmd="$(get_python_cmd)"
+    python_cmd=""
+    if [[ "$OPT_JOIN" != true ]]; then python_cmd="$(get_python_cmd)"; fi
 
     if [[ -n "$python_cmd" ]] && check_python_meets_min; then
         HAS_PYTHON=true
@@ -2303,47 +2495,15 @@ install_via_git() {
         # Rebuild stale or incompatible environments without modifying the
         # externally managed system/Homebrew interpreter (PEP 668).
         if [[ -x "$venv_python" ]] && ! python_cmd_meets_min "$venv_python"; then
-            mv "$venv_dir" "${venv_dir}.bak.$(date +%s)"
+            local previous
+            previous="${venv_dir}.kept-$(date +%s)"
+            mv "$venv_dir" "$previous"
+            ui_info "Kept previous Python environment at $previous"
         fi
 
-        if [[ ! -x "$venv_python" ]]; then
-            if ! run_quiet_step "Creating Python virtual environment" "$python_cmd" -m venv "$venv_dir"; then
-                # Debian-family installations may split venv support into a
-                # separate package. Attempt that once, then retry creation.
-                ui_info "Python venv support unavailable, attempting to install it"
-                if [[ "$OS" == "linux" ]]; then
-                    if command -v apt-get &>/dev/null; then
-                        if is_root; then
-                            run_quiet_step "Installing python3-venv" apt-get install -y -qq python3-venv 2>/dev/null || true
-                        else
-                            run_quiet_step "Installing python3-venv" sudo apt-get install -y -qq python3-venv 2>/dev/null || true
-                        fi
-                    elif command -v dnf &>/dev/null; then
-                        if is_root; then
-                            run_quiet_step "Installing python3-pip" dnf install -y -q python3-pip 2>/dev/null || true
-                        else
-                            run_quiet_step "Installing python3-pip" sudo dnf install -y -q python3-pip 2>/dev/null || true
-                        fi
-                    elif command -v yum &>/dev/null; then
-                        if is_root; then
-                            run_quiet_step "Installing python3-pip" yum install -y -q python3-pip 2>/dev/null || true
-                        else
-                            run_quiet_step "Installing python3-pip" sudo yum install -y -q python3-pip 2>/dev/null || true
-                        fi
-                    elif command -v apk &>/dev/null; then
-                        if is_root; then
-                            run_quiet_step "Installing py3-pip" apk add --no-cache py3-pip 2>/dev/null || true
-                        else
-                            run_quiet_step "Installing py3-pip" sudo apk add --no-cache py3-pip 2>/dev/null || true
-                        fi
-                    fi
-                fi
-
-                if ! run_quiet_step "Creating Python virtual environment" "$python_cmd" -m venv "$venv_dir"; then
-                    ui_warn "Python virtual environment creation failed — TypeScript runtime still works"
-                    HAS_PYTHON=false
-                fi
-            fi
+        if ! run_quiet_step "Creating Python virtual environment" ensure_venv "$python_cmd" "$venv_dir"; then
+            ui_warn "Python virtual environment creation failed — TypeScript runtime still works"
+            HAS_PYTHON=false
         fi
 
         if [[ "$HAS_PYTHON" == "true" ]]; then
@@ -2364,12 +2524,339 @@ install_via_git() {
     # Create launcher (only for git method — npm uses package.json bin)
     local bin_dir
     bin_dir="$(get_bin_dir)"
-    create_launcher "$bin_dir"
-    ensure_path "$bin_dir"
-    ui_success "Created $bin_dir/$BIN_NAME"
+    create_launcher "$bin_dir" || return 1
+    if [[ -z "$PACK_PORT" ]]; then more_names "$bin_dir"; ensure_path "$bin_dir"; fi
+    ui_success "Created $bin_dir/$(told_name)"
 
     # PATH warning
     warn_shell_path_missing_dir "$bin_dir" "bin dir"
+}
+
+# The name people are told.
+told_name() { if [[ "$BIN_NAME" == openrappter ]]; then echo raptr; else echo "$BIN_NAME"; fi; }
+
+join_step() {
+    if [[ "$DRY_RUN" == 1 ]]; then
+        echo "$(told_name) $*"
+        return
+    fi
+    local result
+    case "$1 ${2:-}" in
+        'lan on') result="LAN enabled" ;;
+        'gateway autostart') result="Gateway autostart enabled" ;;
+        'gateway start') result="Gateway ready" ;;
+        *) result="" ;;
+    esac
+    if [[ "$1 ${2:-}" == 'gateway autostart' ]]; then
+        # Remote-first: autostart is not needed to join. Queue it for a visit and carry on.
+        if "$OPENRAPPTER_BIN" "$@" </dev/null >/dev/null 2>&1; then
+            echo "✓ $result"
+        else
+            echo "… Gateway autostart unavailable here; queued as a visit, continuing"
+            "$OPENRAPPTER_BIN" visit add "Turn on gateway autostart: run $(told_name) gateway autostart on" \
+                --why "it failed during the --join install (user systemd unavailable?)" </dev/null >/dev/null 2>&1 || true
+        fi
+    elif [[ -n "$result" ]]; then
+        "$OPENRAPPTER_BIN" "$@" </dev/null >/dev/null || join_failed "$1 $2"
+        echo "✓ $result"
+    elif [[ "$1" == join ]]; then
+        # Stream the fingerprints while the owner is deciding.
+        "$OPENRAPPTER_BIN" "$@" </dev/null | while IFS= read -r line; do
+            case "$line" in
+                Joined\ *) line="${line#Joined }"; echo "✓ Joined the pack via ${line%% as *}" ;;
+                Already\ paired*) echo "✓ $line" ;;
+                *) echo "$line" ;;
+            esac
+        done || join_failed "Pack join"
+    else
+        "$OPENRAPPTER_BIN" "$@" </dev/null || join_failed "GitHub sign-in"
+    fi
+}
+
+join_failed() {
+    echo "✗ $1" >&2
+    echo "Installation incomplete. Rerun --join." >&2
+    exit 1
+}
+
+# Embedded identically in install.ps1: both downloads must work without a checkout.
+body_plan() {
+    node - "$HOME" "$INSTALL_DIR" "$OPT_JOIN" "$DRY_RUN" <<'BODY_JS'
+const fs = require('node:fs'), path = require('node:path'), net = require('node:net');
+const { execFileSync } = require('node:child_process');
+const [home, requested, joining, dry] = process.argv.slice(2);
+const primary = path.resolve(home, '.openrappter');
+const target = path.resolve(requested);
+const windows = process.platform === 'win32';
+const stat = p => fs.lstatSync(p, { throwIfNoEntry: false });
+const inside = (p, root) => {
+  if (!p) return false;
+  const rel = path.relative(root, p);
+  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
+};
+const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+
+function jobs(root) {
+  const ids = new Set();
+  const real = fs.realpathSync(root);
+  const paths = [...new Set([root, real])];
+  const matches = paths.map(p => new RegExp('(?:^|[\\s="\\x27])' +
+    p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:[/\\\\\\s"\\x27]|$)', windows ? 'i' : ''));
+  const add = (pid, cwd, args) => {
+    if (pid !== process.pid && pid !== process.ppid &&
+        (inside(cwd, real) || matches.some(re => re.test(args)))) ids.add(pid);
+  };
+  if (windows) {
+    const rows = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress']);
+    for (const p of JSON.parse(rows)) add(p.ProcessId, p.ExecutablePath || '', p.CommandLine);
+    // CIM omits working directories. Use the machine's Python process inventory when available.
+    const probe = require('node:child_process').spawnSync('python.exe', ['-I', '-B', '-c',
+      'import json, psutil; print(json.dumps([[p.pid, p.info["cwd"]] for p in psutil.process_iter(["cwd"])]))'],
+      { encoding: 'utf8', timeout: 10000 });
+    if (probe.status === 0) {
+      for (const [pid, cwd] of JSON.parse(probe.stdout)) add(pid, cwd, '');
+    } else {
+      console.log('Cannot verify Windows working directories; protecting this checkout.');
+      return { running: ids.size, uncertain: true };
+    }
+  } else if (process.platform === 'darwin') {
+    for (const line of run('ps', ['-axww', '-o', 'pid=,command=']).split('\n')) {
+      const m = /^\s*(\d+)\s+(.*)/.exec(line);
+      if (m) add(+m[1], '', m[2]);
+    }
+    let pid;
+    for (const line of run('lsof', ['-nP', '-a', '-u', String(process.getuid()), '-d', 'cwd', '-Fpn']).split('\n')) {
+      if (line[0] === 'p') pid = Number(line.slice(1));
+      if (line[0] === 'n') add(pid, line.slice(1), '');
+    }
+  } else {
+    for (const pid of fs.readdirSync('/proc').filter(s => /^\d+$/.test(s))) {
+      try {
+        const args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ');
+        add(+pid, '', args);
+        add(+pid, fs.readlinkSync(`/proc/${pid}/cwd`), '');
+      } catch (e) {
+        if (!['ENOENT', 'EACCES', 'EPERM', 'ESRCH'].includes(e.code)) throw e;
+      }
+    }
+  }
+  return { running: ids.size, uncertain: false };
+}
+
+function inspect(root) {
+  if (!stat(root)) return;
+  if (!stat(root).isDirectory()) throw Error(`Not a plain directory: ${root}`);
+  const repo = stat(path.join(root, '.git')) ? root : path.join(root, 'source');
+  // The desktop app (4.x) keeps its own things in ~/.openrappter and is usually running. Nothing of it is moved: OpenRappter goes
+  // beside it, into source/, and only what runs from there is in the way.
+  const beside = root === primary && repo !== root && !stat(path.join(root, 'typescript')) &&
+    ['mind', 'controllers', 'still'].some(name => stat(path.join(root, name))?.isDirectory());
+  if (beside && !stat(repo)) return;
+  if (stat(repo)?.isSymbolicLink()) throw Error(`Refusing linked checkout: ${repo}`);
+  const { running, uncertain } = jobs(beside ? repo : root);
+  if (!stat(path.join(repo, '.git'))) {
+    const installerOnly = fs.readdirSync(root).every(name => name === 'logs' || name === 'node' || name.endsWith('.log'));
+    const adoptable = !uncertain && stat(path.join(root, 'typescript/package.json'))?.isFile();
+    if (running || stat(repo) || (!installerOnly && !adoptable && joining !== 'true')) {
+      throw Error(`Unrecognized home: ${root} (${running} running jobs); left untouched`);
+    }
+    return;
+  }
+  const git = (...args) => run('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', repo, ...args]);
+  const snapshot = () => ({
+    head: git('rev-parse', '--verify', 'HEAD').trim(),
+    status: git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none'),
+    stashes: git('for-each-ref', 'refs/stash') ? git('log', '-g', '--format=%gd: %gs', 'refs/stash') : ''
+  });
+  const before = snapshot();
+  const base = git('for-each-ref', '--format=%(refname)', 'refs/remotes/origin/main').trim();
+  const range = base ? `${base}..HEAD` : 'HEAD';
+  const commits = Number(git('rev-list', '--count', range));
+  const changes = before.status.split('\n').length - 1;
+  const stashes = before.stashes.split('\n').length - 1;
+  const summary = `${commits} local commits, ${changes} changes, ${running} running jobs`;
+  const living = commits || changes || stashes || running || uncertain;
+  console.log(`${root}: ${living ? 'DIVERGED (living)' : 'ours-and-clean'}: ${summary}, ${stashes} stashes`);
+  if (!living) return;
+  if (joining !== 'true') throw Error('Existing body left untouched. To update it: raptr update. Use --join for a second body.');
+  if (dry === '1') return { summary };
+  const store = path.join(home, 'hive-safekeeping');
+  if (!stat(store)) fs.mkdirSync(store, { mode: 0o700 });
+  if (!stat(store).isDirectory() || inside(fs.realpathSync(store), fs.realpathSync(root))) throw Error('Unsafe safekeeping directory');
+  const folder = fs.mkdtempSync(path.join(store, `openrappter-${new Date().toISOString().slice(0, 10)}-`));
+  if (commits) {
+    const file = path.join(folder, 'unpublished.bundle');
+    git('bundle', 'create', file, range);
+    git('bundle', 'verify', file);
+  }
+  fs.writeFileSync(path.join(folder, 'status.txt'), before.status);
+  fs.writeFileSync(path.join(folder, 'stash.txt'), before.stashes);
+  if (JSON.stringify(before) !== JSON.stringify(snapshot())) throw Error('Body changed during safekeeping; stopped');
+  console.log(`Verified safekeeping: ${folder}`);
+  return { summary, commits, changes, stashes, running, folder, head: before.head, repo };
+}
+
+function free(port) {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', e => ['EADDRINUSE', 'EACCES'].includes(e.code) ? resolve(false) : reject(e));
+    server.listen(port, '0.0.0.0', () => server.close(() => resolve(true)));
+  });
+}
+
+async function plan() {
+  const first = inspect(primary);
+  if (!first) {
+    if (target !== primary && inspect(target)) throw Error('Choose a separate, unused pack home');
+    if (!stat(path.join(target, '.git')) && !stat(path.join(target, 'source/.git'))) {
+      // "fresh" would read as "empty" on a home full of the person's own files; say what happens to them.
+      const kept = stat(target) && fs.readdirSync(target).length;
+      console.log(kept ? `${target}: your files stay; OpenRappter goes in ${path.join(target, 'source')}` : `${target}: fresh`);
+    }
+    return console.log('normal');
+  }
+  const pack = target === primary ? primary + '-pack' : target;
+  const brainstem = path.resolve(home, '.brainstem');
+  if (/[\r\n]/.test(pack) || inside(pack, primary) || inside(primary, pack) || inside(pack, brainstem) || stat(pack)) {
+    throw Error(`Need an unused, separate pack home: ${pack}`);
+  }
+  const bin = path.join(home, '.local', 'bin', windows ? 'openrappter-pack.cmd' : 'openrappter-pack');
+  if (stat(bin)) throw Error(`Existing launcher left untouched: ${bin}`);
+  for (const dest of [pack, bin]) {
+    let parent = path.dirname(dest);
+    while (!stat(parent)) parent = path.dirname(parent);
+    const real = fs.realpathSync(parent);
+    if (inside(real, fs.realpathSync(primary)) || (stat(brainstem) && inside(real, fs.realpathSync(brainstem)))) {
+      throw Error('Destination points inside an existing runtime');
+    }
+  }
+  let port = 18790;
+  while (!await free(port) || !await free(port + 1)) port += 2;
+  if (dry !== '1') {
+    fs.mkdirSync(path.dirname(pack), { recursive: true });
+    fs.mkdirSync(pack, { mode: 0o700 });
+    const config = { gateway: { port }, lan: { port: port + 1 }, absorb: { repos: [first.repo] }, olderBody: first };
+    fs.writeFileSync(path.join(pack, 'config.json'), JSON.stringify(config, null, 2), { flag: 'wx', mode: 0o600 });
+  }
+  console.log(`Pack ports: ${port}/${port + 1}`);
+  console.log(pack);
+  console.log(`${port} ${first.summary}`);
+}
+plan().catch(e => { console.error(e.message); process.exitCode = 1; });
+BODY_JS
+}
+
+# The Node.js that was fetched for the look goes where the installer keeps it, unless something lies there already.
+node_moves_in() {
+    [[ -n "$1" ]] || return 0
+    PATH="${PATH#"$1/node/bin:"}"
+    if [[ ! -e "$INSTALL_DIR/node" && ! -L "$INSTALL_DIR/node" ]]; then
+        mkdir -p "$INSTALL_DIR" && mv "$1/node" "$INSTALL_DIR/node" || return 0
+    fi
+    hash -r
+    use_node_dir "$INSTALL_DIR/node/bin" || true
+}
+
+prepare_body() {
+    local plan result
+    if [[ ! -e "$HOME/.openrappter" && ! -L "$HOME/.openrappter" && ! -e "$INSTALL_DIR" && ! -L "$INSTALL_DIR" ]]; then
+        if [[ "$DRY_RUN" != 1 ]]; then echo "$INSTALL_DIR: fresh"; fi
+        return
+    fi
+    # A computer without Node.js whose home is there already, as the desktop app makes it at its first start. Node.js is
+    # needed to look at that home, so it waits outside of it until the look is done.
+    local outside=""
+    if ! command -v node >/dev/null && ! find_node; then
+        if [[ "$DRY_RUN" != 1 ]]; then
+            outside="$(mktemp -d)" || return 1
+            TMPFILES+=("$outside")
+        fi
+        if [[ -z "$outside" ]] || ! INSTALL_DIR="$outside" install_node_tarball; then
+            ui_error "Node.js is required to inspect an existing home safely; no changes made."
+            return 1
+        fi
+    fi
+    if [[ "$DRY_RUN" != 1 && ( -d "$INSTALL_DIR/leases" || -d "${OPENRAPPTER_NEEDS_DIR:-$INSTALL_DIR/needs}" ) ]]; then
+        update_install --check-leases || return $?
+    fi
+    plan="$(body_plan)" || { echo "$plan" >&2; return 1; }
+    result="${plan##*$'\n'}"
+    plan="${plan%$'\n'*}"
+    if [[ "$result" == normal ]]; then
+        echo "$plan"
+        node_moves_in "$outside"
+        return
+    fi
+    INSTALL_DIR="${plan##*$'\n'}"
+    node_moves_in "$outside"
+    echo "${plan%$'\n'*}"
+    PACK_PORT="${result%% *}"
+    PACK_SUMMARY="${result#* }"
+    BIN_NAME=openrappter-pack
+}
+
+install_and_join() {
+    local OPENRAPPTER_BIN="" root="$INSTALL_DIR" HAS_PYTHON=false shared_login=true
+    if [[ "$DRY_RUN" == 1 ]]; then
+        echo "Install OpenRappter (git)"
+    else
+        detect_os_or_die >/dev/null
+        export GIT_TERMINAL_PROMPT=0 OPENRAPPTER_HOME="$root"
+        export PATH="$root/tools/node-v$NODE_TARBALL_VERSION/bin:$PATH"
+        if ! check_node >/dev/null && ! install_node_tarball >/dev/null; then
+            join_failed "Node: need Node.js 20+ and npm"
+        fi
+        node_result
+        if [[ ! -e "$root/.git" && ! -f "$root/typescript/package.json" ]]; then INSTALL_DIR="$root/source"; fi
+        OPENRAPPTER_BIN="$(get_bin_dir)/$BIN_NAME"
+        if [[ -n "$PACK_PORT" || ! -x "$OPENRAPPTER_BIN" ]] || ! "$OPENRAPPTER_BIN" login --help </dev/null 2>/dev/null | grep -F -- '--share-brainstem' >/dev/null; then
+            if ! command -v git >/dev/null; then
+                if [[ "$OS" == linux ]] && (is_root || sudo -n true 2>/dev/null); then
+                    install_git </dev/null >/dev/null
+                else
+                    join_failed "Git required"
+                fi
+            fi
+            (
+                trap 'if [[ $? != 0 ]]; then join_failed "OpenRappter: check Git and build prerequisites"; fi' EXIT
+                install_via_git </dev/null >/dev/null
+            )
+        fi
+        INSTALL_DIR="$root"
+        if [[ -n "$PACK_PORT" ]]; then
+            if ! command -v openrappter >/dev/null && [[ ! -e "${OPENRAPPTER_BIN%-pack}" && ! -L "${OPENRAPPTER_BIN%-pack}" ]]; then
+                ln -s "$BIN_NAME" "${OPENRAPPTER_BIN%-pack}"
+                more_names "$(dirname "$OPENRAPPTER_BIN")"
+            fi
+            echo "Kept your existing ~/.openrappter untouched ($PACK_SUMMARY); installed the pack member beside it in ${root/#$HOME/\~}"
+        fi
+        echo "✓ OpenRappter ready (git)"
+    fi
+    # Pair first so the shared sign-in has a trusted relay.
+    join_step lan on --remote
+    join_step gateway autostart on
+    join_step gateway start
+    join_step join ${JOIN_HOST:+"$JOIN_HOST"}
+    # A dry run shows the same plan a real run would follow. It reads files but never probes a port.
+    local have_brainstem=false
+    if [[ -d "$HOME/.brainstem" || -e "${OPENRAPPTER_BRAINSTEM_TOKEN_FILE:-}" || "${OPENRAPPTER_NO_BRAINSTEM:-0}" == 1 ]]; then
+        have_brainstem=true
+    elif [[ "$DRY_RUN" != 1 ]] && ! brainstem_port_free; then
+        have_brainstem=true
+    fi
+    if [[ "$have_brainstem" == true ]]; then
+        echo "Skipping Brainstem setup; borrowing any existing sign-in read-only."
+        join_step login --remote --if-needed
+    else
+        if [[ "$DRY_RUN" == 1 ]]; then echo "Install Brainstem"; else install_brainstem; fi
+        join_step login --remote --if-needed --share-brainstem
+    fi
+    if [[ "$DRY_RUN" != 1 ]]; then echo "✓ Installation complete. Pack joined and signed in."; fi
+    if [[ -n "$PACK_PORT" && "$DRY_RUN" != 1 ]]; then
+        printf 'Rollback: %q gateway autostart off (stop and remove pack unit); remove %q and %q.\n' "$OPENRAPPTER_BIN" "$OPENRAPPTER_BIN" "$root"
+        if [[ "$(readlink "${OPENRAPPTER_BIN%-pack}" || true)" == "$BIN_NAME" ]]; then echo "Remove the alias ${OPENRAPPTER_BIN%-pack} too, and raptr and airaptr beside it."; fi
+    fi
 }
 
 # ── Main ────────────────────────────────────────────────────
@@ -2378,16 +2865,28 @@ main() {
         print_usage
         return 0
     fi
+    local compact=false shared_login=false opens=false
+    if [[ ! -t 1 && "$DRY_RUN" != 1 && "$VERBOSE" != 1 ]]; then
+        compact=true
+        local SUCCESS="" WARN="" ERROR="" NC=""
+    fi
+    prepare_body || return $?
+    if [[ "$OPT_JOIN" == true ]]; then
+        install_and_join
+        return
+    fi
 
-    bootstrap_gum_temp || true
-    print_installer_banner
-    print_gum_status
+    if [[ "$compact" != true ]]; then
+        bootstrap_gum_temp || true
+        print_installer_banner
+        print_gum_status
+    fi
     detect_os_or_die
 
     # ── Stage 1: Preparing environment ──
     ui_stage "Preparing environment"
 
-    install_homebrew
+    install_homebrew discover
 
     if ! check_node; then
         install_node
@@ -2401,7 +2900,11 @@ main() {
 
     choose_install_method
 
-    show_install_plan
+    if [[ "$compact" != true ]]; then
+        show_install_plan
+        if opening_follows; then opens=true; fi
+    fi
+    if [[ "$INSTALL_METHOD" == git ]]; then shared_login=true; fi
 
     ui_stage "Your Brainstem"
     install_brainstem
@@ -2438,27 +2941,14 @@ main() {
     fi
 
     # ── Copilot SDK (for git method; npm method has .env in home dir) ──
-    if [[ "$INSTALL_METHOD" == "git" ]]; then
-        local env_file="$INSTALL_DIR/.env"
-        if [[ "$BRAINSTEM_READY" != true && -f "$env_file" ]]; then
-            ui_info "Clearing old .env for fresh setup"
-            rm -f "$env_file"
-        fi
-        setup_copilot_sdk
-    else
+    if [[ "$INSTALL_METHOD" != "git" ]]; then
         # For npm method, store .env in ~/.openrappter/
-        mkdir -p "$HOME/.openrappter"
-        INSTALL_DIR="$HOME/.openrappter"
-        setup_copilot_sdk
+        mkdir -p "$INSTALL_DIR"
     fi
+    setup_copilot_sdk
 
     # ── Stage 5: Finalizing setup ──
     ui_stage "Finalizing setup"
-
-    # Gateway restart on upgrades
-    if [[ "$is_upgrade" == "true" ]]; then
-        detect_and_restart_gateway
-    fi
 
     # Doctor/migration check on upgrades
     if [[ "$is_upgrade" == "true" ]]; then
@@ -2469,7 +2959,15 @@ main() {
     local OPENRAPPTER_BIN=""
     OPENRAPPTER_BIN="$(resolve_openrappter_bin || true)"
 
-    if [[ -n "$OPENRAPPTER_BIN" ]]; then
+    if [[ "$compact" == true ]]; then
+        if [[ -z "$OPENRAPPTER_BIN" ]] || ! "$OPENRAPPTER_BIN" --version >/dev/null; then
+            ui_error "Installation incomplete: launcher unavailable"
+            return 1
+        fi
+        ui_success "Installation complete ($INSTALL_METHOD)"
+        return
+    fi
+    if [[ -n "$OPENRAPPTER_BIN" && "$opens" != true ]]; then
         "$OPENRAPPTER_BIN" --status 2>/dev/null || true
     fi
 
@@ -2534,62 +3032,53 @@ main() {
         needs_activation=true
     fi
 
-    ui_section "What's next"
+    if [[ "$opens" != true ]]; then
+        ui_section "What's next"
 
-    # Show prominent activation step FIRST if needed
-    if [[ "$needs_activation" == "true" ]]; then
-        echo ""
-        if [[ -n "$GUM" ]]; then
-            local activate_msg
-            activate_msg="$(printf 'To start using openrappter, run:\n\n  source %s\n\nOr open a new terminal.' "$shell_rc")"
-            "$GUM" style --border rounded --border-foreground "#FFB020" --foreground "#FFB020" --bold --padding "1 2" "$activate_msg"
-        else
+        # Show prominent activation step FIRST if needed
+        if [[ "$needs_activation" == "true" ]]; then
             echo ""
-            echo -e "${WARN}${BOLD}  ╭──────────────────────────────────────────────╮${NC}"
-            echo -e "${WARN}${BOLD}  │  To start using openrappter, run:            │${NC}"
-            echo -e "${WARN}${BOLD}  │                                              │${NC}"
-            echo -e "${WARN}${BOLD}  │    source ${shell_rc}${NC}"
-            echo -e "${WARN}${BOLD}  │                                              │${NC}"
-            echo -e "${WARN}${BOLD}  │  Or open a new terminal.                     │${NC}"
-            echo -e "${WARN}${BOLD}  ╰──────────────────────────────────────────────╯${NC}"
+            if [[ -n "$GUM" ]]; then
+                local activate_msg
+                activate_msg="$(printf 'To start using openrappter, run:\n\n  source %s\n\nOr open a new terminal.' "$shell_rc")"
+                "$GUM" style --border rounded --border-foreground "#FFB020" --foreground "#FFB020" --bold --padding "1 2" "$activate_msg"
+            else
+                echo ""
+                echo -e "${WARN}${BOLD}  ╭──────────────────────────────────────────────╮${NC}"
+                echo -e "${WARN}${BOLD}  │  To start using openrappter, run:            │${NC}"
+                echo -e "${WARN}${BOLD}  │                                              │${NC}"
+                echo -e "${WARN}${BOLD}  │    source ${shell_rc}${NC}"
+                echo -e "${WARN}${BOLD}  │                                              │${NC}"
+                echo -e "${WARN}${BOLD}  │  Or open a new terminal.                     │${NC}"
+                echo -e "${WARN}${BOLD}  ╰──────────────────────────────────────────────╯${NC}"
+            fi
+            echo ""
+        fi
+
+        if [[ "$BRAINSTEM_READY" == true && "$shared_login" != true ]]; then
+            ui_info "Sign in once in your Brainstem (http://localhost:7071/login). OpenRappter uses that sign-in and it stays alive."
+        fi
+        ui_kv "Begin" "raptr onboard"
+        ui_kv "Check status" "raptr --status"
+        ui_kv "List agents" "raptr --list-agents"
+        ui_kv "Chat" "raptr \"hello\""
+        if [[ "$INSTALL_METHOD" == "git" ]]; then
+            ui_kv "Install dir" "$INSTALL_DIR"
+            ui_kv "Command" "$bin_dir/$(told_name)"
+            ui_kv "Update" "raptr update"
+        else
+            ui_kv "Method" "npm global"
+            ui_kv "Update" "npm update -g openrappter"
+        fi
+        if [[ "$HAS_PYTHON" == "true" ]]; then
+            ui_kv "Python runtime" "also installed"
         fi
         echo ""
-    fi
 
-    if [[ "$BRAINSTEM_READY" == true ]]; then
-        ui_info "Sign in once in your Brainstem (http://localhost:7071/login). OpenRappter uses that sign-in and it stays alive."
     fi
-    ui_kv "Setup wizard" "openrappter onboard"
-    ui_kv "Check status" "openrappter --status"
-    ui_kv "List agents" "openrappter --list-agents"
-    ui_kv "Chat" "openrappter \"hello\""
-    if [[ "$INSTALL_METHOD" == "git" ]]; then
-        ui_kv "Install dir" "$INSTALL_DIR"
-        ui_kv "Command" "$bin_dir/$BIN_NAME"
-        ui_kv "Update" "cd $INSTALL_DIR && git pull && cd typescript && npm run build"
-    else
-        ui_kv "Method" "npm global"
-        ui_kv "Update" "npm update -g openrappter"
-    fi
-    if [[ "$HAS_PYTHON" == "true" ]]; then
-        ui_kv "Python runtime" "also installed"
-    fi
-    echo ""
-
-    # Auto-run onboard wizard (skip with --no-onboard; requires TTY for interactive prompts)
-    # Note: `curl | bash` redirects stdin from the pipe, so -t 0 is false even in a terminal.
-    # We check /dev/tty instead and redirect stdin from it so the wizard can prompt the user.
-    if [[ "${OPT_NO_ONBOARD:-false}" != "true" ]] && [[ -n "$OPENRAPPTER_BIN" ]]; then
-        if [[ -e /dev/tty ]]; then
-            echo ""
-            ui_info "Running setup wizard..."
-            echo ""
-            OPENRAPPTER_ONBOARD_BRAINSTEM="$BRAINSTEM_READY" "$OPENRAPPTER_BIN" onboard </dev/tty
-        else
-            echo ""
-            ui_info "Non-interactive shell detected — skipping setup wizard."
-            ui_info "Run 'openrappter onboard' in your terminal to complete setup."
-        fi
+    if [[ "$opens" == true && -n "$OPENRAPPTER_BIN" ]]; then
+        # Whatever happens in it, the installation is done.
+        OPENRAPPTER_ONBOARD_BRAINSTEM="$BRAINSTEM_READY" "$OPENRAPPTER_BIN" onboard </dev/tty || ui_info "Begin any time: raptr onboard"
     fi
 
     # Repeat the activation reminder AFTER onboard (so user sees it last)

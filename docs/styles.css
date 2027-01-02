@@ -1148,3 +1148,15 @@ footer {
   .hero h1 { font-size: 2rem; }
   .section-title { font-size: 1.75rem; }
 }
+
+/* ── Steps: an answer box is as high as its answer, and nothing is wider than a phone ── */
+.step .terminal { margin: 0 0 1.25rem; }
+.step .terminal-body { min-height: 0; }
+.step .terminal-command, .step .terminal-output { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 768px) {
+  .doc-table { display: block; overflow-x: auto; }
+  .progress-nav { display: none; }
+}
+
+.which { color: var(--text-muted); font-size: 0.95rem; margin: 1rem 0 1.5rem; }
+.which a { color: var(--green); }

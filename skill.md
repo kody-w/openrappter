@@ -21,7 +21,7 @@ You set it up for the person. They never need a terminal.
 3. Run `curl -fsSL https://kody-w.github.io/openrappter/app.sh | bash`. It checks that the file is the published one, installs it and opens it. The dinosaur appears in the menu bar.
 4. Check it: run `/Applications/OpenRappter.app/Contents/MacOS/openrappter --say "What can you do?"`. It answers in plain words. (If Applications could not be written to, the app is in `~/Applications`.)
 
-Apple has not checked this app, so a .dmg that the person downloads in a browser must be allowed in System Settings, Privacy & Security. Tell them that; do not turn off any protection of the Mac.
+Apple has checked this app for harmful software, so it opens without changing a setting. If macOS still stops it, tell the person and leave it: do not turn off any protection of the Mac.
 
 ## On Windows
 

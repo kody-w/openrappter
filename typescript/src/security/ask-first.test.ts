@@ -36,6 +36,12 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
+it('a no runs nothing, and asking again brings a new card', async () => {
+  const agent = new Computer(); await agent.perform(click); const [card] = await listOpen(); await answer(card.id, 2, 'cli');
+  expect(JSON.parse(await agent.perform(click)).approval).toBe('declined'); expect(agent.runFile).not.toHaveBeenCalled();
+  await agent.perform(click); const [next] = await listOpen(); expect(next.id).not.toBe(card.id); expect(agent.runFile).not.toHaveBeenCalled();
+});
+
 it('declines withdrawn and expired cards, even if an answer exists', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   const agent = new Computer();

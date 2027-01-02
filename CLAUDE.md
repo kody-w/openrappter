@@ -2,6 +2,13 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Required: the constitution
+
+Every change here keeps [the constitution](docs/constitution.md). Above all: **the TypeScript engine is at parity with the Grail (the Python Brainstem), and an `agent.py`
+works in both, also put there by hand, byte for byte the same.** Agents are switched by moving files, and a guid in the call
+says which are loaded. That is what sets OpenRappter apart. Work that breaks it is not done, however good it is otherwise. The check:
+`cd typescript && npx vitest run src/gateway/__tests__/grail.test.ts src/constitution.test.ts`.
+
 ## The Goal
 
 An adaptive digital organism that builds itself, on the bones the owner laid down. Before starting or merging anything, ask

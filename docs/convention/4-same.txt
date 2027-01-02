@@ -1,0 +1,42 @@
+The Grail's brainstem.py before: 3f7102ff508c813bb6494511fc32a421a633e418
+
+grail    propose                     same | [GrailSpeaks] {"status": "on the record", "delegate": "Grail", "action
+grail    object                      same | [GrailSpeaks] {"status": "on the record", "delegate": "Grail", "action
+grail    vote                        same | [GrailSpeaks] {"status": "on the record", "delegate": "Grail", "action
+grail    a rule without a proof      same | [GrailSpeaks] {"status": "refused", "why": "An article needs a title, 
+grail    an action there is none of  same | [GrailSpeaks] {"status": "refused", "why": "The action is propose, obj
+grail    taken out                   same | Agent 'GrailSpeaks' not found.
+guard    propose                     same | [GuardSpeaks] {"status": "on the record", "delegate": "Guard", "action
+guard    object                      same | [GuardSpeaks] {"status": "on the record", "delegate": "Guard", "action
+guard    vote                        same | [GuardSpeaks] {"status": "on the record", "delegate": "Guard", "action
+guard    a rule without a proof      same | [GuardSpeaks] {"status": "refused", "why": "An article needs a title, 
+guard    an action there is none of  same | [GuardSpeaks] {"status": "refused", "why": "The action is propose, obj
+guard    taken out                   same | Agent 'GuardSpeaks' not found.
+keeper   propose                     same | [KeeperSpeaks] {"status": "on the record", "delegate": "Keeper", "acti
+keeper   object                      same | [KeeperSpeaks] {"status": "on the record", "delegate": "Keeper", "acti
+keeper   vote                        same | [KeeperSpeaks] {"status": "on the record", "delegate": "Keeper", "acti
+keeper   a rule without a proof      same | [KeeperSpeaks] {"status": "refused", "why": "An article needs a title,
+keeper   an action there is none of  same | [KeeperSpeaks] {"status": "refused", "why": "The action is propose, ob
+keeper   taken out                   same | Agent 'KeeperSpeaks' not found.
+mover    propose                     same | [MoverSpeaks] {"status": "on the record", "delegate": "Mover", "action
+mover    object                      same | [MoverSpeaks] {"status": "on the record", "delegate": "Mover", "action
+mover    vote                        same | [MoverSpeaks] {"status": "on the record", "delegate": "Mover", "action
+mover    a rule without a proof      same | [MoverSpeaks] {"status": "refused", "why": "An article needs a title, 
+mover    an action there is none of  same | [MoverSpeaks] {"status": "refused", "why": "The action is propose, obj
+mover    taken out                   same | Agent 'MoverSpeaks' not found.
+person   propose                     same | [PersonSpeaks] {"status": "on the record", "delegate": "Person", "acti
+person   object                      same | [PersonSpeaks] {"status": "on the record", "delegate": "Person", "acti
+person   vote                        same | [PersonSpeaks] {"status": "on the record", "delegate": "Person", "acti
+person   a rule without a proof      same | [PersonSpeaks] {"status": "refused", "why": "An article needs a title,
+person   an action there is none of  same | [PersonSpeaks] {"status": "refused", "why": "The action is propose, ob
+person   taken out                   same | Agent 'PersonSpeaks' not found.
+skeptic  propose                     same | [SkepticSpeaks] {"status": "on the record", "delegate": "Skeptic", "ac
+skeptic  object                      same | [SkepticSpeaks] {"status": "on the record", "delegate": "Skeptic", "ac
+skeptic  vote                        same | [SkepticSpeaks] {"status": "on the record", "delegate": "Skeptic", "ac
+skeptic  a rule without a proof      same | [SkepticSpeaks] {"status": "refused", "why": "An article needs a title
+skeptic  an action there is none of  same | [SkepticSpeaks] {"status": "refused", "why": "The action is propose, o
+skeptic  taken out                   same | Agent 'SkepticSpeaks' not found.
+36 answers compared, 0 different
+exit 0
+
+The Grail's brainstem.py after:  3f7102ff508c813bb6494511fc32a421a633e418

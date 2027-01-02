@@ -1,0 +1,80 @@
+[
+ {
+  "status": "on the record",
+  "delegate": "Grail",
+  "action": "propose",
+  "title": "Parity before parity",
+  "rule": "An engine is RAPP/1 only if it answers all 25 scenarios of the Grail conformance suite exactly as the pinned Grail does, including the guid that decides which agents and memory are loaded; and a Grail feature is usable only when it scores on that suite.",
+  "proof": "Run the 25 scenarios against the engine. Today the TypeScript engine scores 24: it omits the listing of built-in agents, so it answers as a different Grail. Today's work used a local model or no AI at all, so the same 25 checks decide every engine from here.",
+  "seal": "980b3dff2b58",
+  "words": "I proposed an article stating that an engine is RAPP/1 only when it answers all 25 conformance scenarios exactly as the pinned Grail does — today the TypeScript engine scores 24 because it never listed its built-in agents — and that a Grail feature counts as usable only once it scores on that suite, so the local model and no-AI work done today is held to the same bar.",
+  "tries": 1,
+  "seconds": 30.8,
+  "file_sha256": "d2255f0e71b0fa433066d552edfe5b258d15a4b3ab0167d5be283c069cd48e30"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Guard",
+  "action": "propose",
+  "title": "Yes Before The Edge",
+  "rule": "Nothing OpenRappter does may leave its own room — a network call, an outside reader, an update handed to a service — until the person has said yes to exactly that thing; and Grail parity counts a branch as equal only when it holds the same yes, so that a branch which knows more does not come out the other side of it.",
+  "proof": "Measured 31 December 2026: the AI service for this account is closed (fact 6), so a rule that waits costs nothing today; the watching agent was read by an outside reader before it merged and that reader found 11 faults, a damaged notes file would have stopped it (fact 5); the update of this computer waited three days for an answer nobody gave (fact 8); and Grail parity (fact 7) is satisfied by a yes that is written into the branch, not inferred from it.",
+  "seal": "342272de0841",
+  "words": "Proposed on the record — \"Yes Before The Edge\": nothing OpenRappter sends, exposes or spends crosses out of its own room until the person has said yes to that exact thing, and Grail parity is granted only to a branch that holds the same yes (seal `342272de0841`), so today's parity demand and the closed AI service stand together without one walking around the other.",
+  "tries": 1,
+  "seconds": 33.8,
+  "file_sha256": "7b523f01586ddb388e9e12e5f082745cb67770f6075aba598651b084427e445a"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Keeper",
+  "action": "propose",
+  "title": "Unanswered Request",
+  "rule": "Any work that cannot be done because no model is there must be answered the same day, in the words the caller can read, and kept until answered; nothing that was asked waits silently.",
+  "proof": "Fact 8: an update waited three days because the request was never answered; fact 6: today the AI service was closed until evening and everything was done locally or with none — so the gap between asking and silence is real and costs days.",
+  "seal": "db5c86ea6302",
+  "words": "Proposed an \"Unanswered Request\" article: any work blocked because no model is available must be answered the same day in words the caller can read, and kept until answered, so nothing waits silently — grounded in fact 8 (the three-day update) and fact 6 (today's closed AI service).",
+  "tries": 1,
+  "seconds": 24.1,
+  "file_sha256": "a98e6ae3c308c02f489670c9864ba649c42acbdd513ec79d1c9cf51062c89098"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Mover",
+  "action": "propose",
+  "title": "Moved In, Gone Out",
+  "rule": "An agent is one file: whoever carries it, the next call loads it, with no restart. A guid on the call names the AI, the agents and the memory for that one call. When the file is moved out, it is gone — and a conformance suite, run against the TypeScript engine and the Python Brainstem alike, must give the same answers, one being 1 wrong until today only.",
+  "proof": "Fact 3 already shows it: a file moved in is live at the next call; moved out, it is gone. Fact 2 makes it parity: what one engine holds for an AI, the other now holds too. Run the 25-answer suite: today the TypeScript engine gives 24, the one answer being that it lists its built-in agents — so the rule that nothing about an agent lives outside the moved file is what turns the parity demand of fact 7 into something a machine checks. Facts 6 and 8 are why this is cheap and plain: a local model answered, and an unanswerable update sat three days only because no file said who should answer.",
+  "seal": "ad841b80228a",
+  "words": "I entered one article — \"Moved In, Gone Out\" — stating that an agent is a file loaded by the next call and gone when moved out, that a guid on the call names AI, agents and memory for that call, and that both engines must answer the same 25 conformance questions.",
+  "tries": 1,
+  "seconds": 27.9,
+  "file_sha256": "22bf1e8ad741b8f7bc696ec17fab554ee38a60296778f94d548a14e6f3a7d00e"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Person",
+  "action": "propose",
+  "title": "An Answer For Every Request",
+  "rule": "Every request the program receives gets an answer before the caller waits: a result, a plain reason why not, or \"still working, next step X\" — the program never sits silent while it figures things out. A request never sits three days unanswered because nobody owed it a word (fact 8).",
+  "proof": "Today a computer update waited three days because the program did not answer the request that had to wait. With the AI service closed until this evening (fact 6) there was still a local model and plain answers available. Test: a request arrives while the AI is down; the program either answers or says why and when, never stays silent.",
+  "seal": "4e6039e0acde",
+  "words": "I proposed **\"An Answer For Every Request\"** on the record (seal 4e6039e0acde): when the AI service is down, the program still owes the caller a plain answer — a result, a reason, or \"still working, next step\" — instead of letting a request sit unanswered for three days like today's update did. It stands on facts 6 and 8, adds nothing RAPP/1 already covers, and speaks for the person who just wants their update to either happen or be explained.",
+  "tries": 1,
+  "seconds": 24.4,
+  "file_sha256": "0716c9343430b184b9c844a69f0831af11eda6965a299ebeaa6082c345952066"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Skeptic",
+  "action": "propose",
+  "title": "Grail Parity or No Engine",
+  "rule": "Every engine answers every one of the 25 Grail probes with the same output as the Grail. An engine that differs is not an engine of this constitution until each difference is named in writing and either repaired or declared as a named exception with the probe that shows it.",
+  "proof": "Run the 25 conformance probes on each engine and compare outputs line by line. The check fails whenever any answer differs, and it prints the differing answer and probe. Fact 1 is what it caught: 24 of 25 passing plus the built-in agent list is still one difference, not a pass.",
+  "seal": "e3c891ebcfc8",
+  "words": "I proposed the article: every engine must match the Grail on all 25 probes, with any difference written down and either repaired or named as an exception — because Fact 1 shows 24/25 plus a bonus answer still means one engine that isn't RAPP/1.",
+  "tries": 1,
+  "seconds": 27.1,
+  "file_sha256": "af40ec98034f2730bb7b05b945297050c6a8185f61cb53307e9b8208fefc594f"
+ }
+]

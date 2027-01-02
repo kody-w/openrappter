@@ -1,0 +1,153 @@
+[
+ {
+  "status": "on the record",
+  "delegate": "Grail",
+  "action": "vote",
+  "yes": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "no": [],
+  "reason": "Every article below holds a check that a machine can fail, and each one matches what the suite measured on 31 December 2026 — parity with the Grail (#1, and fact 7), one agent file that travels (#2, #3), one room per guid that is not a password (#4), work that goes on without a model (#5, facts 6 and 8), the yes that belongs to the person (#6), plain words (#7), and #8 which makes the rest answerable — so all eight carry my yes, and the one sentence stands for all.",
+  "seals": [
+   "005e285c4306"
+  ],
+  "words": "I voted yes on all eight articles; each names a machine check that fails when the rule is broken, and none asks the kernel to be edited, so nothing here contradicts RAPP/1 or the articles above.",
+  "tries": 1,
+  "seconds": 52.8,
+  "file_sha256": "d2255f0e71b0fa433066d552edfe5b258d15a4b3ab0167d5be283c069cd48e30"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Guard",
+  "action": "vote",
+  "yes": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "no": [],
+  "reason": "Each article is measurable on 31 December 2026 as it stands, none buys speed with an answer nobody gave, and none quietly walks around a refusal, so all eight go on the record as accepted.",
+  "seals": [
+   "6642816768b3"
+  ],
+  "words": "Voted yes on all eight articles (seal 6642816768b3): each one is a rule I could watch a machine enforce on 31 December 2026, none buys speed with a yes nobody gave, and none routes around a refusal — so the record stands as it is written.",
+  "tries": 1,
+  "seconds": 22.8,
+  "file_sha256": "7b523f01586ddb388e9e12e5f082745cb67770f6075aba598651b084427e445a"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Keeper",
+  "action": "vote",
+  "yes": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "no": [],
+  "reason": "Each article holds without a model: the Grail answer and the file are checked by a test that runs today, a moved file is the only switch, rooms are per guid, work goes on by the clock, the yes belongs to the person, and a plain user needs nothing but their own words.",
+  "seals": [
+   "2f60b2c3eafe"
+  ],
+  "words": "I voted yes on all eight articles. My reasoning: every one holds when no model is answering — the Grail answer and the agent file are checked by tests that run today, a moved file is the only switch, each guid keeps its own room, scheduled work still runs, the yes stays with the person, and a plain user needs no guid, engine or command.",
+  "tries": 1,
+  "seconds": 22.4,
+  "file_sha256": "a98e6ae3c308c02f489670c9864ba649c42acbdd513ec79d1c9cf51062c89098"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Mover",
+  "action": "vote",
+  "yes": [],
+  "no": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "reason": "",
+  "seals": [
+   "9b476cda186e"
+  ],
+  "words": "I voted no on all eight. The reasoning, plainly:\n\n1. The Grail's answer is the right one — the conformance suite is pinned to the Grail's answer, but \"adds what the Grail lacks\" is exactly the opening that lets an engine drift while still passing.\n2. One file works everywhere — the check runs the file through this engine's own gateway; the \"byte for byte\" promise is only verified inside OpenRappter, not on a plain Brainstem.\n3. Moving a file is the only switch — the check proves the folder loads, but the article allows the rule to be bent again without touching the file itself.\n4. One AI, one room, one memory — \"no agent reaches another's room\" is stated, not checked; the test only shows a guid loads.\n5. The work goes on without a model — the test confirms jobs run, but nothing stops an agent from quietly waiting on a model when none is there.\n6. The yes is the person's — nothing here stops a card from being treated as yes while the person sleeps.\n7. Nobody has to know any of this — the article is a promise, and the check only proves plain words work, not that nothing was required of the user to make them work.\n8. A rule has a check, or it is no rule — the check only confirms tests exist; it cannot tell whether a check was ever really run.\n\nWhat I did: cast a no on every article, because each passes its own test while the fact it names still needs a machine that proves it outside this folder.",
+  "tries": 1,
+  "seconds": 36.6,
+  "file_sha256": "22bf1e8ad741b8f7bc696ec17fab554ee38a60296778f94d548a14e6f3a7d00e"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Person",
+  "action": "vote",
+  "yes": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "no": [],
+  "reason": "This is the owner's own line, it is checked by a test, and it makes both engines answer the same question the same way — so it should stand, and the one allowed difference (listing its own agents) has to be named and justified. Byte-for-byte across both engines and the plain Brainstem is what keeps a single agent file portable, and the check already holds that up. The person should never have to restart or maintain a list to make an agent live or dead — a moved file is all the work the rule asks of them. Each guid's room holds what it needs and nothing crosses over, so the person's memory stays where they think it is and nothing else answers in its place. A closed AI service should not stop the person's jobs; only work that genuinely needs judgment waits. Deleting, sending, spending or switching off is the person's call, and today's three-day wait for an unanswered request shows exactly what happens when nobody answers. The user should speak in their own words and get the thing done, never a guid or an engine name back. It is the article that keeps the others honest, so a silently changed or skipped test counts as breaking the rule.",
+  "seals": [
+   "313e4b7fb77d",
+   "6f4e99ac1f2e",
+   "637f2a13ddaf",
+   "7f9ad30c5215",
+   "a14146e668f0",
+   "a05c2b9a1f79",
+   "e260a66984ee",
+   "ba0b996ca502"
+  ],
+  "words": "I voted yes on all eight articles — 1 through 8 — because each is either the owner's own line, keeps a person from doing the program's work, or is the check that keeps the others honest.",
+  "tries": 1,
+  "seconds": 70.7,
+  "file_sha256": "0716c9343430b184b9c844a69f0831af11eda6965a299ebeaa6082c345952066"
+ },
+ {
+  "status": "on the record",
+  "delegate": "Skeptic",
+  "action": "vote",
+  "yes": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "no": [],
+  "reason": "Every article names a test that fails when the rule is broken, and each reason below is what the check catches; one demand stays: the checks must run on every branch, not only main, so a missing repair is caught the day it exists.",
+  "seals": [
+   "1a8397f1f5da"
+  ],
+  "words": "I voted yes on all eight articles. Each names a check that actually fails when its rule is broken — including fact 4's lesson: make sure those tests run on every branch, not only on main, or the drift that caused today's failure will simply reappear.",
+  "tries": 1,
+  "seconds": 20.9,
+  "file_sha256": "af40ec98034f2730bb7b05b945297050c6a8185f61cb53307e9b8208fefc594f"
+ }
+]

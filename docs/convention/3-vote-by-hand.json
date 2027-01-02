@@ -1,0 +1,172 @@
+[
+ {
+  "status": "on the record",
+  "delegate": "Grail",
+  "action": "vote",
+  "yes": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "no": [],
+  "reason": "All eight articles accept the same test of mine: each names a check that fails when the rule is broken, so none is a rule that can be talked around, and none reaches into the kernel or off the wire.",
+  "seals": [
+   "a1bd6d37f6ea"
+  ],
+  "words": "Voted yes on all eight articles, on the ground that each one names a check that actually fails when its rule is broken, so none of them can be talked around — and none reaches back into the kernel or off the wire.",
+  "tries": 1,
+  "seconds": 44.6,
+  "file_sha256": "d2255f0e71b0fa433066d552edfe5b258d15a4b3ab0167d5be283c069cd48e30",
+  "loaded_by_moving_the_file_in": true,
+  "gone_after_moving_it_out": true
+ },
+ {
+  "status": "on the record",
+  "delegate": "Guard",
+  "action": "vote",
+  "yes": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "no": [],
+  "reason": "Every article holds: each is a rule the person could refuse, the Grail answer stays the answer, a file is the agent, each AI's room is its own, the work runs without a model, and article 6 keeps deletion, sending, spending and switching-off behind the person's own yes — so nothing here trades away a yes nobody gave.",
+  "seals": [
+   "eae47777afe4"
+  ],
+  "words": "I cast my vote on all eight articles — yes on every one — and recorded it with the reason that each article leaves the person's consent intact: the Grail answer stays the answer (1), a file is the agent everywhere (2), the folder switch is the only switch (3), each AI's room stays its own (4), work proceeds without a model (5), deletion, sending, spending and switching-off wait on the person's yes (6), and anyone can ask in their own words (7, 8). No article was voted no.",
+  "tries": 1,
+  "seconds": 39.8,
+  "file_sha256": "7b523f01586ddb388e9e12e5f082745cb67770f6075aba598651b084427e445a",
+  "loaded_by_moving_the_file_in": true,
+  "gone_after_moving_it_out": true
+ },
+ {
+  "status": "on the record",
+  "delegate": "Keeper",
+  "action": "vote",
+  "yes": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "no": [],
+  "reason": "Each article names a rule that holds without the closed AI service — Article 2's check \"needs no model to do its work\", Article 5 keeps scheduled work running on the clock, and Articles 6–8 bind the person rather than the model — so a day with the service closed still has a constitution, and a check that exists is what makes each of them real.",
+  "seals": [
+   "9d51cfc149f2"
+  ],
+  "words": "Voted yes on all eight articles, recorded under seal `9d51cfc149f2`, on the ground that each article's check still runs on a day with the AI service closed — Article 2's delegates need no model to speak, Article 5's scheduled work still happens by the clock, and Articles 6–8 bind the person rather than the model, so nothing in the draft depends on the service returning.",
+  "tries": 1,
+  "seconds": 33.2,
+  "file_sha256": "a98e6ae3c308c02f489670c9864ba649c42acbdd513ec79d1c9cf51062c89098",
+  "loaded_by_moving_the_file_in": true,
+  "gone_after_moving_it_out": true
+ },
+ {
+  "status": "on the record",
+  "delegate": "Mover",
+  "action": "vote",
+  "yes": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "no": [],
+  "reason": "Parity with the pinned Grail plus only additive differences is exactly the rule I would write, and fact 7 makes it the owner's own requirement. A delegate that is one agent.py working byte-for-byte everywhere is my whole reason for being, and this article enforces it. The move is the switch, no list and no restart, which is precisely what the folder rule demands. Each guid's room holds its own plain files and nothing leaks between rooms, which matches how the call already routes agents and memory. Fact 6 shows the work went on without the AI service, so letting agents finish while only judgment waits for a model keeps that true. Deleting, sending, spending or switching off is irreversible, so the person's own yes and nothing else must stand behind it. If plain words in a chat do the work, no one needs a guid or an engine, and that is what the person should experience. Fact 4 shows an unnoticed missing branch is found only by its check, so every article without a running test is no article at all.",
+  "seals": [
+   "2c8513dae61e",
+   "6a52c9a2b496",
+   "15c9a97bcc2f",
+   "b5ab4261de67",
+   "92aee885530d",
+   "80c154308588",
+   "6b598f3fe8a9",
+   "0b838ac0e3e8"
+  ],
+  "words": "Voted on all eight articles: every one yes, each with a one-sentence reason now on the record.",
+  "tries": 1,
+  "seconds": 48.4,
+  "file_sha256": "22bf1e8ad741b8f7bc696ec17fab554ee38a60296778f94d548a14e6f3a7d00e",
+  "loaded_by_moving_the_file_in": true,
+  "gone_after_moving_it_out": true
+ },
+ {
+  "status": "on the record",
+  "delegate": "Person",
+  "action": "vote",
+  "yes": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "no": [],
+  "reason": "Every article lets the person ask in their own words and leaves the program nothing that could do the work for them, so nothing here was kept against them; the vote is yes on all eight.",
+  "seals": [
+   "48c8615843ce"
+  ],
+  "words": "Voted yes on all eight articles — every rule lets the person ask in their own words, so nothing here was imposed on them — and the vote is on the record.",
+  "tries": 1,
+  "seconds": 42.7,
+  "file_sha256": "0716c9343430b184b9c844a69f0831af11eda6965a299ebeaa6082c345952066",
+  "loaded_by_moving_the_file_in": true,
+  "gone_after_moving_it_out": true
+ },
+ {
+  "status": "on the record",
+  "delegate": "Skeptic",
+  "action": "vote",
+  "yes": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "no": [],
+  "reason": "Article 1 — yes, because it is the only one that says the engine is held to the pinned Grail's answer, and the one permitted difference is named instead of left to taste. Article 2 — yes, because byte-for-byte portability is the only kind that can be checked, and the check names both engines and the plain Brainstem. Article 3 — yes, because a switch that works on the next call and nothing else is the switch that was actually observed on 31 December 2026. Article 4 — yes, provided the check also includes an agent reaching into another guid's room and being stopped, otherwise it proves only the positive half. Article 5 — yes, because it is the one article that keeps working while the model is closed, which is today's fact. Article 6 — yes, and the check should also fail when a withdrawn card still produces its answer. Article 7 — yes, with the condition that every line the chat promises must be executed, not merely described. Article 8 — yes, because it is the article that makes the other seven enforceable instead of admired.",
+  "seals": [
+   "3d4a5aa40823",
+   "2ad48febab1b",
+   "fea4f363ff85",
+   "75d1a2e72197",
+   "bbc566b7f309",
+   "74421ea4cb5b",
+   "79d8910d2238",
+   "d93df4c00770"
+  ],
+  "words": "Voted yes on all eight articles — with one condition attached: articles 4, 6 and 7 must also fail when an agent reaches into another guid's room, when a withdrawn card still answers, and when a promised line is described instead of done.",
+  "tries": 1,
+  "seconds": 65.0,
+  "file_sha256": "af40ec98034f2730bb7b05b945297050c6a8185f61cb53307e9b8208fefc594f",
+  "loaded_by_moving_the_file_in": true,
+  "gone_after_moving_it_out": true
+ }
+]

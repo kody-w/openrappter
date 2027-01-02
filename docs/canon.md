@@ -11,6 +11,7 @@ check a row against its source before you build on it.
    articles marked DRAFT are drafts.
 3. [The Lexicon](https://github.com/kody-w/RAPP/blob/main/LEXICON.md) for words, and
    [the Zen](https://github.com/kody-w/RAPP/blob/main/ZEN.md), which every decision is held to.
+4. [OpenRappter's own constitution](constitution.md) for what is only OpenRappter's. It stands under the three above.
 
 ## What exists
 

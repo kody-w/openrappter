@@ -1,0 +1,3 @@
+kody-w/rapp-1 at fac789fb7722fab11938579459a56bd05864245f, conformance/grail
+vectors.json, expected.json, fake_model.py and agents/echo_agent.py, unchanged: what the pinned Grail (kody-w/rapp-installer, 0.6.16) answers to 25 calls.
+To renew: copy them from there again. Never edit them here.

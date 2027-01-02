@@ -3065,7 +3065,7 @@ main() {
         if [[ "$INSTALL_METHOD" == "git" ]]; then
             ui_kv "Install dir" "$INSTALL_DIR"
             ui_kv "Command" "$bin_dir/$(told_name)"
-            ui_kv "Update" "Run this installer again with --method git"
+            ui_kv "Update" "raptr update"
         else
             ui_kv "Method" "npm global"
             ui_kv "Update" "npm update -g openrappter"

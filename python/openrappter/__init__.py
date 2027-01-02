@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-__version__ = "3.9.1"
+__version__ = "5.0.0"
 
 
 def home_dir() -> Path:

@@ -100,6 +100,9 @@ if ($env:OPENRAPPTER_HOME)           { $InstallDir = $env:OPENRAPPTER_HOME }
 if ($env:OPENRAPPTER_NO_PROMPT -eq "true") { $NoPrompt = $true }
 if ($Join) { $Method = "git"; $NoPrompt = $true }
 if (-not $InstallDir) { $InstallDir = $HOME_DIR }
+# One folder has one name here: with a "\" at the end, or named from where one stands, it is the same home.
+$InstallDir = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir))
+if ($InstallDir.Length -gt 3) { $InstallDir = $InstallDir.TrimEnd('\', '/') }
 $RequestedHome = $InstallDir
 $PackPort = $null
 # Git cannot clone over an existing npm user's settings.
@@ -193,31 +196,33 @@ function Get-NodeVersion {
     return 0
 }
 
+# The official zip, for this person only: no administrator, no winget.
+function Install-NodeZip {
+    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+    $version = 'v22.14.0'
+    $name = "node-$version-win-$arch"
+    $tools = Join-Path $env:LOCALAPPDATA 'OpenRappter\tools'
+    New-Item -ItemType Directory -Force -Path $tools | Out-Null
+    $zip = Join-Path $tools "$name.zip"
+    $url = "https://nodejs.org/dist/$version"
+    Invoke-WebRequest -UseBasicParsing -Uri "$url/$name.zip" -OutFile $zip
+    $sums = Invoke-RestMethod -Uri "$url/SHASUMS256.txt"
+    $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+    if ($sums -notmatch "(?m)^$hash  $([regex]::Escape($name))\.zip\r?$") { throw "Node.js checksum mismatch" }
+    Expand-Archive $zip -DestinationPath $tools -Force
+    Remove-Item $zip
+    $bin = Join-Path $tools $name
+    $env:Path = "$bin;$env:Path"
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if ($userPath -notlike "*$bin*") { [Environment]::SetEnvironmentVariable("Path", "$bin;$userPath", "User") }
+    if ((Get-NodeVersion) -lt $MIN_NODE) { throw "Install Node.js 20 or newer" }
+}
+
 function Install-NodeJs {
     Write-Info "Node.js >= $MIN_NODE required but not found."
 
-    if ($Join) {
-        # The machine-wide MSI can stop on UAC. Use the official per-user zip instead.
-        $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
-        $version = 'v22.14.0'
-        $name = "node-$version-win-$arch"
-        $tools = Join-Path $env:LOCALAPPDATA 'OpenRappter\tools'
-        New-Item -ItemType Directory -Force -Path $tools | Out-Null
-        $zip = Join-Path $tools "$name.zip"
-        $url = "https://nodejs.org/dist/$version"
-        Invoke-WebRequest -UseBasicParsing -Uri "$url/$name.zip" -OutFile $zip
-        $sums = Invoke-RestMethod -Uri "$url/SHASUMS256.txt"
-        $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
-        if ($sums -notmatch "(?m)^$hash  $([regex]::Escape($name))\.zip\r?$") { throw "Node.js checksum mismatch" }
-        Expand-Archive $zip -DestinationPath $tools -Force
-        Remove-Item $zip
-        $bin = Join-Path $tools $name
-        $env:Path = "$bin;$env:Path"
-        $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-        if ($userPath -notlike "*$bin*") { [Environment]::SetEnvironmentVariable("Path", "$bin;$userPath", "User") }
-        if ((Get-NodeVersion) -lt $MIN_NODE) { throw "Install Node.js 20 or newer" }
-        return
-    }
+    # The machine-wide MSI can stop on UAC, and nobody may sit there.
+    if ($Join -or $NoPrompt) { Install-NodeZip; return }
 
     # Try winget first (built into Windows 11 and recent Windows 10)
     $hasWinget = $null -ne (Get-Command winget -ErrorAction SilentlyContinue)
@@ -254,7 +259,13 @@ function Install-NodeJs {
         }
     }
 
-    # Manual download fallback
+    if ($DryRun) { Write-Info "[dry-run] Would download Node.js from nodejs.org"; return }
+    try {
+        Write-Info "Downloading Node.js from nodejs.org..."
+        Install-NodeZip
+        Write-Success "Node.js v$(Get-NodeVersion) installed for you only"
+        return
+    } catch { Write-Warn "$_" }
     Write-Err "Could not install Node.js automatically."
     Write-Err "Please install Node.js >= $MIN_NODE from https://nodejs.org and re-run this script."
     throw "Node.js not found"
@@ -330,6 +341,15 @@ function Install-ViaNpm {
         $pkg = "${NPM_PACKAGE}@beta"
     }
 
+    # The app only brings what is missing. One that npm put here already stays as it is, whatever its version.
+    if ($env:OPENRAPPTER_ONLY_IF_MISSING -eq "1") {
+        $there = Join-Path "$(Invoke-Npm config get prefix)".Trim() "openrappter.cmd"
+        if (Test-Path $there) {
+            Write-Success "openrappter binary found at $there"
+            return
+        }
+    }
+
     Write-Info "Running: npm install -g $pkg"
     if ($DryRun) {
         Write-Info "[dry-run] Would run: npm install -g $pkg"
@@ -354,10 +374,12 @@ function Install-ViaNpm {
         $ErrorActionPreference = $prevEAP
     }
 
+    Write-Success "npm install succeeded"
+
     # Verify
     $bin = Get-Command openrappter -ErrorAction SilentlyContinue
     if ($bin) {
-        Write-Success "openrappter installed at: $($bin.Source)"
+        Write-Success "openrappter binary found at $($bin.Source)"
     } else {
         Write-Warn "openrappter not found on PATH after install. You may need to restart your terminal."
     }
@@ -1046,8 +1068,13 @@ function inspect(root) {
   if (!stat(root)) return;
   if (!stat(root).isDirectory()) throw Error(`Not a plain directory: ${root}`);
   const repo = stat(path.join(root, '.git')) ? root : path.join(root, 'source');
-  const { running, uncertain } = jobs(root);
+  // The desktop app (4.x) keeps its own things in ~/.openrappter and is usually running. Nothing of it is moved: OpenRappter goes
+  // beside it, into source/, and only what runs from there is in the way.
+  const beside = root === primary && repo !== root && !stat(path.join(root, 'typescript')) &&
+    ['mind', 'controllers', 'still'].some(name => stat(path.join(root, name))?.isDirectory());
+  if (beside && !stat(repo)) return;
   if (stat(repo)?.isSymbolicLink()) throw Error(`Refusing linked checkout: ${repo}`);
+  const { running, uncertain } = jobs(beside ? repo : root);
   if (!stat(path.join(repo, '.git'))) {
     const installerOnly = fs.readdirSync(root).every(name => name === 'logs' || name === 'node' || name.endsWith('.log'));
     const adoptable = !uncertain && stat(path.join(root, 'typescript/package.json'))?.isFile();
@@ -1189,6 +1216,12 @@ function Install-AndJoin {
 }
 
 function Main {
+    # Node.js looks at a home that is there already, as the desktop app makes it at its first start. It goes beside that
+    # home, never into it, so it can come first.
+    if (-not $DryRun -and (Get-NodeVersion) -lt $MIN_NODE -and
+        ((Test-Path -LiteralPath $RequestedHome) -or (Test-Path -LiteralPath $HOME_DIR))) {
+        if ($Join) { Install-NodeJs *> $null } else { Install-NodeJs }
+    }
     if (-not $DryRun -and ((Test-Path -LiteralPath (Join-Path $RequestedHome 'leases')) -or
         (Test-Path -LiteralPath (Join-Path $RequestedHome 'needs')) -or $env:OPENRAPPTER_NEEDS_DIR)) {
         Invoke-InstallUpdate $RequestedHome '--check-leases'
@@ -1369,10 +1402,10 @@ function Main {
         Write-Kv "Check status" "raptr --status"
         Write-Kv "List agents"  "raptr --list-agents"
         Write-Kv "Chat"         'raptr "hello"'
-        Write-Kv "Start gateway" "raptr --daemon"
+        Write-Kv "Start gateway" "raptr gateway start"
         if ($Method -eq "git") {
             Write-Kv "Install dir" $InstallDir
-            Write-Kv "Update"      "Run this installer again with -Method git"
+            Write-Kv "Update"      "raptr update"
         } else {
             Write-Kv "Method"      "npm global"
             Write-Kv "Update"      "npm update -g openrappter"

@@ -364,7 +364,7 @@ def take(at, agents, lends=None):
                 left[name] = "it needs %s, which is not here" % error.name
             except (Exception, SystemExit) as error:
                 left[name] = "it did not load: %s" % error
-        if mine and "Computer" not in agents:
+        if mine and not RULES_ONLY and "Computer" not in agents:
             its, wrong = computer(at["room"])
             left.update(wrong)
             if its:

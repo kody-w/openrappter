@@ -37,6 +37,7 @@ anything, and at the Brainstem once it is loaded there. It grows with each rule 
 - **It is not you.** It is told to say how you want things done, and to agree to nothing in your name. What needs your yes still needs yours.
 - **It learns from you only.** Another AI can tell it what it likes: it keeps nothing of that, and it is told no memory that other
   AIs fill. What you want becomes a rule, after your yes.
+  Over a Brainstem that holds as long as nobody else writes into the Brainstem's own folder: who can do that can change any AI there.
 - **It is told not to guess.** Where you said nothing, it should say so and send the question to you.
 - To answer in its own words it needs a model. Without one the rules are still told as below.
 - Somebody else who writes to your OpenRappter in a chat app, or another computer of your pack, is not told your rules by it, unless you let that

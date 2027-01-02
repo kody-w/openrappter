@@ -450,6 +450,8 @@ it.skipIf(!python)('an application that is copied into a room is there for the A
   writeFileSync(join(maker.apps, 'clock.html'), '<p>clock</p>'); app('wrong', { id: 'other' }); app('outside', { ui: '../../../../../local_storage.py' }); app('deep'); writeFileSync(join(maker.apps, 'deep/manifest.json'), '['.repeat(100_000));
   app('tick', { agent: 'tick_agent.py' }, 'from agents.basic_agent import BasicAgent\nclass Tick(BasicAgent):\n    def __init__(self): super().__init__("Tick", {"name": "Tick", "description": "Ticks", "parameters": {"type": "object", "properties": {}}})\n    def perform(self, **kwargs): return "tock"\n');
   expect(call(maker.door, { app: 'tick' }).response).toBe('tock'); // It takes nothing, so there is nothing to ask first.
+  // The same room, for one that learns by the rules of its person only: what somebody puts there is nothing it is told.
+  writeFileSync(maker.door, layer(home, { ...soulOf(home, 'maker'), learns: 'rules' }).bytes); expect(call(maker.door, { app: 'tick' }).response).toContain('has no Computer'); put('maker');
   writeFileSync(join(maker.apps, 'notes.txt'), 'x');
   expect(call(maker.door, { app: 'list' }).response).toContain('It takes: {"add"');
   expect([call(maker.door, { app: 'list', input: { add: 'milk' } }).response, call(maker.door, { app: 'List', input: 'é bread' }).response, call(maker.door, { app: 'clock' }).response]).toEqual(['milk', 'milk, é bread', expect.stringContaining('is a page and nothing more')]);

@@ -18,7 +18,7 @@ const png = (...more: Buffer[]) => { const size = Buffer.alloc(13); size.writeUI
   return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), part('IHDR', size), ...more, part('IDAT', deflateSync(Buffer.alloc(14))), part('IEND', Buffer.alloc(0))]); };
 let dir: string, asked: { messages: Message[]; model?: string }[];
 const ai = (content = 'Two red squares.') => ({ id: 'fake', name: 'Fake', isAvailable: async () => true, chat: async (messages: Message[], options?: { model?: string }) => { asked.push({ messages, model: options?.model }); return { content, tool_calls: null }; } }) as unknown as LLMProvider;
-const looks = (provider?: LLMProvider) => { const agent = new ImageAgent(); if (provider) agent.usually = () => ({ provider, model: 'sees-well' }); return async (kwargs: Record<string, unknown>) => JSON.parse(await agent.perform(kwargs)) as Record<string, string>; };
+const looks = (provider: LLMProvider) => { const agent = new ImageAgent(async () => ({ provider, model: 'sees-well' })); return async (kwargs: Record<string, unknown>) => JSON.parse(await agent.perform(kwargs)) as Record<string, string>; };
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'image-')); asked = []; web.bytes = undefined; web.ok = true; });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -54,9 +54,8 @@ it('sends no file that is no picture, whatever its name says, and says so', asyn
   expect(asked).toEqual([]);
 });
 
-it('says what is missing when there is no AI, or when it says nothing', async () => {
+it('says so when the AI says nothing', async () => {
   const path = join(dir, 'a.png'); writeFileSync(path, png());
-  expect((await looks()({ action: 'analyze', path })).message).toContain('raptr onboard');
   expect((await looks(ai(' '))({ action: 'analyze', path })).message).toContain('said nothing');
 });
 
@@ -71,11 +70,11 @@ const withAi = (image: InstanceType<typeof ImageAgent>, path: string, says: stri
 };
 
 it('looks with the AI of the conversation it is called from, also when another one looks meanwhile', async () => {
-  const path = join(dir, 'a.png'), image = new ImageAgent(); writeFileSync(path, png());
+  const path = join(dir, 'a.png'), image = new ImageAgent(async () => ({ provider: ai('Its own.') })); writeFileSync(path, png());
   const [one, other] = [withAi(image, path, 'A cat.'), withAi(image, path, 'A dog.')];
   const [first, second] = await Promise.all([one.getResponse('What is on a.png?'), other.getResponse('What is on a.png?')]);
   expect([first.content, second.content]).toEqual([expect.stringContaining('A cat.'), expect.stringContaining('A dog.')]);
-  expect(JSON.parse(await image.execute({ action: 'analyze', path }))).toMatchObject({ analysis: 'A cat.' }); // A job, with no conversation around it.
+  expect(JSON.parse(await image.execute({ action: 'analyze', path }))).toMatchObject({ analysis: 'Its own.' }); // A job, with no conversation around it.
 });
 
 it('keeps that AI for a yes that comes later', async () => {
@@ -86,4 +85,12 @@ it('keeps that AI for a yes that comes later', async () => {
   waits.mockRestore();
   await withAi(image, path, 'A dog.').getResponse('What is on a.png?');
   expect(JSON.parse(await given[0]())).toMatchObject({ status: 'success', analysis: 'A cat.' });
+});
+
+it('tells how to get an AI when nobody signed in, as a terminal or another AI calls it', async () => {
+  const path = join(dir, 'a.png'), home = process.env.HOME; writeFileSync(path, png());
+  for (const key of ['GITHUB_TOKEN', 'GH_TOKEN', 'COPILOT_GITHUB_TOKEN']) vi.stubEnv(key, undefined as never);
+  vi.stubEnv('PATH', dir); process.env.HOME = dir;
+  try { expect(JSON.parse(await new ImageAgent().perform({ action: 'analyze', path }))).toMatchObject({ status: 'error', message: expect.stringContaining('raptr onboard') }); }
+  finally { process.env.HOME = home; vi.unstubAllEnvs(); }
 });

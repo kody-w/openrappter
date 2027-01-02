@@ -132,7 +132,7 @@ export class RappterAgent extends BasicAgent {
 /** Nothing was done, because no model answered the rappter. */
 export const nobodyThought = (result: string) => { try { return (JSON.parse(result) as { no_model?: unknown }).no_model === true; } catch { return false; } };
 /** Outside a chat: the sign-in that is saved, as with `raptr estate ask`. */
-async function saved(): Promise<{ githubToken?: string; model?: string }> {
+export async function saved(): Promise<{ githubToken?: string; model?: string }> {
   const [{ loadEnv }, { localSettings }] = await Promise.all([import('../env.js'), import('../providers/local-settings.js')]);
   for (const [key, value] of Object.entries(await loadEnv())) process.env[key] ??= value;
   const token = localSettings()?.only ? null : await (await import('../copilot-check.js')).resolveGithubToken();

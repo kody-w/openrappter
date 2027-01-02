@@ -182,8 +182,6 @@ export class Assistant {
     this.provider = new CopilotProvider({
       githubToken: config?.githubToken,
     });
-    const image = agents.get('Image'); // For a job that calls it with no conversation around it.
-    if (image instanceof ImageAgent) image.usually ??= () => ({ provider: this.provider, model: this.config.model });
   }
 
   /** Parsed identity from IDENTITY.md (updated each turn) */

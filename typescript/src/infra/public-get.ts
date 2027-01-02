@@ -16,14 +16,14 @@ function unpacked(body: Buffer, how = ''): Buffer {
 
 /** A page from the web, and never one of this computer or its network. A name says nothing about where it leads, and neither does a page that
  * sends you on: so the address is judged that is about to be connected to, each time. */
-export async function publicGet(url: string, refused: (address: string) => boolean = isPrivateIP): Promise<Got> {
+export async function publicGet(url: string, refused: (address: string) => boolean = isPrivateIP, stop?: AbortSignal): Promise<Got> {
   let at = new URL(url);
   for (let hop = 0; hop <= HOPS; hop++) {
     if (at.protocol !== 'http:' && at.protocol !== 'https:') throw new Error(`Only http and https are opened: ${at.protocol}`);
     const host = at.hostname.replace(/^\[|\]$/g, ''), no = () => new Error(`Access to private IP range blocked: ${host}`);
     if (isIP(host) && refused(host)) throw no();
     const { onward, ...got } = await new Promise<Got & { onward?: string }>((done, fail) => {
-      const request = (at.protocol === 'https:' ? https : http).get(at, { agent: false, signal: AbortSignal.timeout(20_000), headers: { 'user-agent': 'OpenRappter', accept: 'text/html,text/*;q=0.9,*/*;q=0.8' },
+      const request = (at.protocol === 'https:' ? https : http).get(at, { agent: false, signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000), headers: { 'user-agent': 'OpenRappter', accept: 'text/html,text/*;q=0.9,*/*;q=0.8' },
         lookup: (name, options, back) => { lookup(name, { ...options, all: true }, (error, found: LookupAddress[]) => {
           if (error) return void back(error, '', 0);
           const good = found.filter(({ address }) => !refused(address));

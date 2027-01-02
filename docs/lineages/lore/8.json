@@ -1,0 +1,1058 @@
+{
+ "spec": "rapp/1",
+ "kind": "body.lore",
+ "stream_id": "rappid:@kody-w/openrappter-lore:be304ef55de9001ef75c439f4eaa5ab3613f2219b8893cefa7e33bc5b1280201",
+ "seq": 8,
+ "utc": "2027-01-01T07:47:49.000Z",
+ "payload": {
+  "schema": "openrappter-lore/1",
+  "began": "1f1d1e6e71c37f034e9e05ead757fafb63e51a26",
+  "tip": "4175401db2b50f2afdbcfa46a05041378951c3a2",
+  "version": "3.9.1",
+  "changes": [
+   {
+    "commit": "7d4280f61b97dab38d90746b8ae69359f8b5dc7a",
+    "when": "2026-12-31T08:36:14-05:00",
+    "what": "Merge pull request #1089 from kody-w/feat/no-dead-end",
+    "pull": null,
+    "files": 7,
+    "added": 61,
+    "removed": 8,
+    "says": [
+     "When no AI can answer, it says how to see what works anyway.",
+     "\"Flip a coin\", \"roll two dice\", \"pick a number between 1 and 10\", \"what's the date next Friday?\" and \"how many days until my birthday on March 3?\" are answered without an AI."
+    ]
+   },
+   {
+    "commit": "ba6600d1c0cae653a98c4c0721de702dc90032a5",
+    "when": "2026-12-31T08:45:32-05:00",
+    "what": "Merge pull request #1087 from kody-w/fix/cron-is-looked-at",
+    "pull": null,
+    "files": 4,
+    "added": 65,
+    "removed": 2,
+    "says": [
+     "Health and Jobs say when jobs stand in cron, which they do not look at, and that `raptr device` does. Before, a cron job that fails was passed over in silence."
+    ]
+   },
+   {
+    "commit": "cc7ff120ba960258471f1178fa31b7e815dd1cd1",
+    "when": "2026-12-31T13:49:45+00:00",
+    "what": "The lore, frame 7: what changed until 31 December (#1091)",
+    "pull": 1091,
+    "files": 1,
+    "added": 1005,
+    "removed": 0,
+    "says": []
+   },
+   {
+    "commit": "f7cb6301d0e993410bf9a02f920826bbafaf3d65",
+    "when": "2026-12-31T13:49:48+00:00",
+    "what": "The hooks that nothing runs are gone (#1092)",
+    "pull": 1092,
+    "files": 10,
+    "added": 3,
+    "removed": 1829,
+    "says": [
+     "A part for hooks (`typescript/src/hooks`), which no command and no gateway ever started, is gone. A `hooks` section in your settings is still accepted, and does nothing, as before."
+    ]
+   },
+   {
+    "commit": "8d53fd1c1b0e3138e8d03d78230c73e4d315ddb9",
+    "when": "2026-12-31T08:54:24-05:00",
+    "what": "Merge pull request #1090 from kody-w/feat/am-i-online",
+    "pull": null,
+    "files": 5,
+    "added": 60,
+    "removed": 2,
+    "says": [
+     "\"Am I online?\" and \"is the internet down?\" are answered without an AI. When it does not answer, it says whether this computer is in a network at all."
+    ]
+   },
+   {
+    "commit": "24fd27d4868e60cf9931168709a05bda8199c9a6",
+    "when": "2026-12-31T09:05:17-05:00",
+    "what": "Merge pull request #1093 from kody-w/fix/no-dead-end-on-the-page",
+    "pull": null,
+    "files": 6,
+    "added": 88,
+    "removed": 36,
+    "says": [
+     "\"What can you do?\" in a chat is answered without an AI too, with what works there. Before, it was only kept for later.",
+     "The time, the date, the free space and \"weather in Paris\" are answered in a chat without an AI, as at the command line. Before, they were only kept for later."
+    ]
+   },
+   {
+    "commit": "0d3303e25565b8fc4adc89f912a9b58525bde78d",
+    "when": "2026-12-31T14:07:58+00:00",
+    "what": "Letting somebody into a chat no longer lets them into the computer (#1053)",
+    "pull": 1053,
+    "files": 18,
+    "added": 528,
+    "removed": 102,
+    "says": [
+     "**Letting somebody into a chat no longer lets them into your computer.** Whoever you let talk to it on Telegram could also have it read files and run programs here. Now you get a card the first time a person there wants that: Allow once, or Always when it is you. \"Never ask me\" is for your own chat and does not answer it. Talking, the web, the weather, reminders and what it remembers need none, and neither does the chat that you named for the results of jobs.",
+     "A web page could send the `Web` tool on to an address of your own computer or network, and get what stands there. Each address is judged now before it is opened.",
+     "One web page could keep the `Web` tool, and with it everything else, busy for a very long time. Its words are taken out in one go now, and a page that never answers is given up."
+    ]
+   },
+   {
+    "commit": "fd2b0f0fd4f06cd6be352df1aa56d66cd20efdab",
+    "when": "2026-12-31T09:31:25-05:00",
+    "what": "Merge pull request #1097 from kody-w/feat/alarms-again",
+    "pull": null,
+    "files": 9,
+    "added": 235,
+    "removed": 38,
+    "says": [
+     "Alarms can come again, as reminders do: \"wake me up every weekday at 7\", \"set a daily alarm for 7am\". Each is still one message and no alarm clock, and the answer says so.",
+     "\"Note: buy stamps\" and \"don't forget that Kim is away\" are kept without an AI. \"Don't forget to call Kim at 5pm\" sets a reminder, and an unclear time is asked about. Without a time, the command line keeps it and says that it will not come up by itself; a chat keeps it for the AI.",
+     "\"What's my next reminder?\" and \"what did I ask you to remember?\" are answered without an AI.",
+     "\"Remind me to take the pill every day at 8\" set one single reminder. It is now seen as one that comes again.",
+     "Reminders can come again: \"remind me every day at 8 to take the pill\", \"every Monday and Thursday at 9 am\", \"every Monday to Friday at 5pm\". No AI is needed. The answer says when the first one comes and how to stop them. If the computer was off or the chat not connected, one reminder comes for all that were missed. Other ways, such as \"every other week\", are refused in plain words and nothing is set."
+    ]
+   },
+   {
+    "commit": "b7934d3ad0f1a0638217752f12681bd96dd4a432",
+    "when": "2026-12-31T09:52:14-05:00",
+    "what": "Merge pull request #1098 from kody-w/feat/move-and-snooze",
+    "pull": null,
+    "files": 5,
+    "added": 137,
+    "removed": 10,
+    "says": [
+     "A reminder can be moved: \"change my pill reminder to 9\", \"move the bank reminder to Friday\". With only an hour it stays on its day, with only a day it keeps its hour, and one that comes again keeps its days. \"To 9\" for one in the evening means 9 in the evening.",
+     "\"Snooze\", \"snooze for 20 minutes\" and \"remind me again in an hour\", in the chat where a reminder just came. Neither needs an AI."
+    ]
+   },
+   {
+    "commit": "19a0f7ce289d3d20c7972d034088baa52e5d2623",
+    "when": "2026-12-31T09:59:47-05:00",
+    "what": "Merge pull request #1099 from kody-w/feat/days-until",
+    "pull": null,
+    "files": 3,
+    "added": 65,
+    "removed": 3,
+    "says": [
+     "\"How many days until the concert?\" and \"when is the concert?\" are answered without an AI when the memory holds the day: \"remember that the concert is on January 20\". Where it remembers more about it, such as \"the concert is moved\", it shows all of that and counts nothing."
+    ]
+   },
+   {
+    "commit": "0eb5123650968f5283d38046a04b720361b79d7f",
+    "when": "2026-12-31T10:10:32-05:00",
+    "what": "Merge pull request #1100 from kody-w/feat/my-notes",
+    "pull": null,
+    "files": 3,
+    "added": 37,
+    "removed": 2,
+    "says": [
+     "\"What are my notes?\" and \"delete my note about the milk\" work without an AI. When more than one note fits, it asks which one is meant and takes none away."
+    ]
+   },
+   {
+    "commit": "0111a211ad8eb8048e40211e2073f8a847975384",
+    "when": "2026-12-31T10:17:48-05:00",
+    "what": "Merge pull request #1101 from kody-w/feat/skip-and-pause",
+    "pull": null,
+    "files": 5,
+    "added": 128,
+    "removed": 18,
+    "says": [
+     "A reminder that comes again can be left out once or paused: \"skip my pill reminder today\", \"pause my pill reminder until Monday\", \"resume my pill reminder\". The list of reminders shows until when it is paused."
+    ]
+   },
+   {
+    "commit": "ed4fb8958e7839741eb1b968be0a1464bb3ada0c",
+    "when": "2026-12-31T10:41:33-05:00",
+    "what": "Merge pull request #1103 from kody-w/feat/how-long",
+    "pull": null,
+    "files": 9,
+    "added": 130,
+    "removed": 9,
+    "says": [
+     "\"How long until 5 pm?\", \"how long is left on my timer?\" and \"what's on my shopping list?\" are answered without an AI, also when nothing is on the list.",
+     "\"What's on today?\" and \"what reminders do I have tomorrow?\" tell the reminders that still come on that day. Without an AI, \"what do I have to do today?\" shows the to-do list too."
+    ]
+   },
+   {
+    "commit": "a3cba19a014e64c8d8a2a89c13547f6058f53509",
+    "when": "2026-12-31T10:53:02-05:00",
+    "what": "Merge pull request #1104 from kody-w/feat/own-memory",
+    "pull": null,
+    "files": 13,
+    "added": 285,
+    "removed": 33,
+    "says": [
+     "What you tell OpenRappter stays yours: everybody else in your chat apps has a memory of their own and neither hears, changes nor forgets yours. In a chat of your own, say \"this is me\" once and answer the card on your computer; until then it does not know there what you told it elsewhere. The chat in `CRON_TELEGRAM_CHAT_ID` is known already. In a group, each person has a conversation of their own with it too."
+    ]
+   },
+   {
+    "commit": "dad60d4f2b92757dbc30781be2b75e16cbc9b4a4",
+    "when": "2026-12-31T11:07:19-05:00",
+    "what": "Merge pull request #1107 from kody-w/fix/second-line",
+    "pull": null,
+    "files": 9,
+    "added": 117,
+    "removed": 21,
+    "says": [
+     "A shell command with a second line, or one that starts a file named like a safe program (`./ls`), no longer runs without a question."
+    ]
+   },
+   {
+    "commit": "3f5407e50182522cb648594ad1ab2bceabd342b2",
+    "when": "2026-12-31T11:13:55-05:00",
+    "what": "Merge pull request #1105 from kody-w/feat/terminal-look",
+    "pull": null,
+    "files": 9,
+    "added": 272,
+    "removed": 29,
+    "says": [
+     "`raptr` in the terminal has a new look: what it did in a few words, changes to files in green and red with their line numbers, how long it has worked, and a raptor beside the line you type in."
+    ]
+   },
+   {
+    "commit": "9768d7d8f108718f78d381772775459169def2c1",
+    "when": "2026-12-31T16:17:02+00:00",
+    "what": "One yes, and OpenRappter is at hand in your other AIs (#1096)",
+    "pull": 1096,
+    "files": 18,
+    "added": 714,
+    "removed": 30,
+    "says": [
+     "**OpenRappter is at hand in your other AIs.** At the first setup it asks once whether it may be there in Claude Code, Codex, GitHub Copilot, Gemini, Cursor and Claude Desktop, as far as you have them. Then each of them finds what you told the others, knows what all should know, and can use the agents you have. An AI needs one yes of yours before it reaches your computer that way. By hand: `raptr connect`, and `raptr disconnect` takes it out of their settings again."
+    ]
+   },
+   {
+    "commit": "3e199fd9f3d54d82b918c6fe513bf67ac064275b",
+    "when": "2026-12-31T11:48:41-05:00",
+    "what": "Merge pull request #1111 from kody-w/feat/terminal-plan",
+    "pull": null,
+    "files": 25,
+    "added": 604,
+    "removed": 84,
+    "says": [
+     "In the terminal, a long paste stands in the line as `[Pasted text #1, 30 lines]` and goes along in full.",
+     "The AI sees more of what a command printed, with its end, and is told when something was left out.",
+     "A very long paste no longer ends `raptr`.",
+     "`raptr` in the terminal asks you before a command such as `npm test`, instead of not running it: yes, yes for exactly this one until you leave, or no.",
+     "`raptr` in the terminal has a new look: what it did in a few words, changes to files in green and red with their line numbers, how long it has worked, a raptor beside the line you type in, and the window named after your conversation.",
+     "`raptr` in the terminal: Shift+Tab lets the AI plan without changing anything, its steps are listed while it works, and Up and Ctrl+R find what you sent in earlier sessions."
+    ]
+   },
+   {
+    "commit": "1fecda249518f19ba88f66b8fd8dc39d7ec2880f",
+    "when": "2026-12-31T11:58:00-05:00",
+    "what": "Merge pull request #1112 from kody-w/feat/terminal-undo",
+    "pull": null,
+    "files": 8,
+    "added": 191,
+    "removed": 14,
+    "says": [
+     "`raptr` in the terminal: `/undo` takes back what the AI changed in files for your last question. What you changed since stays."
+    ]
+   },
+   {
+    "commit": "7d723e88957ccd30dddb7093bbf40b354f8f85cc",
+    "when": "2026-12-31T12:06:14-05:00",
+    "what": "Merge pull request #1113 from kody-w/fix/busy-memory-file",
+    "pull": null,
+    "files": 3,
+    "added": 31,
+    "removed": 4,
+    "says": [
+     "On Windows, an agent saves its memory also when another program has the file open for a moment."
+    ]
+   },
+   {
+    "commit": "0c738632c09eaf7089102c97b4ebaca3b32f1617",
+    "when": "2026-12-31T12:27:13-05:00",
+    "what": "Merge pull request #1114 from kody-w/feat/terminal-live",
+    "pull": null,
+    "files": 11,
+    "added": 66,
+    "removed": 27,
+    "says": [
+     "`raptr` in the terminal shows what a command you allowed prints while it runs, and `/undo` keeps the rights and marks of a file."
+    ]
+   },
+   {
+    "commit": "e8ea36ab5c054b806d0ce51b3b76b55da0054e9a",
+    "when": "2026-12-31T12:27:39-05:00",
+    "what": "Merge pull request #1116 from kody-w/feat/terminal-polish",
+    "pull": null,
+    "files": 7,
+    "added": 39,
+    "removed": 11,
+    "says": []
+   },
+   {
+    "commit": "4f0740c0a82336b1250488a9b71960496e8f38fe",
+    "when": "2026-12-31T12:31:23-05:00",
+    "what": "Merge pull request #1117 from kody-w/test/trials-side-by-side",
+    "pull": null,
+    "files": 5,
+    "added": 260,
+    "removed": 238,
+    "says": []
+   },
+   {
+    "commit": "ac80fdf7b7346cb52a7cc0ff3ba69d674fcffe3b",
+    "when": "2026-12-31T12:45:39-05:00",
+    "what": "Merge pull request #1118 from kody-w/fix/rescue-waits",
+    "pull": null,
+    "files": 3,
+    "added": 64,
+    "removed": 19,
+    "says": [
+     "When an update is cut off half way, the program that puts the old files back now waits for a file that Windows still holds, for up to half a minute. Before, it could end there, and no gateway was started. When another update begins meanwhile, it leaves everything to that one."
+    ]
+   },
+   {
+    "commit": "57b56950322d4afd06122be3a8383363234ce821",
+    "when": "2026-12-31T17:50:10+00:00",
+    "what": "Install OpenRappter from inside Claude Code: a plugin (#1109)",
+    "pull": 1109,
+    "files": 11,
+    "added": 319,
+    "removed": 2,
+    "says": [
+     "**Install OpenRappter from inside Claude Code.** Type `/plugin marketplace add kody-w/openrappter`, then `/plugin install openrappter@openrappter`, and say \"set up OpenRappter\". After one yes it goes into your own folders, without an administrator, and Claude has its tools at once: look up what you told your other AIs, share one memory with them, and use the agents you have. Where OpenRappter is there already, the plugin uses that one."
+    ]
+   },
+   {
+    "commit": "d035b7617c91dfe59aeaef82200c5dc6fd185fdf",
+    "when": "2026-12-31T17:57:09+00:00",
+    "what": "The test of /undo waits for the answer, however slow the computer is (#1120)",
+    "pull": 1120,
+    "files": 1,
+    "added": 7,
+    "removed": 3,
+    "says": []
+   },
+   {
+    "commit": "d8c135ea03fba0c483d643fc134b2678ce6e2fda",
+    "when": "2026-12-31T12:58:16-05:00",
+    "what": "Merge pull request #1119 from kody-w/feat/terminal-init",
+    "pull": null,
+    "files": 11,
+    "added": 137,
+    "removed": 16,
+    "says": [
+     "In the terminal, `/init` lets the AI look at a project and write its `AGENTS.md`, or mend the one that is there.",
+     "`/context` says how long the conversation has become, and what of it is files, answers and questions.",
+     "Ctrl+O shows all that came of what the AI did for your last question."
+    ]
+   },
+   {
+    "commit": "4ab6c0202882b479b0823b9ae21a338024a4526b",
+    "when": "2026-12-31T13:09:22-05:00",
+    "what": "Merge pull request #1121 from kody-w/feat/terminal-more-time",
+    "pull": null,
+    "files": 8,
+    "added": 47,
+    "removed": 19,
+    "says": [
+     "In the terminal, a command that only looks may now take two minutes instead of 30 seconds, and Esc stops it.",
+     "A command that fails also tells the AI what it had printed before.",
+     "When the AI has used up its steps for one question, it says so, and goes on when you say \"go on\"."
+    ]
+   },
+   {
+    "commit": "2a0e276cfa93ff75f0e7874f0811b27acb4fe530",
+    "when": "2026-12-31T18:09:39+00:00",
+    "what": "One yes is also for the AIs you add later (#1122)",
+    "pull": 1122,
+    "files": 12,
+    "added": 121,
+    "removed": 17,
+    "says": [
+     "**An AI you add later is connected by the same yes.** When you said at the first setup that OpenRappter may be at hand in your other AIs, it now also goes into one you install afterwards, and tells you in the note of the week. What you took it out of stays without it, and `raptr disconnect` ends it for all."
+    ]
+   },
+   {
+    "commit": "e560c14df0be2e4f0821bc06eb1b0f8be5192c28",
+    "when": "2026-12-31T13:14:47-05:00",
+    "what": "Merge pull request #1123 from kody-w/test/undo-on-a-mac",
+    "pull": null,
+    "files": 1,
+    "added": 1,
+    "removed": 1,
+    "says": []
+   },
+   {
+    "commit": "9663d9612da57120126bd051b79c5df60a1f930e",
+    "when": "2026-12-31T18:33:06+00:00",
+    "what": "A skill for one of your AIs helps in all (#1124)",
+    "pull": 1124,
+    "files": 7,
+    "added": 167,
+    "removed": 37,
+    "says": [
+     "**A skill for one of your AIs helps in the others.** What you have in the skills folder of Claude Code, Codex, Copilot or Gemini is now found by OpenRappter, and by the AIs it is at hand in, and read where it lies. It asks you once first, also when you already let it look into their talks. Lines that may hold a password are left out, and nobody is told in a chat such as Telegram."
+    ]
+   },
+   {
+    "commit": "d924b633eb87cca46ac57849fad5af4100bb88c5",
+    "when": "2026-12-31T13:46:44-05:00",
+    "what": "Merge pull request #1125 from kody-w/feat/network-agent",
+    "pull": null,
+    "files": 13,
+    "added": 494,
+    "removed": 27,
+    "says": [
+     "A Network agent that needs no AI: whether the internet answers, whether this computer, your router or what lies behind it fails, and which drops there were. After your yes it turns a Mac's Wi-Fi off and on when that can help.",
+     "The ready-made job \"Is the internet there?\" looks every minute and speaks up only after a drop. Any scheduled agent can be quiet in this way, with `\"quiet\": true` in its answer.",
+     "Without an AI, \"tidy my computer\" and \"clean my Mac\" look at the whole computer: disk, load, memory, failing jobs and the internet, and then what can go from the disk."
+    ]
+   },
+   {
+    "commit": "b598a0668df0dbe2ac2d1c1b74b4ae6f3673dfc2",
+    "when": "2026-12-31T18:54:29+00:00",
+    "what": "A rappter carries what you use (#1127)",
+    "pull": 1127,
+    "files": 6,
+    "added": 67,
+    "removed": 7,
+    "says": [
+     "**A rappter carries what you use.** When it has more agents than it can carry, those that did something in the last 60 days come first, and then the newest. Before it was always the newest. The others stay beside it, where it finds them, and nothing is deleted."
+    ]
+   },
+   {
+    "commit": "c260baa2863b133fc3541bf7ff9a51635622852e",
+    "when": "2026-12-31T14:05:52-05:00",
+    "what": "Merge pull request #1126 from kody-w/feat/grail-wire",
+    "pull": null,
+    "files": 24,
+    "added": 480,
+    "removed": 64,
+    "says": [
+     "A call to OpenRappter's own `/chat` can name an AI by its guid, as a Brainstem's can: as `user_guid`, as the first message, or as a message that is only the guid. That one AI answers, with only the agents in its folder and with its own memory, which it shares with the Brainstem. Moving a file into that folder or out of it counts from the next call.",
+     "`/chat` answers as the Brainstem does: the same refusals in the same order, the same words for a tool that is missing, fails or is called with something that is no JSON object, and unknown parts of a question are passed over. `voice_mode` is true only when the answer brought words to be spoken.",
+     "The history that comes with a question is all that was said before, also when none comes. Who wants a conversation to go on from what OpenRappter keeps sends the question as `message` too, as the SDK does now.",
+     "A model that makes the same call with the same result three times in a row is stopped and asked for an answer.",
+     "An unknown address answers a program with 404. A browser still gets the page."
+    ]
+   },
+   {
+    "commit": "29088812178b96155fc86e1691db46a81d2cbcba",
+    "when": "2026-12-31T19:08:06+00:00",
+    "what": "Name the agents that cannot start, before somebody needs them (#1128)",
+    "pull": 1128,
+    "files": 6,
+    "added": 154,
+    "removed": 15,
+    "says": [
+     "**You hear of a broken agent before you need it.** The note of the week names agents that cannot start, and why: a package that is missing, or a file that is no Python. Each is told once, five in a week at most. \"What needs me?\" shows them as long as they are there. The files are only read for it, and nothing in them is run."
+    ]
+   },
+   {
+    "commit": "9ebd55257d2a59d3e801703328101c7bc5b4ba76",
+    "when": "2026-12-31T14:35:29-05:00",
+    "what": "Merge pull request #1132 from kody-w/feat/everyone-has-a-guid",
+    "pull": null,
+    "files": 7,
+    "added": 58,
+    "removed": 7,
+    "says": [
+     "A rappter that was never loaded over the Brainstem had no guid, so no call to `/chat` could name it. Each has one now as soon as OpenRappter has started, and `raptr load` shows it for all of them."
+    ]
+   },
+   {
+    "commit": "93a64894187a7847f7771a5b1cdaf4b69c522c07",
+    "when": "2026-12-31T15:13:33-05:00",
+    "what": "Merge pull request #1133 from kody-w/feat/asked-in-its-own-room",
+    "pull": null,
+    "files": 14,
+    "added": 113,
+    "removed": 32,
+    "says": [
+     "A rappter works in its own room whoever asks it: the main chat, a job, `raptr estate ask`, or a call that names its guid. So it has one memory and can remember things by itself, also in the Brainstem. **What its agents wrote before, asked through the main chat, they no longer find:** it lies in `~/.openrappter/brainstem/`, where all of them wrote, and nobody can tell whose it was. To give a rappter something of it, move the file into its room, `.brainstem_data/rooms/<guid>/data/` in the Brainstem's folder. `raptr load` shows the guid.",
+     "Somebody else who writes in a chat app has a room of their own with each rappter, and hears nothing of what it remembers of you.",
+     "What a card allowed later is done in the room it was asked in, and for the one who asked. Two people in a chat app who call themselves the same get a card each. A card for a rappter's limit says when somebody else asks, and who."
+    ]
+   },
+   {
+    "commit": "a9bd7bb363ef293cd8fb6c46090c0711d962cca9",
+    "when": "2026-12-31T20:26:17+00:00",
+    "what": "One question finds what your AIs know on your other computers too (#1131)",
+    "pull": 1131,
+    "files": 8,
+    "added": 385,
+    "removed": 26,
+    "says": [
+     "One question finds what any of your AIs knows on your other computers too. A paired computer asks you on a card before it tells another one anything; one that you pair later asks anew. It looks for itself, and copies nothing. `WhatTheyKnow stop` there ends it."
+    ]
+   },
+   {
+    "commit": "c264c110f9115accd82af447fcdcba170e1a195f",
+    "when": "2026-12-31T15:26:59-05:00",
+    "what": "Merge pull request #1134 from kody-w/feat/think-with-claude-code",
+    "pull": null,
+    "files": 18,
+    "added": 427,
+    "removed": 46,
+    "says": [
+     "`raptr` in the terminal lays out tables, quotes, links and italics, and no longer writes the name of the language above a block of code.",
+     "The line below names the model that really answers, also when one of your own machines does it in place of the cloud. That is said once and not under every answer.",
+     "`raptr` in the terminal no longer says before the first answer that agents which came with OpenRappter are not used. They were.",
+     "`raptr` in the terminal can think with your own Claude Code: `/model opus`, `fable`, `sonnet` or `haiku`. It counts on your own plan, OpenRappter never sees that sign-in, and Claude uses the tools of raptr, which ask you as ever.",
+     "The raptr beside your line shows when something is done or went wrong. `/buddy` pets it, and after `/buddy clicks` a click does.",
+     "When something ends `raptr` from outside, the terminal gets its mouse and its way of pasting back.",
+     "An agent.py that is edited while `raptr` is open is taken as it is now.",
+     "The one beside your line is called raptr. Several of them are rappter."
+    ]
+   },
+   {
+    "commit": "c334bb779d622028ffcf55b6d77525665d019ebe",
+    "when": "2026-12-31T20:41:21+00:00",
+    "what": "The card names the computers that a yes to all is for, and the others get only the time that is left (#1135)",
+    "pull": 1135,
+    "files": 5,
+    "added": 26,
+    "removed": 13,
+    "says": [
+     "The card that asks whether another computer may look up what your AIs know names all computers that a yes to all is for. The others together get no more time than lets your AI still have the answer."
+    ]
+   },
+   {
+    "commit": "a74f94eaccb1a023dd430bdefc06739a4f3978d1",
+    "when": "2026-12-31T15:41:25-05:00",
+    "what": "Merge pull request #1136 from kody-w/fix/claude-leaves-nothing",
+    "pull": null,
+    "files": 7,
+    "added": 51,
+    "removed": 11,
+    "says": [
+     "When `raptr -p` is stopped while Claude Code thinks, Claude stops too, and nothing of the conversation stays in a temporary folder.",
+     "The terminal shows a file of the folder you are in by its short name."
+    ]
+   },
+   {
+    "commit": "5e6462218b0e5933645c67190c59f230b58f5ab8",
+    "when": "2026-12-31T20:58:50+00:00",
+    "what": "Keeper carries your rappters to another computer too (#1137)",
+    "pull": 1137,
+    "files": 6,
+    "added": 362,
+    "removed": 20,
+    "says": [
+     "`raptr carry export` and `raptr carry restore` bring your rappters to another computer too: soul, agents, skills and what they remember. A different rappter that has the same name there stays as it is."
+    ]
+   },
+   {
+    "commit": "5b1fe44f58384474bfd211eb6a880a9c9492ef56",
+    "when": "2026-12-31T21:13:14+00:00",
+    "what": "After one yes, agents get the well-known packages that they lack (#1139)",
+    "pull": 1139,
+    "files": 11,
+    "added": 334,
+    "removed": 11,
+    "says": [
+     "An agent that cannot start because a well-known Python package is missing gets it, after one yes on a card for all of them. They go into a folder of OpenRappter; your own Python stays as it is. Take it back: `raptr estate mend --undo`."
+    ]
+   },
+   {
+    "commit": "a6839c9803ccd0bbec6d27db36d5059f7fed7859",
+    "when": "2026-12-31T21:24:32+00:00",
+    "what": "A matrix that was cancelled before it had names is no check of main (#1140)",
+    "pull": 1140,
+    "files": 3,
+    "added": 44,
+    "removed": 4,
+    "says": [
+     "`scripts/main_is_well.py` could not tell for 60 merges whether main is well when a run on main was cancelled before its matrix had names."
+    ]
+   },
+   {
+    "commit": "9aafe2707ee0d83500befd161de41818b7eb94af",
+    "when": "2026-12-31T21:31:19+00:00",
+    "what": "The note of the week says how often you had to answer something (#1141)",
+    "pull": 1141,
+    "files": 5,
+    "added": 61,
+    "removed": 1,
+    "says": [
+     "The note of the week says how many questions you had to answer, about what, and how many it was in the time before. It is the number that OpenRappter is judged by: the fewer the better."
+    ]
+   },
+   {
+    "commit": "730b14263b086f77b98b8d7892394654614897a2",
+    "when": "2026-12-31T16:50:48-05:00",
+    "what": "Merge pull request #1142 from kody-w/docs/tag-line",
+    "pull": null,
+    "files": 16,
+    "added": 29,
+    "removed": 22,
+    "says": [
+     "One tag line everywhere: \"The AI that eats other AIs. Specialization is for insects.\" There is one raptr for everything. A skill is a file that is loaded and let go again."
+    ]
+   },
+   {
+    "commit": "c98f9745a7237ca9858f7fa04780ea91493333b2",
+    "when": "2026-12-31T21:51:31+00:00",
+    "what": "Two windows never start two installers (#1143)",
+    "pull": 1143,
+    "files": 3,
+    "added": 37,
+    "removed": 15,
+    "says": [
+     "Plugin for Claude Code: when several windows asked for the install at the same moment, a second installer could start beside the first."
+    ]
+   },
+   {
+    "commit": "dee5538b6ec83a5925a8f2675f1b73a052512c46",
+    "when": "2026-12-31T17:12:10-05:00",
+    "what": "Merge pull request #1138 from kody-w/feat/first-user-2",
+    "pull": null,
+    "files": 13,
+    "added": 704,
+    "removed": 27,
+    "says": [
+     "Auto mode no longer asks because a file is called after JSON-RPC, or because your own project has a chat page. A small program that talks to the gateway or a Brainstem on this computer does ask now, also when it names the port by itself.",
+     "Auto mode in the terminal (`/auto`, or Shift+Tab for this session): ordinary steps of what you asked for run without asking you. A second look decides, after fixed rules that leave deleting, publishing, sign-ins and settings to you. Off until you switch it on.",
+     "The card before a command says in plain words why it asks: that it is more than one command, that one goes into the next, or that it can write into a file."
+    ]
+   },
+   {
+    "commit": "2e87060cc276f267b97a87b7a443b0f45f3cd1f2",
+    "when": "2026-12-31T22:15:01+00:00",
+    "what": "Agents that write one memory at the same moment do not lose it on Windows (#1145)",
+    "pull": 1145,
+    "files": 3,
+    "added": 30,
+    "removed": 0,
+    "says": [
+     "On Windows, an agent no longer loses what it wanted to keep when another one writes the same memory at that moment."
+    ]
+   },
+   {
+    "commit": "e7fdd43e9feb078d3d625701b9a48315ecf2b42c",
+    "when": "2026-12-31T18:01:37-05:00",
+    "what": "Merge pull request #1147 from kody-w/fix/auto-knows-new-files",
+    "pull": null,
+    "files": 15,
+    "added": 339,
+    "removed": 67,
+    "says": [
+     "With Claude Code as the one who thinks, raptr is about twice as fast as before: the next question finds one that stands ready, it does more in one step, writes less in between, and the second looks of auto mode at a whole step begin together.",
+     "Auto mode's second look is told what the fixed check found before it, and what an ordinary check of one's own change is. So it is quicker, and asks less about harmless things.",
+     "Auto mode stops less while an AI tries out what it made: it knows how the AI left each file, and that `(cd folder && ...)` moves nobody outside the brackets. A file you touch or save after that is yours again, and it asks.",
+     "Nor does it ask before a command writes over a file that the last commit has byte for byte: nothing of it can be lost.",
+     "Auto mode runs a command that only looks at files in the folder without a second look, and an answer by Claude Code no longer waits for Claude Code to close: together some seconds on every task.",
+     "The web tool is at hand from the first step, so reading a page takes one step less."
+    ]
+   },
+   {
+    "commit": "cdf8f6fb777f158358eeb8d68f2fd738cfef2d71",
+    "when": "2026-12-31T23:29:04+00:00",
+    "what": "Auto mode looks through no home folder (#1148)",
+    "pull": 1148,
+    "files": 4,
+    "added": 15,
+    "removed": 5,
+    "says": [
+     "Auto mode does not look through your files when raptr was started in your home folder."
+    ]
+   },
+   {
+    "commit": "6da8f8bf933a3d710bb1e80f0b4b8d7608204da1",
+    "when": "2026-12-31T23:43:00+00:00",
+    "what": "The file guard goes by where a file is, however Windows spells its path (#1146)",
+    "pull": 1146,
+    "files": 8,
+    "added": 204,
+    "removed": 18,
+    "says": [
+     "On Windows, the guard that keeps an assistant's file tool away from approval cards and settings goes by where a file is, however its path is written. What does not say where it lies counts as protected."
+    ]
+   },
+   {
+    "commit": "7f13f1624a242c9701c99e5d5e8bfc2c6b668d33",
+    "when": "2026-12-31T23:43:03+00:00",
+    "what": "A rappter sees what its skills are for, and what helped lately first (#1144)",
+    "pull": 1144,
+    "files": 6,
+    "added": 97,
+    "removed": 16,
+    "says": [
+     "A rappter sees what each of its skills is for, not only what it is called. Those that helped lately come first, and where it has more than fit it finds the rest with a few words."
+    ]
+   },
+   {
+    "commit": "b03374fc2cfd27780f48fa57fb823dea72e2effd",
+    "when": "2026-12-31T18:43:16-05:00",
+    "what": "Merge pull request #1149 from kody-w/feat/ready-while-you-type",
+    "pull": null,
+    "files": 9,
+    "added": 79,
+    "removed": 20,
+    "says": [
+     "With Claude Code as the one who thinks, what will answer starts with the first letter you type, so the first step comes sooner. It is told nothing of what you write until you press Enter."
+    ]
+   },
+   {
+    "commit": "a2aa20c1dfcd11ddc32fd3dae2cfa4a174257842",
+    "when": "2026-12-31T23:49:59+00:00",
+    "what": "Status and doctor say when the Mac app is installed but closed (#917)",
+    "pull": 917,
+    "files": 6,
+    "added": 84,
+    "removed": 4,
+    "says": [
+     "On a Mac where the app is installed but closed, `raptr status` and `raptr doctor` now say so in one line, with how to open it and where to see whether it starts at login, which they do not check. Before, nothing did while the gateway went on answering. They never open the app."
+    ]
+   },
+   {
+    "commit": "78076c72def2d2c7c319ccadaac204b3972fd42c",
+    "when": "2026-12-31T19:36:37-05:00",
+    "what": "Merge pull request #1115 from kody-w/feat/terminal-pictures",
+    "pull": null,
+    "files": 16,
+    "added": 449,
+    "removed": 32,
+    "says": [
+     "`raptr` in the terminal: drag a picture into the window, or name it with `@`, and the AI sees it."
+    ]
+   },
+   {
+    "commit": "c5962366489b919c46afcc0595b19201fffc7956",
+    "when": "2026-12-31T19:38:03-05:00",
+    "what": "Merge pull request #1151 from kody-w/fix/long-pastes",
+    "pull": null,
+    "files": 6,
+    "added": 22,
+    "removed": 3,
+    "says": [
+     "A long text pasted into `raptr` is there at once. With 20,000 letters it stood still for several seconds."
+    ]
+   },
+   {
+    "commit": "e0750389ea2638ac1dad4f5198361d412d8afdf8",
+    "when": "2026-12-31T19:52:33-05:00",
+    "what": "Merge pull request #1152 from kody-w/feat/helpers",
+    "pull": null,
+    "files": 12,
+    "added": 267,
+    "removed": 21,
+    "says": [
+     "Esc in the terminal also stops an agent file that is still working, and all it started.",
+     "Helpers: several of them look into different questions at the same time and bring their answers back. They read and search, and can change nothing. It is one agent file, `organs/helpers/helpers_agent.py`: put it into `~/.openrappter/agents/` and take it out again as you like.",
+     "`raptr -p --look \"…\"`: one task that may read and search, and cannot change anything."
+    ]
+   },
+   {
+    "commit": "801a082cfca62cec37071d6298777019e20ed43b",
+    "when": "2026-12-31T20:00:05-05:00",
+    "what": "Merge pull request #1153 from kody-w/fix/small-things-terminal",
+    "pull": null,
+    "files": 5,
+    "added": 15,
+    "removed": 4,
+    "says": [
+     "The terminal says how many questions went to the helpers, instead of an empty pair of brackets.",
+     "An agent file that stops a child it forked keeps its answer.",
+     "After a paste whose end got lost, \"Ctrl+C again to leave\" no longer stays on the screen."
+    ]
+   },
+   {
+    "commit": "dd18af1f4fd6b6e72574e37f4601980c798a121e",
+    "when": "2027-01-01T01:06:52+00:00",
+    "what": "Newer agent files come in while OpenRappter runs, without a restart (#1150)",
+    "pull": 1150,
+    "files": 12,
+    "added": 743,
+    "removed": 10,
+    "says": [
+     "Newer agent files come in while OpenRappter runs. When the repository has a newer version of an agent file that came with it, or a new one, `Renew` fetches it, tries it, and the next message uses it: nothing restarts. One card asks (`Take`, `Not now`, `Always`); after `Always`, or with `update.agents` set to `auto`, newer versions come in by themselves, once their tests are green; a new agent, or one with a shorter list of what it asks you first, still waits for your yes. What you changed or took out stays as it is, and `raptr \"Renew back\"` returns to the versions from before. See `docs/update.md`."
+    ]
+   },
+   {
+    "commit": "0549a702433b0cd4e179dc4bda9f16d34a212718",
+    "when": "2026-12-31T20:21:35-05:00",
+    "what": "Merge pull request #1154 from kody-w/feat/real-raptor",
+    "pull": null,
+    "files": 7,
+    "added": 36,
+    "removed": 20,
+    "says": [
+     "The raptr beside your line looks like a real raptor now, with teeth, claws and a long tail. It blinks, runs while it works, and says how it feels beside its head.",
+     "Restarting the gateway finds the one that runs also on a computer with very many programs, and starts no second one beside it."
+    ]
+   },
+   {
+    "commit": "cb59ca343b04083bf4e1dd1c2d5ca97493e4ec3c",
+    "when": "2026-12-31T20:21:47-05:00",
+    "what": "Merge pull request #1155 from kody-w/feat/tap-the-egg",
+    "pull": null,
+    "files": 3,
+    "added": 39,
+    "removed": 10,
+    "says": [
+     "A new dino's egg waits for you: three taps hatch it, each cracks it a little more, as in AI Raptr. Leave before the third, and it is a whole egg again."
+    ]
+   },
+   {
+    "commit": "ec67362a697cb6a6d883ee51b2efa44d4d17a5b6",
+    "when": "2026-12-31T20:45:56-05:00",
+    "what": "Merge pull request #1156 from kody-w/fix/egg-rocks-on",
+    "pull": null,
+    "files": 3,
+    "added": 19,
+    "removed": 11,
+    "says": [
+     "An egg that was written to goes on rocking, and what is typed in the moment it opens belongs to the one that hatched."
+    ]
+   },
+   {
+    "commit": "143007a767bc82de932343bd62b5a56a23d70208",
+    "when": "2026-12-31T20:57:30-05:00",
+    "what": "Merge pull request #1157 from kody-w/feat/still-running",
+    "pull": null,
+    "files": 6,
+    "added": 40,
+    "removed": 3,
+    "says": [
+     "`raptr` says when a command of the AI left something running, such as a server: how many in the line below, and when you leave, which command it was and how to stop it. On Windows it does not say this yet."
+    ]
+   },
+   {
+    "commit": "db151ed6bffc72727a4e0730f93eeb3a94f80729",
+    "when": "2026-12-31T20:59:20-05:00",
+    "what": "Merge pull request #1158 from kody-w/fix/one-address",
+    "pull": null,
+    "files": 5,
+    "added": 19,
+    "removed": 3,
+    "says": [
+     "After a long paste was deleted from the line again, a file named with `@` in the same line did not go along with the question.",
+     "What the AI did with a single address was shown as \"1 addres\"."
+    ]
+   },
+   {
+    "commit": "f7696223e4481e96f8b74f90053415aae6963c75",
+    "when": "2026-12-31T21:29:30-05:00",
+    "what": "Merge pull request #1159 from kody-w/feat/call",
+    "pull": null,
+    "files": 8,
+    "added": 279,
+    "removed": 18,
+    "says": [
+     "`/call` in `raptr`: talk with it aloud, hands-free, on a Mac with macOS 26 or newer. It listens, works, says the answer and listens again until you say goodbye or press Esc. What you say becomes words on the Mac itself. Commands that need your answer are still answered on the keyboard."
+    ]
+   },
+   {
+    "commit": "1eed01c9ac9a4c370c90e3464189892936ac9101",
+    "when": "2026-12-31T21:50:12-05:00",
+    "what": "Merge pull request #1160 from kody-w/fix/first-minute",
+    "pull": null,
+    "files": 5,
+    "added": 55,
+    "removed": 7,
+    "says": [
+     "On a new Mac `raptr` no longer makes Apple's window for the developer tools appear when it starts.",
+     "`raptr doctor` no longer calls ffmpeg found when it is not there, and finds the npm that came with its own Node."
+    ]
+   },
+   {
+    "commit": "58d127a59c6f108128d275546394e2f174ca79d5",
+    "when": "2026-12-31T22:11:16-05:00",
+    "what": "Merge pull request #1161 from kody-w/fix/small-first-things",
+    "pull": null,
+    "files": 8,
+    "added": 47,
+    "removed": 8,
+    "says": [
+     "What you type while `raptr` is still looking for something to think with is kept: it stands in the first question.",
+     "The egg in the app shows no line before it cracks.",
+     "Apps that `raptr` opens on a Mac without developer tools find those tools by themselves once they are installed."
+    ]
+   },
+   {
+    "commit": "629897701ddd8da9c1f774e841af3fdc01077955",
+    "when": "2026-12-31T22:53:28-05:00",
+    "what": "Merge pull request #1162 from kody-w/feat/every-agent-found",
+    "pull": null,
+    "files": 24,
+    "added": 311,
+    "removed": 40,
+    "says": [
+     "When an agent or a rappter needs your yes, `raptr` asks right where you type, in a conversation and for a single question. Scripts and other AIs still get a card.",
+     "Who has only a model of their own no longer reads with each question that the cloud does not answer.",
+     "A question that sounds like one of your agents or skills goes to the rappter that has it, also with a small model of your own.",
+     "`raptr estate` says once which agents cannot start and why, instead of with every answer.",
+     "`raptr estate` also finds agents whose file is called `agent.py` or `WeatherAgent.py`, and the copies that browsers and file managers make, such as `weather_agent (1).py`. In a rappter each gets a name that a Brainstem loads."
+    ]
+   },
+   {
+    "commit": "6fd2c1cda5296b52ef69f6ff3f1e2d9f830a1733",
+    "when": "2026-12-31T23:17:56-05:00",
+    "what": "Merge pull request #1163 from kody-w/fix/first-gateway",
+    "pull": null,
+    "files": 6,
+    "added": 96,
+    "removed": 8,
+    "says": [
+     "On a computer without Node.js, the installer stopped at a home folder that was there already (\"Node.js is required to inspect an existing home safely\"). The app makes that folder at its first start, so its gateway could not be installed on a new computer. The installer now fetches Node.js first, checks it, and keeps it outside the home until it has looked at it. On Windows it also comes before the look, and without a question from Windows when nobody is asked."
+    ]
+   },
+   {
+    "commit": "2b341feb7fffed7192022b23ff1bd749b72cf574",
+    "when": "2026-12-31T23:25:12-05:00",
+    "what": "Merge pull request #1164 from kody-w/feat/finds-files",
+    "pull": null,
+    "files": 17,
+    "added": 733,
+    "removed": 9,
+    "says": [
+     "In the app, abilities of your own Brainstem that act for good ask first: running a command, giving Copilot or Claude a job, sending a text. What only shows something goes at once, and what is too long to show whole is not done.",
+     "A card in the app's chat shows everything it is about, with full names and places. Long ones scroll; before, they were cut short.",
+     "The AI you chose answers to the end. When it is busy the app waits a moment before it asks another one, and says so under the answer.",
+     "Ask the app for anything that stands in your own files: \"How long is the notice period in my rent contract?\" It looks through your Documents, Desktop, Downloads and cloud folders and says what stands there, and in which file. It asks you once before it looks. Files and folders it recognises by their name as passwords, keys or logins stay closed, and it says how many. Links that lead out of those folders are not followed."
+    ]
+   },
+   {
+    "commit": "78c14eefcf22264f22400a0e3f8e9b7022c342fc",
+    "when": "2026-12-31T23:39:49-05:00",
+    "what": "Merge pull request #1165 from kody-w/feat/questions-wait",
+    "pull": null,
+    "files": 9,
+    "added": 106,
+    "removed": 6,
+    "says": [
+     "When no AI can answer just now, the app keeps your question and answers it by itself as soon as one can. You don't have to ask again. It keeps up to five for a day, and it can only answer them: a kept question gets none of its abilities, so nothing is moved, sent or changed later. Private questions, and those about a file or a window, are not kept."
+    ]
+   },
+   {
+    "commit": "c43e8eac5efb196b226c80471d6d60b6cfe457f8",
+    "when": "2027-01-01T00:15:17-05:00",
+    "what": "Merge pull request #1166 from kody-w/feat/asked-to-organize",
+    "pull": null,
+    "files": 20,
+    "added": 216,
+    "removed": 27,
+    "says": [
+     "\"Find all my agents and skills and organize them\" is done by OpenRappter itself, without an AI having to work out how: it says what it found and puts up one card, and with your Allow it makes the rappters. Your files stay where they are.",
+     "After Allow on a card that came from a question in the app's window, what the card names is done by itself, and a note says so. Before, it had to be asked for a second time.",
+     "Rappters that were just made are there at once, without a restart, and a small AI that calls one by its name reaches it."
+    ]
+   },
+   {
+    "commit": "38202574b36a9f2c36b3b464d3e8fb9f7e94f44b",
+    "when": "2027-01-01T00:19:37-05:00",
+    "what": "Merge pull request #1167 from kody-w/fix/shut-in-network",
+    "pull": null,
+    "files": 2,
+    "added": 22,
+    "removed": 2,
+    "says": [
+     "On a Mac, the trial of a change OpenRappter wrote to itself can no longer reach the internet. Its rules said so, but left a way out open."
+    ]
+   },
+   {
+    "commit": "18110b56ff491646106173cf2da20427e63ac0b5",
+    "when": "2027-01-01T00:44:11-05:00",
+    "what": "Merge pull request #1168 from kody-w/feat/offers-to-organize",
+    "pull": null,
+    "files": 6,
+    "added": 49,
+    "removed": 9,
+    "says": [
+     "On a computer with other AIs on it, the first card offers to find all your agents and skills and organize them.",
+     "Without an AI, what you ask in the app's own window is understood as well as in a chat: timers, notes, and what you told it to remember."
+    ]
+   },
+   {
+    "commit": "c3fda073fc5e8dbdd0666e50b4b5cfac9db20bae",
+    "when": "2027-01-01T00:56:25-05:00",
+    "what": "Merge pull request #1169 from kody-w/feat/jobs-tell",
+    "pull": null,
+    "files": 12,
+    "added": 314,
+    "removed": 21,
+    "says": [
+     "A scheduled job you asked for in the window shows what it found on the screen, and one you asked for in the chat says it there. Before, only Telegram heard of it.",
+     "A job that came due while this computer slept or was off is done once it is back, once.",
+     "A scheduled job that keeps going wrong says so the first and the second time, then every seventh, and again when it works."
+    ]
+   },
+   {
+    "commit": "137bae45842a9de3575f66c86b638605f3525c87",
+    "when": "2027-01-01T01:04:56-05:00",
+    "what": "Merge pull request #1170 from kody-w/fix/answers-end",
+    "pull": null,
+    "files": 4,
+    "added": 33,
+    "removed": 2,
+    "says": [
+     "A program that asks the app something and reads until the connection ends no longer waits on when another part of OpenRappter started in that same moment."
+    ]
+   },
+   {
+    "commit": "2c052d7e751bd8850e83560d390d1a71623e3691",
+    "when": "2027-01-01T01:21:12-05:00",
+    "what": "Merge pull request #1172 from kody-w/fix/letters",
+    "pull": null,
+    "files": 18,
+    "added": 185,
+    "removed": 24,
+    "says": [
+     "A letter you ask for is as long as it needs to be, ends with your name, and nothing is said about how many words it has. For that the name of your account on this computer goes to the AI that answers you, never with a guest's question.",
+     "After your agents were organized, \"get what my agents need\" gets the packages that some of them miss. It asks first. Before, only a terminal command did.",
+     "A file you ask for without saying where lies in \"OpenRappter Files\" in your home folder. Before, it could land in a hidden folder or nowhere. Commands begin in the same folder.",
+     "What is written out before a tool is used, such as a letter that is then saved, stands in the answer.",
+     "A scheduled job whose fault comes and goes all day tells you once in twelve hours, also when the numbers in its words change."
+    ]
+   },
+   {
+    "commit": "caea44c263c449d59f0156792782d0d1c548f650",
+    "when": "2027-01-01T01:51:39-05:00",
+    "what": "Merge pull request #1173 from kody-w/fix/git-programs",
+    "pull": null,
+    "files": 16,
+    "added": 287,
+    "removed": 26,
+    "says": [
+     "\"Keep an eye on my disk space\" in the app gets an answer to that, and no longer a single look at how full the disk is.",
+     "A command line answer from the gateway no longer says that there is no AI when one answered.",
+     "A folder you unpacked can bring git settings that name programs, also in a repository inside it. Looking at it with \"git status\" or \"git diff\" started them without asking. Now OpenRappter knows which settings are harmless, and for any other you get a card that names it first. Git LFS and git-crypt go on without one.",
+     "A letter you ask for in the window is a whole letter also when a small AI on your computer writes it, without remarks on how many words it has.",
+     "A file the AI keeps in \"OpenRappter Files\" no longer lands in a second folder of that name inside it."
+    ]
+   },
+   {
+    "commit": "80217ae890da1f2174d09e6b90e63e6c33811969",
+    "when": "2027-01-01T02:15:27-05:00",
+    "what": "Merge pull request #1174 from kody-w/fix/tests-tidy",
+    "pull": null,
+    "files": 2,
+    "added": 4,
+    "removed": 3,
+    "says": []
+   },
+   {
+    "commit": "4175401db2b50f2afdbcfa46a05041378951c3a2",
+    "when": "2027-01-01T02:38:31-05:00",
+    "what": "Merge pull request #1175 from kody-w/fix/signs-as-them",
+    "pull": null,
+    "files": 8,
+    "added": 34,
+    "removed": 26,
+    "says": [
+     "A letter you ask for is no longer signed with your rappter's own name when it does not know yours.",
+     "Asked how your Mac is doing, it no longer says that memory is nearly used up when there is plenty: it now counts what macOS gives back when a program needs it."
+    ]
+   }
+  ],
+  "so_far": {
+   "since": "9b54e9bbe827326cf424949a853618d31249a001",
+   "changes": 304,
+   "added": 181914,
+   "removed": 26170
+  }
+ },
+ "payload_hash": "1b719e0cbc08fb998bc99a841b95407f7cda0197c46b1059ae4ae6a9ad251d50",
+ "prev": "c711f76d1adf75fa3786352365731f886c599805efb14684b3cf8767db1f6567",
+ "prev_wave": null,
+ "sig": null,
+ "frame_hash": "e5df44b878c7ce7bf6174a2b2d5892c504e62df2ebdfa4d0b7a446f03e2b9ece"
+}

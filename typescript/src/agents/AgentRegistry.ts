@@ -86,6 +86,7 @@ export class AgentRegistry {
     if (builtinFound) {
       try { layBody(homeDir()); } catch (error) { console.warn(`The agents that keep this computer well could not be laid down: ${(error as Error).message}`); }
       await takeInPython(this.agents);
+      try { (await import('../estate/twin.js')).layTwin(homeDir()); } catch (error) { console.warn(`Your twin could not be made: ${(error as Error).message}`); }
     }
   }
 

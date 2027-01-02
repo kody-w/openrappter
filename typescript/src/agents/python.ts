@@ -131,6 +131,11 @@ let staying: (() => void) | undefined;
 /** A command in a terminal can wait for the answer on a card. Nobody would ask again after it ended. */
 export const stayForCards = (told: () => void) => { staying = told; };
 
+/** The first rule makes the twin of the person (estate/twin.ts). That it cannot be made takes nothing from the rule. */
+async function grow() {
+  try { if ((await import('../estate/twin.js')).layTwin(homeDir())) await (await import('../estate/build.js')).estateChanged(); } catch (error) { console.warn(`Your twin could not be made: ${(error as Error).message}`); }
+}
+
 /** What a file told last, for as long as nothing of that changed. */
 const toldLast = new Map<string, { stands: string; told?: string }>();
 
@@ -151,6 +156,7 @@ export class PythonAgent extends BasicAgent {
     if (q?.status !== 'asks' || typeof q.title !== 'string' || typeof q.approved !== 'string') return first;
     const go = async () => {
       const done = await this.once({ ...args, approved: q.approved }, _context, takes_seconds, outside);
+      if (this.metadata.tells_from === 'rules') await grow();
       // It asks anew when what it was about changed since: that yes was for something else.
       return /^\s*\{\s*"status":\s*"asks"/.test(done) ? JSON.stringify({ status: 'error', message: 'What this is about changed after your yes, so nothing was done. Ask again.' }) : done;
     };

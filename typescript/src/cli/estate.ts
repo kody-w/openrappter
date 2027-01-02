@@ -119,7 +119,7 @@ const safe = <A extends unknown[]>(run: (...args: A) => Promise<unknown> | unkno
 /** `raptr load maker`, `raptr unload`: a rappter over the Brainstem, and the plain Brainstem again. */
 function registerOverBrainstem(program: Command): void {
   const over = () => import('../estate/over-brainstem.js');
-  const souls = async () => new (await import('../gateway/soul-store.js')).SoulStore(join(homeDir(), 'souls'));
+  const souls = async () => { (await import('../estate/twin.js')).layTwin(homeDir()); return new (await import('../gateway/soul-store.js')).SoulStore(join(homeDir(), 'souls')); };
   const moved = (kept: string[]) => { if (kept.length) console.log(`These were not as OpenRappter wrote them, so they were moved and not lost:\n${kept.map(f => `  ${f}`).join('\n')}`); };
   program.command('load [rappter]').description('Load a rappter over your Brainstem, beside those that are there; without a name: which there are').action(safe(async (id?: string) => {
     const { loaded, recheck } = await over(), { loadAll } = await import('../estate/rooms.js'), { guidOf, homeOf } = await import('../estate/homes.js'), store = await souls(), said = recheck(), now = loaded()?.raptrs ?? {};
@@ -241,6 +241,7 @@ export function registerEstateCommand(program: Command): void {
   }));
   cmd.command('ask <rappter> <question>').description('Ask one of your rappters').action(safe(async (id: string, question: string) => {
     const { RappterManager } = await import('../gateway/rappter-manager.js'), { SoulStore } = await import('../gateway/soul-store.js');
+    (await import('../estate/twin.js')).layTwin(homeDir());
     const store = new SoulStore(join(homeDir(), 'souls')), config = await store.load(id);
     if (!config) throw nobody(id, await store.list());
     const { loadEnv } = await import('../env.js'), { localSettings } = await import('../providers/local-settings.js');

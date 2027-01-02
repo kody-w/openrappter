@@ -9,7 +9,11 @@ import { bodyDir, layBody } from './body.js';
 import { runPeerTask } from '../security/ask-first.js';
 import { fromOutside } from '../gateway/elsewhere.js';
 import { houseRules } from '../gateway/house-rules.js';
-import { pythonContext, type PythonAgent, takeInPython } from './python.js';
+import { guidOf, homeOf } from '../estate/homes.js';
+import { layer, soulOf } from '../estate/over-brainstem.js';
+import { layTwin } from '../estate/twin.js';
+import { closed, namedBy } from '../gateway/named.js';
+import { agentsIn, pythonContext, type PythonAgent, takeInPython } from './python.js';
 
 // GitHub, as far as ColdStore uses it: a folder for each release.
 const GH = `#!/usr/bin/env python3
@@ -94,6 +98,27 @@ it('rules cost nothing while there is none, count as soon as one changes, and re
   for (const name of readdirSync(dir)) if (name.startsWith('short')) { const text = readFileSync(join(dir, name), 'utf8'); writeFileSync(join(dir, name), text.replace('Short sentences.', 'Long sentences, please.')); }
   expect(rules.source()).not.toBe(stood);
   expect(await pythonContext(agents)).toContain('Long sentences, please.');
+});
+
+it('the first rule makes the twin of the person: a rappter with a guid, which grows with the rules and stays away once it is taken out', async () => {
+  expect(layTwin(rapp)).toBe(false); expect(existsSync(homeOf(rapp, 'twin'))).toBe(false);
+  await yes('HouseRules', { action: 'keep', rule: 'Short sentences.' });
+  const soul = soulOf(rapp, 'twin'), guid = guidOf(homeOf(rapp, 'twin')), file = join(homeOf(rapp, 'twin'), 'agents', 'house_rules_agent.py');
+  expect(namedBy(rapp, { user_guid: guid, user_input: 'How do they like answers?' })).toBe('twin');
+  expect(closed(rapp, 'twin')).toBeUndefined();
+  // As one file over any Brainstem it has no rule inside: it reads them where they lie, so it need not be loaded anew.
+  const over = layer(rapp, soul).bytes.toString('utf8');
+  expect(over).toContain(guid); expect(over).toContain('house_rules_agent.py'); expect(over).not.toContain('Short sentences.');
+  const own = await agentsIn(soul.agentsDir!);
+  expect(await pythonContext(own)).toContain('- Short sentences.');
+  await yes('HouseRules', { action: 'keep', rule: 'No long dashes.' });
+  expect(await pythonContext(own)).toContain('- No long dashes.');
+  // An update reaches its file, and not one that was changed.
+  const body = join(bodyDir(rapp), 'house_rules_agent.py'), newer = `${readFileSync(body, 'utf8')}# newer\n`;
+  writeFileSync(body, newer); layTwin(rapp); expect(readFileSync(file, 'utf8')).toBe(newer);
+  writeFileSync(file, `${newer}# mine\n`); writeFileSync(body, `${newer}# newest\n`); layTwin(rapp); expect(readFileSync(file, 'utf8')).toContain('# mine');
+  rmSync(homeOf(rapp, 'twin'), { recursive: true }); rmSync(join(rapp, 'souls', 'twin.json'));
+  expect(layTwin(rapp)).toBe(false); expect(existsSync(join(rapp, 'souls', 'twin.json'))).toBe(false);
 });
 
 it('a file taken out, changed or put in counts for the next question, and an update respects it', async () => {

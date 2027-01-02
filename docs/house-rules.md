@@ -21,6 +21,24 @@ them, so you can read, copy or take them out like any file. One that is replaced
   that runs as you can write here, as into any of your files.
 - What looks like a password is refused, as well as that can be seen. Put none in.
 
+## Your twin
+
+With your first rule your twin is there: a rappter like any other, in `~/.openrappter/rappters/twin/`, with a guid of its own. Any AI can ask it
+through the chat how you want something done, as it asks any other AI.
+
+```sh
+raptr load          # which rappters there are, with their guids
+raptr load twin     # put it over your Brainstem; raptr unload twin takes it out again
+```
+
+Who names its guid, as `user_guid` or as the first message of a conversation, gets your twin: at OpenRappter's own `/chat` without loading
+anything, and at the Brainstem once it is loaded there. It grows with each rule you keep, and remembers what it is told in a memory of its own.
+
+- **It is not you.** It is told to say how you want things done, and to agree to nothing in your name. What needs your yes still needs yours.
+- **It is told not to guess.** Where you said nothing, it should say so and send the question to you.
+- To answer in its own words it needs a model. Without one the rules are still told as below.
+- It lives on this computer and is published nowhere. Take its folder and `souls/twin.json` away, and it stays away.
+
 ## Over any Brainstem
 
 It is one `agent.py`, `house_rules_agent.py`, which says the rules in its `system_context()`. Put it into the `agents` folder of a Brainstem and

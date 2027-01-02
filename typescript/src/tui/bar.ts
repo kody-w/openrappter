@@ -10,8 +10,6 @@
  * - Status bar (gateway connection, uptime, agent count)
  * - Agent list panel
  * - Chat interface
- * - Experimental features toggle
- * - Voice mode status
  */
 
 import chalk from 'chalk';
@@ -30,14 +28,13 @@ interface TuiState {
   connected: boolean;
   agents: Array<{ id: string; type: string; description?: string }>;
   uptime: number;
-  view: 'chat' | 'agents' | 'pong' | 'experimental' | 'status';
+  view: 'chat' | 'agents' | 'pong' | 'status';
   chatHistory: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>;
-  experimentalFeatures: Record<string, boolean>;
   pong: PongState | null;
 }
 
 const EMOJI = '🦖';
-const VIEWS = ['chat', 'agents', 'pong', 'experimental', 'status'] as const;
+const VIEWS = ['chat', 'agents', 'pong', 'status'] as const;
 
 function clearScreen(): void {
   process.stdout.write('\x1B[2J\x1B[H');
@@ -136,30 +133,6 @@ function renderAgentsView(state: TuiState, width: number): string[] {
   return lines;
 }
 
-function renderExperimentalView(state: TuiState, _width: number): string[] {
-  const lines: string[] = [];
-  lines.push(chalk.yellow('⚠️  EXPERIMENTAL: Subject to change. Use at your own risk.'));
-  lines.push('');
-
-  const features: Array<{ key: string; name: string; desc: string }> = [
-    { key: 'voiceMode', name: 'Local Voice Mode', desc: 'On-device speech-to-text (Whisper/Vosk)' },
-    { key: 'tuiBar', name: 'TUI Bar', desc: 'This terminal dashboard (you\'re using it!)' },
-    { key: 'repetitionDetection', name: 'Repetition Detection', desc: 'Detect when user repeats themselves' },
-    { key: 'vipAnswer', name: 'VIP Answer Mode', desc: 'Enhanced responses for repeated questions' },
-  ];
-
-  for (const feat of features) {
-    const enabled = state.experimentalFeatures[feat.key] ?? false;
-    const toggle = enabled ? chalk.green('[ON] ') : chalk.red('[OFF]');
-    lines.push(`  ${toggle} ${chalk.bold(feat.name)}`);
-    lines.push(`       ${chalk.dim(feat.desc)}`);
-    lines.push('');
-  }
-
-  lines.push(chalk.dim('  Press number key (1-4) to toggle features'));
-  return lines;
-}
-
 function renderStatusView(state: TuiState, _width: number): string[] {
   const lines: string[] = [];
   lines.push(chalk.bold('Gateway'));
@@ -167,15 +140,9 @@ function renderStatusView(state: TuiState, _width: number): string[] {
   lines.push(`  Uptime:   ${formatUptime(state.uptime)}`);
   lines.push(`  Agents:   ${state.agents.length}`);
   lines.push('');
-  lines.push(chalk.bold('Experimental Features'));
-  for (const [key, enabled] of Object.entries(state.experimentalFeatures)) {
-    lines.push(`  ${enabled ? chalk.green('●') : chalk.red('○')} ${key}`);
-  }
-  lines.push('');
   lines.push(chalk.bold('Keyboard Shortcuts'));
   lines.push('  Tab       Switch view');
   lines.push('  Enter     Send message (chat view)');
-  lines.push('  1-4       Toggle feature (experimental view)');
   lines.push('  W/S       Move paddle (pong view)');
   lines.push('  q         Quit');
   return lines;
@@ -392,9 +359,6 @@ function render(state: TuiState): void {
         content = [chalk.dim('Initializing pong...')];
       }
       break;
-    case 'experimental':
-      content = renderExperimentalView(state, cols);
-      break;
     case 'status':
       content = renderStatusView(state, cols);
       break;
@@ -427,12 +391,6 @@ export async function startTuiBar(options: TuiBarOptions = {}): Promise<void> {
     chatHistory: [
       { role: 'system', content: `OpenRappter TUI Bar — connecting to ws://127.0.0.1:${port}…` },
     ],
-    experimentalFeatures: {
-      voiceMode: false,
-      tuiBar: true,
-      repetitionDetection: false,
-      vipAnswer: false,
-    },
     pong: null,
   };
 
@@ -564,18 +522,6 @@ export async function startTuiBar(options: TuiBarOptions = {}): Promise<void> {
         return;
       }
       return; // swallow other keys in pong view
-    }
-
-    // Experimental view — number keys toggle features
-    if (state.view === 'experimental') {
-      const featureKeys = Object.keys(state.experimentalFeatures);
-      const num = parseInt(key, 10);
-      if (num >= 1 && num <= featureKeys.length) {
-        const fk = featureKeys[num - 1];
-        state.experimentalFeatures[fk] = !state.experimentalFeatures[fk];
-        render(state);
-      }
-      return;
     }
 
     // Chat view — handle text input

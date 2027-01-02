@@ -36,7 +36,7 @@ irm https://kody-w.github.io/openrappter/install.ps1 | iex
 
 It brings Node.js along if you have none, and then asks [what it can do for you first](docs/opening.md).
 
-**What it thinks with** is your choice: your GitHub Copilot (no other key or account), [a model on your own computer](docs/local-model.md), or one that another computer of yours lends. Memory, settings and chats stay in `~/.openrappter/` on your computer; what you ask goes to the model you chose.
+**What it thinks with** is your choice: your GitHub Copilot (no other key or account), [a model on your own computer](docs/local-model.md), or one that another computer of yours lends. Memory, settings and chats stay in `~/.openrappter/` on your computer; what you ask goes to the model you chose, together with the conversation and what it remembers.
 
 Do you use another AI, such as Copilot CLI? Paste this into it, and it does the rest:
 

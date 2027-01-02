@@ -121,6 +121,55 @@ fn a_refused_sign_in_makes_way_for_the_other_one() {
     fresh.stop();
 }
 
+/// Two looks run side by side when it starts. The one that chose a sign-in before the other heard GitHub's "no" must not put that one back.
+#[test]
+fn a_refused_sign_in_is_not_put_back_by_a_look_beside_it() {
+    use openrappter::brainstem::{borrow_sign_in, own_kernel, refused, sign_in_in_use};
+    let base = std::env::temp_dir().join(format!("one-mind-beside-{}", std::process::id()));
+    for n in 0..60 {
+        let (root, from) = (base.join(n.to_string()).join("mind"), base.join(n.to_string()).join("global"));
+        for d in [own_kernel(&root), root.join("brainstem"), from.clone()] { std::fs::create_dir_all(d).unwrap(); }
+        std::fs::write(root.join("brainstem/.copilot_token"), r#"{"access_token":"good"}"#).unwrap();
+        std::fs::File::options().write(true).open(root.join("brainstem/.copilot_token")).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(900)).unwrap();
+        std::fs::write(from.join(".copilot_token"), r#"{"access_token":"dead"}"#).unwrap();
+        let start = std::sync::Barrier::new(3);
+        std::thread::scope(|s| {
+            for _ in 0..2 { s.spawn(|| { start.wait(); for _ in 0..5 { borrow_sign_in(&from, &root); } }); }
+            start.wait();
+            assert!(refused(&from, &root, Some("dead".into())), "there is another one");
+            borrow_sign_in(&from, &root);
+            assert_eq!(sign_in_in_use(&root).as_deref(), Some("good"), "round {n}");
+        });
+        assert_eq!(sign_in_in_use(&root).as_deref(), Some("good"), "round {n}, afterwards");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Two looks that both heard "no" write the good one at the same moment: neither goes on with the refused one.
+#[test]
+fn two_looks_that_write_the_good_sign_in_at_once_both_have_it() {
+    use openrappter::brainstem::{borrow_sign_in, own_kernel, refused, sign_in_in_use};
+    let base = std::env::temp_dir().join(format!("one-mind-at-once-{}", std::process::id()));
+    for n in 0..60 {
+        let (root, from) = (base.join(n.to_string()).join("mind"), base.join(n.to_string()).join("global"));
+        for d in [own_kernel(&root), root.join("brainstem"), from.clone()] { std::fs::create_dir_all(d).unwrap(); }
+        std::fs::write(from.join(".copilot_token"), r#"{"access_token":"dead"}"#).unwrap();
+        borrow_sign_in(&from, &root);
+        assert_eq!(sign_in_in_use(&root).as_deref(), Some("dead"));
+        std::fs::write(root.join("brainstem/.copilot_token"), r#"{"access_token":"good"}"#).unwrap();
+        assert!(refused(&from, &root, Some("dead".into())), "there is another one");
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|s| for _ in 0..4 { s.spawn(|| {
+            start.wait();
+            borrow_sign_in(&from, &root);
+            assert_eq!(sign_in_in_use(&root).as_deref(), Some("good"), "round {n}");
+        }); });
+        let left: Vec<_> = std::fs::read_dir(own_kernel(&root)).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().ends_with(".tmp")).collect();
+        assert!(left.is_empty(), "no half file stays: {left:?}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// One sign-in is enough, and one that GitHub no longer takes is said, with what to do, and asked for: never a plain "Sign in",
 /// never silence because the small AI here answered. A new one ends it.
 #[test]

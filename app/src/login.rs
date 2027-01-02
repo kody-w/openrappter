@@ -121,18 +121,10 @@ pub fn device_login(net: &dyn Net, client: &str, say: &dyn Fn(&DeviceCode), slee
 
 /// Save a sign-in where the creature's own Brainstem reads it: whole or not at all, readable only by its owner.
 pub fn save_sign_in(own: &Path, access: &str, refresh: Option<&str>) -> Result<(), String> {
-    use std::io::Write;
     std::fs::create_dir_all(own).map_err(|e| e.to_string())?;
-    let tmp = own.join(format!(".copilot_token.{}.tmp", std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; o.mode(0o600); }
     let mut body = json!({"access_token": access});
     if let Some(r) = refresh { body["refresh_token"] = json!(r); }
-    let wrote = o.open(&tmp).and_then(|mut f| f.write_all(body.to_string().as_bytes()));
-    if let Err(e) = wrote.and_then(|_| std::fs::rename(&tmp, own.join(".copilot_token"))) { let _ = std::fs::remove_file(&tmp); return Err(e.to_string()); }
-    Ok(())
+    crate::estate::write_sign_in(own, &body)
 }
 
 /// A sign-in made here that GitHub lets run out after hours (it came with a part that renews it) is renewed before then.

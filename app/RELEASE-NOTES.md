@@ -1,4 +1,6 @@
-**OpenRappter 4.71.0.** Ask about medicines in a file, and you get the file's own lines, word for word, so no dose is lost.
+**OpenRappter 5.0.0.** The dinosaur and `raptr` in the terminal are one now: what you tell one, the other knows. Say "find all my agents and organize them", and it makes rappters from what lies on your computer. Your files stay where they are.
+
+**New in 4.71.0.** Ask about medicines in a file, and you get the file's own lines, word for word, so no dose is lost.
 
 **New in 4.70.0.** Name a file in a question about somebody's health, and the answer comes from that file. Question and file both stay on your computer.
 

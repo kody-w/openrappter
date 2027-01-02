@@ -47,6 +47,21 @@ it('writes nothing in the home but the workspace', async () => {
   expect(await write(join(cards, 'a.answer.json'))).toMatchObject({ blocked: true });
 });
 
+it('writes nothing in the Brainstem, which runs what lies in its agents folder and tells its AIs what lies in their rooms', async () => {
+  vi.stubEnv('OPENRAPPTER_HOME', join(home, '.openrappter')); vi.stubEnv('AGENTS_PATH', undefined);
+  const kernel = join(home, '.brainstem', 'src', 'rapp_brainstem'), mine = join(home, 'my-agents');
+  for (const file of ['agents/x_agent.py', 'soul.md', '.brainstem_data/rooms/a/home.json', '.brainstem_data/rooms/a/apps/b/manifest.json', '.brainstem_data/shared_memories/memory.json']) {
+    expect(await write(join(kernel, file)), file).toMatchObject({ status: 'error', blocked: true });
+  }
+  expect(existsSync(join(home, '.brainstem'))).toBe(false);
+  expect(await write(join(mine, 'x_agent.py'))).toMatchObject({ status: 'success' }); // A folder like any other, until the Brainstem takes its agents from there.
+  mkdirSync(kernel, { recursive: true }); writeFileSync(join(kernel, '.env'), `AGENTS_PATH=${mine}\n`);
+  expect(await write(join(mine, 'y_agent.py'))).toMatchObject({ blocked: true });
+  symlinkSync(kernel, join(home, 'elsewhere'), 'junction');
+  expect(await write(join(home, 'elsewhere', 'agents', 'x_agent.py'))).toMatchObject({ blocked: true });
+  expect(await write(join(home, '.brainstem-notes', 'a.md'))).toMatchObject({ status: 'success' });
+});
+
 it('counts what does not say where it lies as protected', () => {
   for (const path of ['\\\\?\\Volume{1}\\a', '\\\\.\\C:\\a', '\\\\localhost\\C$\\a', '\\\\127.0.0.1\\Users\\a', `\\\\${hostname().toUpperCase()}\\x`, 'c:\\$extend\\$deleted\\1', 'C:\\??\\C:\\a', 'C:\\a\\notify.cmd::$DATA']) expect(unplaced(path), path).toBe(true);
   for (const path of ['C:\\a', '\\\\nas\\work\\b', '\\\\nas\\h$\\a', '/srv/x', '/a/what?:b', 'C:\\$Extended\\a']) expect(unplaced(path), path).toBe(false);

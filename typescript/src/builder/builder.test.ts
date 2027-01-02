@@ -34,6 +34,13 @@ const deps = (): Deps => ({
       if (args[1] === 'rerun' && !slow) pr = JSON.parse(JSON.stringify(pr).replaceAll(/job\/(\d+)/g, (_, n) => `job/${Number(n) + 100}`)); // A new attempt is a new job.
       return args[1] === 'view' ? log : '';
     }
+    if (args[0] === 'issue') {
+      if (offline) throw new Error('could not reach api.github.com');
+      const mine = args[args.indexOf('--author') + 1] === '@me';
+      if (args[1] === 'list') return JSON.stringify(issues.filter(i => i.open !== false && (!mine || i.by === 'me')).map(({ number, body }) => ({ number, body })));
+      issues.push({ number: 30 + issues.length, by: 'me', title: args[args.indexOf('--title') + 1], body: readFileSync(args[args.indexOf('--body-file') + 1], 'utf8') });
+      return '';
+    }
     if (args[1] === 'list') return JSON.stringify(args.includes('open') ? made : taken);
     if (args[1] === 'create') { words = readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'); title = args[args.indexOf('--title') + 1]; }
     if (args[1] === 'create') return 'https://github.com/someone/rappter/pull/7';
@@ -44,6 +51,7 @@ const deps = (): Deps => ({
   },
 });
 let taken: object[], made: object[];
+let issues: { number: number; by: string; body: string; title?: string; open?: boolean }[] = [], offline = false;
 let log = '', slow = false, words = '', title = '';
 /** GitHub's copy loses a file main had from the start: whoever asks for all of main gets an error. */
 const forget = (file: string) => {
@@ -68,7 +76,7 @@ beforeEach(() => {
   writeFileSync(join(seed, '.gitignore'), 'secret-out/\n');
   git(seed, 'add', '.'); git(seed, 'commit', '-qm', 'start');
   git(root, 'clone', '-q', '--bare', seed, bare);
-  calls = []; taken = []; made = []; slow = false; checked = undefined;
+  calls = []; issues = []; offline = false; taken = []; made = []; slow = false; checked = undefined;
   configure({});
   writer(fixes + says());
   reader(approves);
@@ -338,6 +346,119 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     writeFileSync(other, text);
     git(installed, 'add', '.'); git(installed, 'commit', '-qm', 'another');
     expect((await upNext(home, buildSettings(home), buildState(home), installed))?.file).toBe('growth/other.md');
+  });
+
+  describe('telling what became of a step', () => {
+    const text = (name: string) => `# ${name}\n\n## Why\nw\n\n## Done when\nd\n\n## Leave alone\nl\n`;
+    const declines = (extra = '') => writer(`console.log(JSON.stringify({fixed:false,reason:'It is there already, see @someone and #12.'${extra}}))`);
+    const idle = `console.log(JSON.stringify({fixed:true,title:'t',cause:'c',change:'d'}))`;
+    const tried = () => Object.values(buildState(home).attempts).map(a => a.outcome);
+    beforeEach(() => {
+      const installed = join(root, 'installed');
+      git(root, 'clone', '-q', bare, installed);
+      mkdirSync(join(installed, 'growth'));
+      for (const name of ['A', 'B']) writeFileSync(join(installed, `growth/${name.toLowerCase()}.md`), text(name));
+      git(installed, 'add', '.'); git(installed, 'commit', '-qm', 'steps'); git(installed, 'push', '-q', 'origin', 'main');
+      configure({ mode: 'pr', grow: true, perDay: 20 });
+      declines();
+    });
+
+    it('says that the writer finds no change right, with the reason made safe', async () => {
+      expect(await build(home, deps())).toMatchObject({ status: 'not-code' });
+      expect(issues).toHaveLength(1);
+      expect(issues[0].title).toBe('Step of growth not built: growth/a.md');
+      expect(issues[0].body).toContain('the writer says that no change is right');
+      expect(issues[0].body).toContain('> It is there already, see @\u200bsomeone and #\u200b12.');
+      expect(git(bare, 'for-each-ref', 'refs/heads/build')).toBe(''); // And the step is let go.
+    });
+
+    it('says that no good change came out after all rounds', async () => {
+      writer(idle);
+      expect(await build(home, deps())).toMatchObject({ status: 'gave-up' });
+      expect(issues[0].body).toContain('no good change came out after all rounds');
+      expect(issues[0].body).toContain('> You said it is fixed, but no file changed.');
+    });
+
+    it('says what a check held against it, unless the check was cut off or the machine gave out', async () => {
+      writer(`fs.rmSync('growth/a.md',{force:true});fs.rmSync('growth/b.md',{force:true});${fixes}${says()}`);
+      const failing = (failed: string, cut?: boolean) => ({ ...deps(), checks: async () => ({ ran: [], failed, cut }) });
+      await build(home, failing('npm test failed:\n', true));
+      await build(home, failing('npm run build failed:\nENOSPC: no space left on device'));
+      expect([tried(), issues]).toEqual([['gave-up', 'gave-up'], []]);
+      rmSync(join(home, 'build/state.json'));
+      await build(home, failing('npm test failed:\nit greets: expected 1'));
+      expect(issues.map(i => i.body)).toEqual([expect.stringContaining('> it greets: expected 1')]);
+    });
+
+    it.each([
+      ['the assistant failed', () => writer('process.exitCode=1')],
+      ['its account has nothing left', () => writer(`console.log('You have exceeded your monthly quota.');process.exitCode=1`)],
+      ['only this machine stands in the way', () => declines(',machine:true')],
+      ['the disk was full once the writer was done', () => writer(`${fixes}fs.rmSync('growth/a.md');${says()}`), { checks: async () => { throw new Error('ENOSPC'); } }],
+      ['npm had no network', () => {}, { remote: () => join(root, 'gone.git') }],
+      ['it was switched off meanwhile', () => writer(`const at=${JSON.stringify(join(home, 'config.json'))};fs.writeFileSync(at,fs.readFileSync(at,'utf8').replace('"mode":"pr"','"mode":"off"'));console.log('{"fixed":false,"reason":"no"}')`)],
+    ] as [string, () => void, Partial<Deps>?][])('opens no issue when %s', async (_why, set, other) => {
+      set();
+      expect((await build(home, { ...deps(), ...other })).status).toMatch(/gave-up|not-code/);
+      expect(issues).toEqual([]);
+    });
+
+    it('opens none for a fault, or for a build that stays on this machine', async () => {
+      await build(home, deps(), { asked: true, local: true });
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'not-code' });
+      expect(issues).toEqual([]);
+    });
+
+    it('keeps a reason with something private on the machine', async () => {
+      writer(`console.log('{"fixed":false,"reason":"Kitchen-Box has it already"}')`);
+      await build(home, deps());
+      expect(issues[0].body).toContain('so it stays on the machine that tried it');
+      expect(issues[0].body).not.toContain('Kitchen');
+      expect(Object.values(buildState(home).attempts)[0].why).toContain('Kitchen-Box');
+    });
+
+    it('never opens a second one, whoever tried, and another machine leaves the step and takes the next', async () => {
+      await build(home, deps());
+      const mine = join(home, 'build/state.json');
+      rmSync(mine); // Another machine: it has not tried anything.
+      expect(await build(home, deps())).toEqual({ status: 'nothing', message: '#30 says what became of growth/a.md; nothing to build until it is closed.' });
+      expect(tried()).toEqual(['stopped']);
+      expect((await upNext(home, buildSettings(home), buildState(home), join(root, 'installed')))?.file).toBe('growth/b.md');
+      // Both had begun before either told.
+      rmSync(mine);
+      let looks = 0;
+      const late = { ...deps(), gh: async (...args: string[]) => args[0] === 'issue' && args[1] === 'list' && !looks++ ? '[]' : deps().gh(...args) };
+      expect(await build(home, late)).toMatchObject({ status: 'not-code' });
+      expect([issues.length, looks]).toEqual([1, 2]);
+      // Closed: others may try again.
+      issues[0].open = false;
+      rmSync(mine);
+      expect(await build(home, deps())).toMatchObject({ status: 'not-code' });
+      expect(issues).toHaveLength(2);
+    });
+
+    it('keeps what this machine found out when it is asked for the step again', async () => {
+      await build(home, deps());
+      const [id] = Object.keys(buildState(home).attempts);
+      expect(await build(home, deps(), { id, asked: true })).toMatchObject({ status: 'nothing' });
+      expect(buildState(home).attempts[id]).toMatchObject({ outcome: 'not-code', why: expect.stringContaining('It is there already') });
+    });
+
+    it('is held back by nobody else\'s issue, nor by one that only names the file', async () => {
+      await build(home, deps());
+      const body = issues[0].body;
+      rmSync(join(home, 'build/state.json'));
+      issues = [{ number: 5, by: 'stranger', body }, { number: 6, by: 'me', body: 'See growth/a.md' }];
+      expect(await build(home, deps())).toMatchObject({ status: 'not-code' });
+      expect(issues).toHaveLength(3); // And it is no reason not to tell.
+    });
+
+    it('ends as before when GitHub cannot be reached for it', async () => {
+      offline = true;
+      expect(await build(home, deps())).toMatchObject({ status: 'not-code' });
+      expect(Object.values(buildState(home).attempts)).toMatchObject([{ outcome: 'not-code', tries: 1, why: expect.stringContaining('It is there already') }]);
+    });
   });
 
   it('opens a draft that says so when the reader still objects', async () => {
@@ -1551,6 +1672,7 @@ describe.skipIf(process.platform === 'win32')('running the tests on a busy machi
     const dir = machine("echo 'AssertionError: broken by this change'; exit 1");
     const result = await checks(dir, ['typescript/src/x.ts'], 60_000);
     expect(result.failed).toContain('broken by this change');
+    expect(result.cut).toBeUndefined(); // It ended by itself, so it says something about the change.
     expect(called().filter(line => line.startsWith('npx'))).toHaveLength(2);
   });
 
@@ -1595,6 +1717,7 @@ describe.skipIf(process.platform === 'win32')('running the tests on a busy machi
     const result = await checks(dir, ['typescript/src/x.ts'], 60_000, onlyWaits);
     expect(result.failed).toContain('it fails on main too: src/a.test.ts > waits\n');
     expect(result.failed).toContain(which ? 'had to be ended' : 'src/b/c.test.ts > x'); // The writer sees the run that was ended.
+    expect(result.cut).toBe(true);
     expect(result.ran).toEqual(['npm run lint', 'npm run build']);
   });
 

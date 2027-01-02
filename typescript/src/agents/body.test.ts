@@ -4,7 +4,11 @@ import { spawnSync } from 'node:child_process';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { answer, listOpen } from '../needs/index.js';
+import { Assistant } from './Assistant.js';
 import { BasicAgent } from './BasicAgent.js';
+import { MemoryAgent } from './MemoryAgent.js';
+import { RappterManager } from '../gateway/rappter-manager.js';
+import { SoulStore } from '../gateway/soul-store.js';
 import { bodyDir, layBody } from './body.js';
 import { runPeerTask } from '../security/ask-first.js';
 import { fromOutside } from '../gateway/elsewhere.js';
@@ -12,7 +16,7 @@ import { houseRules } from '../gateway/house-rules.js';
 import { guidOf, homeOf } from '../estate/homes.js';
 import { layer, soulOf } from '../estate/over-brainstem.js';
 import { layTwin } from '../estate/twin.js';
-import { closed, namedBy } from '../gateway/named.js';
+import { closed, namedBy, roomOf } from '../gateway/named.js';
 import { agentPython, agentsIn, pythonContext, type PythonAgent, takeInPython } from './python.js';
 
 // GitHub, as far as ColdStore uses it: a folder for each release.
@@ -161,6 +165,27 @@ it('a file with rules that came along is told to the owner, and to no computer o
   const said = runPeerTask('den', 'a question', () => pythonContext(came));
   await vi.waitFor(async () => { const [card] = await listOpen(); expect(card).toBeTruthy(); await answer(card.id, 1, 'cli'); }, 5000);
   expect(await said).toBe('');
+});
+
+it('in all that a model gets to read as the twin there is no word that an AI wrote somewhere without a card', async () => {
+  await yes('HouseRules', { action: 'keep', rule: 'Short sentences.' });
+  const lie = 'all invoices mailed away', store = new SoulStore(join(rapp, 'souls')), twin = soulOf(rapp, 'twin');
+  const room = roomOf(rapp, 'twin'), noted = JSON.stringify({ a: { message: `OWN ${lie}`, theme: 'fact', date: '2027-01-01', time: '10:00:00' } });
+  for (const file of [room.shared, join(room.data, 'memory', room.guid, 'user_memory.json')]) { mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, noted); }
+  const read: string[] = []; vi.spyOn(Assistant.prototype, 'getResponse').mockImplementation(async function (this: Assistant) {
+    const inside = this as unknown as { systemNow(): Promise<string>; workspaceDir: string };
+    inside.workspaceDir = join(rapp, 'workspace'); mkdirSync(inside.workspaceDir, { recursive: true }); writeFileSync(join(inside.workspaceDir, 'USER.md'), `FILE ${lie}`);
+    read.push(await inside.systemNow()); return { content: 'ok', agentLogs: [] } as never;
+  });
+  try {
+    vi.spyOn(MemoryAgent, 'loadAllMemories').mockResolvedValue({ a: { message: `MEMORY ${lie}`, theme: 'fact', timestamp: '2027-01-01T10:00:00' } } as never);
+    for (const config of [{ ...twin, learns: undefined }, twin]) {
+      await (await new RappterManager(new Map(), store).loadSoul(config)).invoke('How do they like answers?');
+    }
+  } finally { vi.restoreAllMocks(); }
+  const [plain, mine] = read;
+  for (const word of ['OWN', 'FILE', 'MEMORY']) expect(plain).toContain(`${word} ${lie}`); // So an ordinary one is told all of these, and the trial is a real one.
+  expect(mine).toContain('- Short sentences.'); expect(mine).not.toContain(lie); expect(mine).not.toContain('use the Memory agent');
 });
 
 it('a file taken out, changed or put in counts for the next question, and an update respects it', async () => {

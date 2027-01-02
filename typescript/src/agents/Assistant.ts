@@ -66,6 +66,8 @@ export interface AssistantConfig {
   maxRequestBytes?: number;
   /** False: only the agents that were given, without those in the home's agents folder */
   homeAgents?: boolean;
+  /** It is told no memory and no file of the workspace: an AI can write there without asking, and this one learns by the rules of its person only */
+  rulesOnly?: boolean;
   /** False: it writes no second, short answer to be heard (default: it does) */
   voice?: boolean;
   /** Who it is, how it answers and what it never does, in words */
@@ -171,6 +173,7 @@ export class Assistant {
       maxToolRounds: config?.maxToolRounds ?? 10,
       maxRequestBytes: config?.maxRequestBytes,
       homeAgents: config?.homeAgents,
+      rulesOnly: config?.rulesOnly,
       voice: config?.voice, character: config?.character, senses: config?.senses, place: config?.place, waits: config?.waits,
     };
     this.workspaceDir = config?.workspaceDir ?? WORKSPACE_DIR;
@@ -307,7 +310,7 @@ const now = learn.getLoadedAgents();
       this.cachedIdentity = parseIdentityMarkdown(identityFile.content);
     }
     // USER.md is about the owner, and BOOTSTRAP.md asks who that is.
-    const workspaceContext = buildWorkspaceContext(somebodyElse() ? workspaceFiles.filter(f => !/^(?:USER|BOOTSTRAP)\.md$/.test(f.name)) : workspaceFiles, onboardingDone);
+    const workspaceContext = this.config.rulesOnly ? undefined : buildWorkspaceContext(somebodyElse() ? workspaceFiles.filter(f => !/^(?:USER|BOOTSTRAP)\.md$/.test(f.name)) : workspaceFiles, onboardingDone);
 
     // Load persistent memories into context if none provided
     if (!memoryContext) {
@@ -452,7 +455,7 @@ const now = learn.getLoadedAgents();
       this.cachedIdentity = parseIdentityMarkdown(identityFile.content);
     }
     // USER.md is about the owner, and BOOTSTRAP.md asks who that is.
-    const workspaceContext = buildWorkspaceContext(somebodyElse() ? workspaceFiles.filter(f => !/^(?:USER|BOOTSTRAP)\.md$/.test(f.name)) : workspaceFiles, onboardingDone);
+    const workspaceContext = this.config.rulesOnly ? undefined : buildWorkspaceContext(somebodyElse() ? workspaceFiles.filter(f => !/^(?:USER|BOOTSTRAP)\.md$/.test(f.name)) : workspaceFiles, onboardingDone);
 
     const memoryContext = await this.loadMemoryContext();
     return this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles(), await this.config.place?.());
@@ -772,6 +775,7 @@ const now = learn.getLoadedAgents();
 
   /** Load persistent memories from disk and format as context string */
   private async loadMemoryContext(): Promise<string | undefined> {
+    if (this.config.rulesOnly) return undefined;
     try {
       const allMemories = await MemoryAgent.loadAllMemories();
       const entries = Object.values(allMemories);
@@ -938,7 +942,7 @@ ${this.config.character ? `\n<character>\n${this.config.character}\n</character>
 ${agentList}
 </available_agents>
 
-<memory_instructions>
+${this.config.rulesOnly ? '' : `<memory_instructions>
 - When the user shares personal facts, preferences, or important information, use the Memory agent to store them: everything they said, and say who each fact is about. "My name is ..." is stored as "The user's name is ..."; a fact about someone else stays about them.
 - When memories are available in <memory_context>, reference them naturally in your responses.
 - NEVER say "I can't remember" or "I don't have memory of" when relevant memories exist in your context.
@@ -946,7 +950,7 @@ ${agentList}
 - If you have a stored name in IDENTITY.md, use it as your identity.
 </memory_instructions>
 
-<agent_usage>
+`}<agent_usage>
 - When a user's request maps to an agent's capabilities, call it via the tool interface.
 - If no agent is needed, respond directly.
 - NEVER pretend you've called an agent when you haven't.

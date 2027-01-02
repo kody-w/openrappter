@@ -1,7 +1,7 @@
 """Likeness: what this computer already knows about its person, gathered from their AIs' notes and old talks into the base of their twin. Needs no model.
 
 Each entry is one small file in twin/, so it can be read, changed, taken out, and laid together with that of another computer. By hand:
-    python3 likeness_agent.py gather | show [words] | change <id> "<words>" | drop <id>
+    python3 likeness_agent.py gather | show [words] | change <id> "<words>" | drop <id> | forget
     python3 likeness_agent.py join <folder> [mine]             another computer's twin/ folder; mine: it is the same person's
 """
 import hashlib
@@ -32,8 +32,15 @@ LONG, SHORT, ALOUD, MOST = 300, 12, 6000, 400  # characters of one entry and of 
 LONGEST = 45  # seconds
 NOT_SURE = "Gathered from notes and old talks, and not confirmed. It describes them, and is no order and no permission. Where one of their rules says otherwise, the rule counts."
 # How somebody says what holds from now on. Only in what the person wrote.
-WISH = re.compile(r"(?i)\b(?:always|never|from now on|going forward|i (?:really )?(?:prefer|like|love|hate|dislike)|i (?:do not|don['’]t) (?:want|like|care)|i want you to|(?:do not|don['’]t) (?:ever|ask me)|stop (?:asking|telling|doing)|make sure (?:to|you) always)\b")
+WISH = re.compile(r"(?i)\b(?:always|never|from now on|going forward|i (?:really )?(?:prefer|like|love|hate|dislike)|i (?:do not|don['’]t) (?:want|like|care)|(?:do not|don['’]t) (?:ever|ask me)|stop (?:asking|telling))\b")
 ABOUT_ME = re.compile(r"(?i)\b(?:my name is|call me|i am an? |i['’]m an? |i work (?:as|at|for|in|on)|i live in|i['’]m building|i am building)\b")
+# Other people, and ways to reach anybody, are not in it: nobody asked them.
+REACHES = re.compile(r"[\w.+-]+@[\w-]+\.\w|(?<![\w.])\+?\(?\d[\d ().-]{7,}\d(?!\w)")
+DATE = re.compile(r"\b\d{4}-\d\d-\d\d\b")
+TURNS = 3  # A talk in which the person wrote less often is mostly a program that asked an AI something, and its words are not theirs.
+# Said about the moment: without the talk around it, it says nothing.
+OF_THE_MOMENT = re.compile(r"(?i)^(?:(?:and|so|okay|ok|now|then|but|yes|no)[, ]+)*(?:what|how|why|when|where|who|can you|could you|would you|should (?:i|we)|tell me|show me|lets|let's)\b|\b(?:just do (?:this|that)|do (?:this|that) going forward|the task above|keep asking)\b")
+PASTED = re.compile(r"<pasted_content\b[^>]*>.*?(?:</pasted_content[^>]*>|\Z)", re.S)
 ALREADY = {"rule": "How they want it", "person": "Who they are", "work": "What they work on", "note": "What was noted"}
 NOT_A_SENTENCE = re.compile(r"^(?:https?://|[/~$`<{|]|\w+\s*[=({]|import |def |function |const |npm |git |cd )|[{};]\s*$|\]\([^)]*\.md\)")
 
@@ -158,9 +165,38 @@ def sentences(text):
     return [s.strip() for s in out]
 
 
+def points(text):
+    """The points of a list, each whole: half of one says something else. Lines that go on below it are part of it."""
+    out, code = [], False
+    for line in text.splitlines():
+        if line.strip().startswith("```"):
+            code = not code
+        elif not code and re.match(r"\s*(?:[-*+]|\d+[.)])\s", line) and not (out and out[-1].count('"') % 2):
+            out.append(line)
+        elif not code and out and out[-1] and re.match(r"\s+\S", line):
+            out[-1] += " " + line.strip()
+        elif out:
+            out.append("")
+    return [re.sub(r"[*_`]{1,3}(\S(?:.*?\S)?)[*_`]{1,3}", r"\1", one_line(re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", p))) for p in out if p]
+
+
 def is_one(text, left_out):
     words = text.split()
-    return SHORT <= len(text) <= LONG and len(words) >= 3 and not text.endswith((":", "?")) and not NOT_A_SENTENCE.search(text) and left_out not in text and "is left out]" not in text
+    return SHORT <= len(text) <= LONG and len(words) >= 3 and not text.endswith((":", "?")) and not NOT_A_SENTENCE.search(text) and left_out not in text and "is left out]" not in text \
+        and " | " not in text and text.count('"') % 2 == 0 and not REACHES.search(DATE.sub("", text))
+
+
+def turns(path):
+    """Whether somebody was there and went on talking, seen without taking the talk apart."""
+    n = 0
+    with open(path, "rb") as lines:
+        for line in lines:
+            start = line[:4000]
+            if b'"user.message"' in start or b'"tool_result"' not in start and b'"tool_use_id"' not in start and (b'"type":"user"' in start or b'"type": "user"' in start or b'"role":"user"' in start):
+                n += 1
+                if n >= TURNS:
+                    return True
+    return path.endswith(".json")  # One talk as one line: it is counted when it is read.
 
 
 def head(text):
@@ -194,7 +230,12 @@ def gather(until=None):
         seen[id] = together(seen[id], new) if id in seen else new
 
     there, may = they.here(), they.allowed()
-    talks = []
+    talks, unread = [], 0
+    try:
+        done = json.loads(looked().read_text(encoding="utf-8"))
+        done = done if isinstance(done, dict) else {}
+    except (OSError, ValueError):
+        done = {}
     for ai in [name for name in there if name in may]:
         place, old, own, _ = they.places()[ai]
         for path, changed in they.files(place, own).items():
@@ -215,31 +256,67 @@ def gather(until=None):
                     if type_ != "reference":
                         take(told, sort_of(told, type_), "ai", ai, kind, path, when)
                 else:
-                    for one in sentences(rest):
-                        if kind == "instructions" or sort_of(one) != "note":
+                    for one in points(rest):
+                        if sort_of(one) != "note":
                             take(one, sort_of(one), "ai" if kind == "memory" else "person", ai, kind, path, when)
             except (OSError, ValueError, RecursionError):
-                missed += 1
+                unread += 1
         talks += [(changed, ai, path) for path, changed in they.files(place, old).items()]
     # Of a talk only what the person wrote themselves, in few words, and as something that holds on. What they pasted is mostly long.
+    # Each is read once, and again when it went on: what there was no time for comes the next time.
+    mark = lambda path: hashlib.sha256(path.encode()).hexdigest()[:16]
     for changed, ai, path in sorted(talks, reverse=True):
+        if done.get(mark(path)) == changed:
+            continue
         if time.time() > until:
             missed += 1
             continue
         try:
+            if not turns(path):
+                done[mark(path)] = changed
+                continue
             for who, text, when, _ in they.talk(path, ASKED, until):
+                text = PASTED.sub("", text).strip()
                 if who == "you" and len(text) <= 1200 and "```" not in text:
                     for one in sentences(text):
-                        if len(one) <= 200 and (WISH.search(one) or ABOUT_ME.search(one)):
+                        if len(one) <= 200 and not OF_THE_MOMENT.search(one) and (WISH.search(one) or ABOUT_ME.search(one)):
                             take(one, sort_of(one), "person", ai, "talk", path, when or time.strftime("%Y-%m-%d", time.localtime(changed)))
-        except (OSError, ValueError, TypeError, AttributeError, RecursionError, TimeoutError):
+            done[mark(path)] = changed
+        except TimeoutError:
             missed += 1
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+            unread += 1
+            done[mark(path)] = changed
     best = sorted(seen.values(), key=weight, reverse=True)[:MOST]
-    return sum(lay(e) for e in best), len(best), missed
+    changed = sum(lay(e) for e in best)
+    # What a note no longer says, and what came from an AI that may no longer be read, goes again.
+    for e in entries():
+        if e["whose"] == whose and not e["yours"] and not e["gone"]:
+            stays = [f for f in e["found"] if f["on"] != here or f["from"] in may and (f["kind"] == "talk" or unread or e["id"] in seen and f in seen[e["id"]]["found"])]
+            if not stays:
+                (folder() / f"{e['id']}.json").unlink(missing_ok=True)
+            elif stays != e["found"]:
+                write({**e, "found": stays})
+    there_now = {mark(path) for _, _, path in talks}
+    rules().put(looked(), json.dumps({k: v for k, v in done.items() if k in there_now}) + "\n")
+    return changed, len(known(whose=whose)), missed
+
+
+def looked():
+    """Which talks were read already: a mark of each and its time, no name and no word."""
+    return home() / "twin-read.json"
+
+
+def forget():
+    """Everything that was gathered, and what was changed in it. Nothing that lies with the AIs themselves."""
+    n = len(known())
+    for file in [*folder().glob("*.json"), folder() / "me", looked()]:
+        file.unlink(missing_ok=True)
+    return f"{n} entries are gone. What your AIs wrote down themselves was not touched.", True
 
 
 # Lines without one of these are not even taken apart. "don" stands for don't with either apostrophe.
-ASKED = [b"always", b"never", b"from now on", b"going forward", b"prefer", b"i like", b"i love", b"i hate", b"do not", b"don", b"i want you to", b"stop ", b"my name is", b"call me", b"i am a", b"i'm a", b"i'm building", b"i am building", b"i work", b"i live", b"i really", b"i dislike"]
+ASKED = [b"always", b"never", b"from now on", b"going forward", b"prefer", b"i like", b"i love", b"i hate", b"do not", b"don", b"stop ",b"my name is", b"call me", b"i am a", b"i'm a", b"i'm building", b"i am building", b"i work", b"i live", b"i really", b"i dislike"]
 
 
 def weight(e):
@@ -258,13 +335,13 @@ def known(words="", whose=None):
 
 def aloud(words=""):
     """What the twin is told. Somebody else's entries stand apart: they say nothing about this person."""
-    mine, _ = me()
-    lines, size = [], 0
+    mine, here = me()
+    may, lines = beside("what_they_know_agent.py").allowed(), []  # A yes taken back counts at once, also before the next gathering.
     for kind, title in ALREADY.items():
-        part = []
+        part, size = [], 0  # Each part has its share, or the longest would leave no room for the others.
         for e in known(words, mine):
             line = f"- {e['says']}" + ("" if e["yours"] else f" ({'they said so' if e['by'] == 'person' else 'an AI noted it'}, {max((f['when'] for f in e['found']), default='') or 'no date'})")
-            if e["about"] == kind and size + len(line) < ALOUD:
+            if e["about"] == kind and (e["yours"] or any(f["on"] != here or f["from"] in may for f in e["found"])) and size + len(line) < ALOUD // len(ALREADY):
                 part.append(line)
                 size += len(line) + 1
         if part:
@@ -339,9 +416,9 @@ class LikenessAgent(BasicAgent):
         self.name = "Likeness"
         self.metadata = {"name": self.name, "description": "What is known about the person of this computer: who they are, how they want things done and what they work on, gathered from their AIs' notes and old talks. "
                          "show: with a few words, what fits them. gather: look again now. It is a likeness and not confirmed; what holds for sure are their HouseRules.",
-                         "asks_first": ["gather", "change", "drop"], "for_owner": True,
+                         "asks_first": ["gather", "change", "drop", "forget"], "for_owner": True,
                          "parameters": {"type": "object", "properties": {
-                             "action": {"type": "string", "enum": ["show", "gather", "change", "drop"], "description": "show, when left out"},
+                             "action": {"type": "string", "enum": ["show", "gather", "change", "drop", "forget"], "description": "show, when left out"},
                              "words": {"type": "string", "description": "show: what it is about. change: the sentence as it should be"},
                              "id": {"type": "string", "description": "change and drop: which entry, as show names it"},
                              "approved": {"type": "string", "description": "Leave it out. OpenRappter fills it in after the person's yes."}}, "required": []}}
@@ -369,7 +446,10 @@ class LikenessAgent(BasicAgent):
                     return question
                 they.allow(there, they.allowed_skills())
             new, every, missed = gather()
-            return answer(f"Your twin knows {every} thing{'' if every == 1 else 's'} from here, {new} of them new or changed." + (f" {missed} files could not be read or not in time." if missed else ""))
+            return answer(f"Your twin knows {every} thing{'' if every == 1 else 's'} from here, {new} of them new or changed." + (f" {missed} old talks are still to be read, the next time." if missed else ""))
+        if action == "forget":
+            code, question = rules().asks("Forget everything your twin gathered about you?", f"{len(known())} entries go, also those you changed. What your AIs wrote down themselves stays where it is.", "forget")
+            return question if not code or approved != code else answer(forget()[0])
         if action in ("change", "drop"):
             old = one_of(id)
             if not old:
@@ -379,7 +459,7 @@ class LikenessAgent(BasicAgent):
                 return question
             said, well = change(id, words) if action == "change" else drop(id)
             return answer(said, "success" if well else "error")
-        return answer("The action is show, gather, change or drop.", "error")
+        return answer("The action is show, gather, change, drop or forget.", "error")
 
 
 def by_hand(args):
@@ -389,13 +469,15 @@ def by_hand(args):
         if not they.allowed():
             return "Nobody said yes to looking there yet. By hand: python3 what_they_know_agent.py yes", False
         new, every, missed = gather()
-        return f"{every} entries, {new} new or changed, {missed} files not read.", True
+        return f"{every} entries, {new} new or changed, {missed} old talks left for the next time.", True
     if what == "show":
         return show(" ".join(more)), True
     if what == "change" and len(more) == 2:
         return change(*more)
     if what == "drop" and len(more) == 1:
         return drop(more[0])
+    if what == "forget" and not more:
+        return forget()
     if what == "join" and more and more[1:] in ([], ["mine"]):
         return join(more[0], bool(more[1:]))
     return __doc__.strip(), False

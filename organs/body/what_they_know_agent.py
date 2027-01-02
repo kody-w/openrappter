@@ -130,7 +130,7 @@ def words_of(content):
 
 
 PUT_IN = ("system-reminder", "environment_context", "user_instructions", "INSTRUCTIONS")
-PROGRAM = re.compile(r"<(?:command-|local-command|bash-|task-|teammate-|permissions|turn_aborted|" + "|".join(PUT_IN) + r")|\[SYSTEM NOTIFICATION|\[Request interrupted|# AGENTS\.md instructions|Base directory for this skill")
+PROGRAM = re.compile(r"<(?:command-|local-command|bash-|task-|teammate-|cross-session-message|agent-message|permissions|turn_aborted|" + "|".join(PUT_IN) + r")|\[SYSTEM NOTIFICATION|\[Request interrupted|\[Scheduled prompt|# AGENTS\.md instructions|Base directory for this skill")
 
 
 def without_put_in(text):
@@ -145,6 +145,12 @@ def without_put_in(text):
     return text.strip()
 
 
+def by_a_program(entry, inner):
+    """Claude Code and Copilot note who a message came from: another session, a schedule and a program write there as the person too."""
+    origin = entry.get("origin") if isinstance(entry.get("origin"), dict) else {}
+    return origin.get("kind") not in (None, "human") or entry.get("promptSource") in ("system", "sdk") or entry.get("type") == "user.message" and inner.get("source") not in (None, "", "user")
+
+
 def said(entry):
     """(who, words) of one line of a talk, or nothing: what tools gave back and what programs told each other is no talk."""
     if not isinstance(entry, dict) or any(entry.get(k) for k in ("isMeta", "isSidechain", "isCompactSummary")):
@@ -156,13 +162,13 @@ def said(entry):
         inner = {"content": inner}
     late = entry.get("attachment")
     if isinstance(late, dict) and late.get("type") == "queued_command":  # Claude Code: written while it was still at work
-        inner = {"role": "user", "content": late.get("prompt")}
+        inner, entry = {"role": "user", "content": late.get("prompt")}, {**entry, "origin": late.get("origin") or entry.get("origin")}
     role = inner.get("role") or entry.get("role")
     who = {"user.message": "you", "assistant.message": "it", "gemini": "it", "user": "you", "assistant": "it"}.get(str(kind)) or {"user": "you", "assistant": "it"}.get(str(role))
     text = words_of(inner.get("content") if inner.get("content") is not None else entry.get("content"))[:MOST].strip()
     if who == "you":
         text = without_put_in(text)
-        if PROGRAM.match(text):
+        if by_a_program(entry, inner) or PROGRAM.match(text):
             return None
     return (who, text) if who and text else None
 

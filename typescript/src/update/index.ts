@@ -695,7 +695,8 @@ export function realDeps(home: string, say: (line: string) => void = console.log
   return {
     say,
     async build(stageTs, install) {
-      if (install) await npm(stageTs, 'ci', '--no-fund', '--no-audit').catch(error => {
+      // The compiler is a development tool. A gateway that was started with NODE_ENV=production hands that on, and npm would leave it out.
+      if (install) await npm(stageTs, 'ci', '--include=dev', '--no-fund', '--no-audit').catch(error => {
         // npm ci also runs our own prepare script, which compiles. npm writes this file once every dependency is in
         // place and before that script: with it there, it is the build that failed and not the install.
         if (existsSync(join(stageTs, 'node_modules', '.package-lock.json'))) throw error;

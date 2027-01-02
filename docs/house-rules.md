@@ -23,7 +23,7 @@ them, so you can read, copy or take them out like any file. One that is replaced
 
 ## Your twin
 
-With your first rule your twin is there: a rappter like any other, in `~/.openrappter/rappters/twin/`, with a guid of its own. Any AI can ask it
+With your first rule in OpenRappter your twin is there: a rappter like any other, in `~/.openrappter/rappters/twin/`, with a guid of its own. Any AI can ask it
 through the chat how you want something done, as it asks any other AI.
 
 ```sh
@@ -32,11 +32,16 @@ raptr load twin     # put it over your Brainstem; raptr unload twin takes it out
 ```
 
 Who names its guid, as `user_guid` or as the first message of a conversation, gets your twin: at OpenRappter's own `/chat` without loading
-anything, and at the Brainstem once it is loaded there. It grows with each rule you keep, and remembers what it is told in a memory of its own.
+anything, and at the Brainstem once it is loaded there. It grows with each rule you keep, without being loaded anew.
 
 - **It is not you.** It is told to say how you want things done, and to agree to nothing in your name. What needs your yes still needs yours.
+- **It learns from you only.** Another AI can tell it what it likes: it keeps nothing of that. What you want becomes a rule, after your yes.
 - **It is told not to guess.** Where you said nothing, it should say so and send the question to you.
 - To answer in its own words it needs a model. Without one the rules are still told as below.
+- Somebody else who writes to your OpenRappter in a chat app, or another computer of your pack, is not told your rules by it. Who may ask at
+  `/chat`, or at your Brainstem, is: there it answers your AIs.
+- A rappter of your own that is called `twin` stays as it is, and then this one is not made.
+- OpenRappter's home is `~/.openrappter`. When yours is elsewhere, the Brainstem needs the same `OPENRAPPTER_HOME` to hear the rules.
 - It lives on this computer and is published nowhere. Take its folder and `souls/twin.json` away, and it stays away.
 
 ## Over any Brainstem

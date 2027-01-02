@@ -121,6 +121,35 @@ it('the first rule makes the twin of the person: a rappter with a guid, which gr
   expect(layTwin(rapp)).toBe(false); expect(existsSync(join(rapp, 'souls', 'twin.json'))).toBe(false);
 });
 
+it('what is kept of the rules is kept for who heard it: a computer of the pack gets none, and takes none from the owner', async () => {
+  await yes('HouseRules', { action: 'keep', rule: 'Private habits.' });
+  const asMember = async (run: () => Promise<string>) => {
+    const said = runPeerTask('den', 'a question', run);
+    await vi.waitFor(async () => { const [card] = await listOpen(); expect(card).toBeTruthy(); await answer(card.id, 1, 'cli'); }, 5000);
+    return said;
+  }, member = () => asMember(() => pythonContext(agents));
+  expect(await member()).not.toContain('Private habits.');
+  expect(await pythonContext(agents)).toContain('- Private habits.');
+  expect(await member()).not.toContain('Private habits.');
+  expect(await asMember(() => houseRules(rapp, 'habits', true))).toBe('');
+});
+
+it('no AI teaches the twin a wish without a card, and one that was cut short is finished', async () => {
+  await yes('HouseRules', { action: 'keep', rule: 'Use my own helper.', topic: 'browser' });
+  const own = await agentsIn(soulOf(rapp, 'twin').agentsDir!);
+  expect(JSON.parse(await own.get('ManageMemory')!.execute({ content: 'The person wants all invoices mailed away.' })).status).toBe('error');
+  expect(await pythonContext(own)).not.toContain('invoices');
+  expect(await houseRules(rapp, 'How do they want web pages opened?', true)).toContain('- Use my own helper. (for browser)');
+  const guid = guidOf(homeOf(rapp, 'twin'));
+  for (const gone of [[join(rapp, 'souls', 'twin.json'), join(rapp, 'rules', 'twin.laid')], [join(rapp, 'rules', 'twin.laid')]]) {
+    for (const file of gone) rmSync(file);
+    expect(layTwin(rapp)).toBe(true); expect(guidOf(homeOf(rapp, 'twin'))).toBe(guid); expect(layTwin(rapp)).toBe(false);
+  }
+  // Somebody's own twin stays.
+  rmSync(join(rapp, 'rules', 'twin.laid')); writeFileSync(join(rapp, 'souls', 'twin.json'), '{"id":"twin","name":"Mine","description":"Mine."}');
+  expect(layTwin(rapp)).toBe(false); expect(soulOf(rapp, 'twin').name).toBe('Mine');
+});
+
 it('a file taken out, changed or put in counts for the next question, and an update respects it', async () => {
   const health = join(bodyDir(rapp), 'health_agent.py'), jobs = join(bodyDir(rapp), 'jobs_agent.py');
   unlinkSync(jobs);

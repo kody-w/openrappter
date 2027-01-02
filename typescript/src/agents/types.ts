@@ -27,6 +27,8 @@ export interface AgentMetadata {
   takes_seconds?: number;
   /** Of an agent file: the folder in the home of OpenRappter that all it tells before an answer comes from, with a .json for each thing. */
   tells_from?: string;
+  /** Of an agent file: what it tells before an answer is for the owner of this computer, and for nobody else who asks here. */
+  for_owner?: boolean;
   /** Of an agent file: the agent that came with OpenRappter whose place it takes, for as long as the file is there. */
   replaces?: string;
   name: string;

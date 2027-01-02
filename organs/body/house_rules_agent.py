@@ -96,18 +96,19 @@ def about(wanted, all_of_them):
     return [r for r in all_of_them if any(set(re.findall(r"\w+", t)) <= words or wanted.lower().strip() in t for t in r["when"])]
 
 
-def aloud(wanted="", name_others=True):
+def aloud(wanted="", name_others=True, everything=False):
     """What an AI is told: the rules for always, those for this work, and which others there are. Nothing at all when there is none."""
     all_of_them, bad = rules()
     always = [r for r in all_of_them if not r["when"]]
-    now = about(wanted, all_of_them) if wanted.strip() else []
+    now = [r for r in all_of_them if r["when"]] if everything else about(wanted, all_of_them) if wanted.strip() else []
     said, left, size = [], 0, 0
     for r in reversed(now + always):  # When they do not all fit, the newest word counts.
-        size += len(r["rule"]) + 3
-        if size > ALOUD:
+        line = f"- {r['rule']}" + (f" (for {', '.join(r['when'])})" if everything and r["when"] else "")
+        size += len(line) + 1
+        if size > ALOUD * (3 if everything else 1):
             left += 1
         else:
-            said.insert(0, f"- {r['rule']}")
+            said.insert(0, line)
     others = sorted({t for r in all_of_them if r not in now for t in r["when"]})
     lines = []
     if said:
@@ -199,7 +200,7 @@ RULES = json.loads({data})
 class {title}Agent(BasicAgent):
     def __init__(self):
         self.name = "{title}"
-        self.metadata = {{"name": self.name, "description": "How this person wants things done: the rules that came along in this file.", "parameters": {{"type": "object", "properties": {{}}}}}}
+        self.metadata = {{"name": self.name, "description": "How this person wants things done: the rules that came along in this file.", "for_owner": True, "parameters": {{"type": "object", "properties": {{}}}}}}
         super().__init__(self.name, self.metadata)
 
     def system_context(self):
@@ -297,6 +298,8 @@ class HouseRulesAgent(BasicAgent):
             return answer(said, "success" if well else "error")
         if action == "for":  # OpenRappter asks so for a rappter, which has the question and not this tool.
             return answer(aloud(one_line(topic), name_others=False) or "There are no rules for this.")
+        if action == "all":  # And so for the twin of the person, whom others ask about anything.
+            return answer(aloud(everything=True) or "There are no rules for this.")
         if action != "hear":
             return answer("The action is hear, list, keep or drop.", "error")
         return answer(aloud(one_line(topic)) or "There are no rules yet.")

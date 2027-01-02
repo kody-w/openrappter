@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { BasicAgent } from '../agents/BasicAgent.js';
 import { ApprovalSession, approvalPolicy, askFirst, blocked, waitsForCard } from '../security/ask-first.js';
 import { failed } from '../lan/life.js';
+import type { LLMProvider } from '../providers/types.js';
 import { homeDir } from '../lan/peers.js';
 import { readable } from './plain.js';
 import { askedIn } from './reminders.js';
@@ -19,8 +20,9 @@ const SHOWN = 3000;
 export interface Asker { id: string; name: string; session: ApprovalSession; waits?: () => void }
 
 /** Set around a question that a chat gives to a rappter: that chat's sign-in, model and stop, also for those the rappter asks in turn.
- * `said`: what the person typed in this turn, empty where nobody did. `byItself`: they named nobody, and the chat's model chose the rappter. */
-export const asking = new AsyncLocalStorage<{ signal?: AbortSignal; thinksWith?: { githubToken?: string; model?: string; waits?: () => void }; said?: string; byItself?: boolean }>();
+ * `said`: what the person typed in this turn, empty where nobody did. `byItself`: they named nobody, and the chat's model chose the rappter.
+ * `looksWith`: the AI of the conversation that calls Image. It goes with the call, also past a card: an agent is shared by several conversations. */
+export const asking = new AsyncLocalStorage<{ signal?: AbortSignal; thinksWith?: { githubToken?: string; model?: string; waits?: () => void }; said?: string; byItself?: boolean; looksWith?: { provider: LLMProvider; model?: string } }>();
 
 /** Whether what the person typed begins by giving it to this one: "ask maker …", "@maker …", "Maker, …". A name later on is none:
  * rappters are called Mail and Business, and "do not let mail send it" is the opposite. */

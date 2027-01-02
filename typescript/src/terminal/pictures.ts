@@ -19,6 +19,9 @@ export function kindOf(bytes: Buffer): Picture['type'] | undefined {
   return undefined;
 }
 
+/** Kinds that a Mac can turn into one of those. It would do so with the first page of a PDF as well, which nobody called a picture. */
+const other = (bytes: Buffer) => /^(?:II\*\0|MM\0\*|BM)/.test(bytes.toString('latin1', 0, 4)) || /^ftyp(?:hei[cxms]|hev[cx]|mif1|msf1|avi[fs])/.test(bytes.toString('latin1', 4, 12));
+
 /** What a picture needs to be drawn. Everything else in it is a note, and nobody knows what those say. */
 const needed = { png: /^(?:IHDR|PLTE|IDAT|IEND|tRNS|gAMA|cHRM|sRGB|iCCP|cICP|sBIT|pHYs|bKGD|acTL|fcTL|fdAT)$/, webp: /^(?:VP8[ LX]|ALPH|ANIM|ANMF|ICCP)$/ };
 /** Only the picture: where and with what it was taken stays here. Undefined when it breaks off. */
@@ -128,6 +131,7 @@ export async function pictureAt(path: string, room = MOST, signal?: AbortSignal)
   if (!info.isFile()) return undefined;
   let bytes: Buffer | undefined = info.size <= 50_000_000 ? readFileSync(path) : undefined;
   const now = bytes && kindOf(bytes);
+  if (bytes && !now && !other(bytes)) return { why: 'it is no picture a model can read' };
   if (bytes && (!now || bytes.length > Math.min(room, 500_000) || longSide(bytes, now) > LONGEST)) {
     const small = await smaller(path, SIDE, signal);
     bytes = small && small.length > room ? await smaller(path, SIDE / 2, signal) : small ?? bytes;

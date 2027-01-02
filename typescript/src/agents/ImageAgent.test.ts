@@ -18,7 +18,7 @@ const png = (...more: Buffer[]) => { const size = Buffer.alloc(13); size.writeUI
   return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), part('IHDR', size), ...more, part('IDAT', deflateSync(Buffer.alloc(14))), part('IEND', Buffer.alloc(0))]); };
 let dir: string, asked: { messages: Message[]; model?: string }[];
 const ai = (content = 'Two red squares.') => ({ id: 'fake', name: 'Fake', isAvailable: async () => true, chat: async (messages: Message[], options?: { model?: string }) => { asked.push({ messages, model: options?.model }); return { content, tool_calls: null }; } }) as unknown as LLMProvider;
-const looks = (provider?: LLMProvider) => { const agent = new ImageAgent(); if (provider) agent.useProvider(provider, 'sees-well'); return async (kwargs: Record<string, unknown>) => JSON.parse(await agent.perform(kwargs)) as Record<string, string>; };
+const looks = (provider?: LLMProvider) => { const agent = new ImageAgent(); if (provider) agent.usually = () => ({ provider, model: 'sees-well' }); return async (kwargs: Record<string, unknown>) => JSON.parse(await agent.perform(kwargs)) as Record<string, string>; };
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'image-')); asked = []; web.bytes = undefined; web.ok = true; });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -47,6 +47,7 @@ it('opens nothing of this computer or its network for an address', async () => {
 
 it('sends no file that is no picture, whatever its name says, and says so', async () => {
   const path = join(dir, 'secret.png'); writeFileSync(path, 'my password');
+  const pdf = join(dir, 'letter.pdf'); writeFileSync(pdf, '%PDF-1.7 my letter'); expect((await looks(ai())({ action: 'analyze', path: pdf })).message).toContain('no picture');
   expect((await looks(ai())({ action: 'analyze', path })).message).toContain('no picture');
   expect((await looks(ai())({ action: 'analyze', path: dir })).message).toContain('no file');
   expect((await looks(ai())({ action: 'analyze', path: join(dir, 'gone.png') })).status).toBe('error');
@@ -59,14 +60,30 @@ it('says what is missing when there is no AI, or when it says nothing', async ()
   expect((await looks(ai(' '))({ action: 'analyze', path })).message).toContain('said nothing');
 });
 
-it('is handed the AI of the conversation it is called from', async () => {
-  const path = join(dir, 'a.png'), image = new ImageAgent(); writeFileSync(path, png());
-  const assistant = new Assistant(new Map([['Image', image]]), { homeAgents: false } as never);
-  let round = 0;
+const withAi = (image: InstanceType<typeof ImageAgent>, path: string, says: string, more: [string, unknown][] = []) => {
+  const assistant = new Assistant(new Map([['Image', image], ...more] as never), { homeAgents: false } as never); let round = 0;
   (assistant as unknown as { provider: LLMProvider }).provider = { ...ai(), chat: async (messages: Message[]) => {
-    if (messages.length === 1 && messages[0].images) return { content: 'A cat.', tool_calls: null };
+    if (messages.length === 1 && messages[0].images) return { content: says, tool_calls: null };
     if (!round++) return { content: null, tool_calls: [{ id: '1', type: 'function', function: { name: 'Image', arguments: JSON.stringify({ action: 'analyze', path }) } }] };
     return { content: `It says: ${messages.at(-1)!.content}`, tool_calls: null };
   } } as unknown as LLMProvider;
-  expect((await assistant.getResponse('What is on a.png?')).content).toContain('A cat.');
+  return assistant;
+};
+
+it('looks with the AI of the conversation it is called from, also when another one looks meanwhile', async () => {
+  const path = join(dir, 'a.png'), image = new ImageAgent(); writeFileSync(path, png());
+  const [one, other] = [withAi(image, path, 'A cat.'), withAi(image, path, 'A dog.')];
+  const [first, second] = await Promise.all([one.getResponse('What is on a.png?'), other.getResponse('What is on a.png?')]);
+  expect([first.content, second.content]).toEqual([expect.stringContaining('A cat.'), expect.stringContaining('A dog.')]);
+  expect(JSON.parse(await image.execute({ action: 'analyze', path }))).toMatchObject({ analysis: 'A cat.' }); // A job, with no conversation around it.
+});
+
+it('keeps that AI for a yes that comes later', async () => {
+  const path = join(dir, 'a.png'), image = new ImageAgent(); writeFileSync(path, png());
+  const given: (() => Promise<string>)[] = [], chats = await import('../gateway/chat-may.js');
+  const waits = vi.spyOn(chats, 'asChat').mockImplementation(async (_tool, _agent, _kwargs, act) => { given.push(act); return 'It waits for a card.'; });
+  await withAi(image, path, 'A cat.').getResponse('What is on a.png?');
+  waits.mockRestore();
+  await withAi(image, path, 'A dog.').getResponse('What is on a.png?');
+  expect(JSON.parse(await given[0]())).toMatchObject({ status: 'success', analysis: 'A cat.' });
 });

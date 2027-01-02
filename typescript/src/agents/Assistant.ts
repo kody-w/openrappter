@@ -182,6 +182,8 @@ export class Assistant {
     this.provider = new CopilotProvider({
       githubToken: config?.githubToken,
     });
+    const image = agents.get('Image'); // For a job that calls it with no conversation around it.
+    if (image instanceof ImageAgent) image.usually ??= () => ({ provider: this.provider, model: this.config.model });
   }
 
   /** Parsed identity from IDENTITY.md (updated each turn) */
@@ -194,11 +196,9 @@ export class Assistant {
     this.agents = agents;
   }
 
-  /** LearnNew writes, and Image looks, with the model and the sign-in of whoever calls it: several assistants can share one. */
+  /** LearnNew writes with the model and the sign-in of whoever calls it: several assistants can share one. */
   private teach() {
     const learn = this.agents.get('LearnNew');
-    const image = this.agents.get('Image');
-    if (image instanceof ImageAgent) image.useProvider(this.provider, this.config.model);
     if (learn instanceof LearnNewAgent) learn.useProvider(this.provider, this.config.model, name => { const agent = this.agents.get(name); return !!agent && !grownAgents.has(agent); });
   }
 
@@ -829,7 +829,7 @@ const now = learn.getLoadedAgents();
     });
     const agentName = tc.function.name;
     if (this.opens(agentName)) { const said = opened(tc.function.arguments, [...this.agents.values()].filter(offered)); return toolResult(said, failed(said) ? 'error' : 'success'); }
-    if (agentName === 'LearnNew' || agentName === 'Image') this.teach();
+    if (agentName === 'LearnNew') this.teach();
     const agent = this.agents.get(agentName);
 
     // A small model calls the rappter itself, as if it were a tool. It is asked the way it can be.
@@ -871,7 +871,9 @@ const now = learn.getLoadedAgents();
       }
       // A rappter thinks with what this chat thinks with, and stops with it.
       // What the window can do is for this chat to give back, not for whoever is asked in turn.
-      const result = await offering.run([], () => agent instanceof RappterAgent ? asking.run({ signal, said: typed.getStore() ?? '', thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : asChat(agentName, agent, asked, () => agent.execute(params)));
+      let over = false; // A yes that comes later finds this turn ended, and its stop with it.
+      const act = () => agent instanceof ImageAgent ? asking.run({ ...asking.getStore(), signal: over ? undefined : signal, looksWith: { provider: this.provider, model: this.config.model } }, () => agent.execute(params)) : agent.execute(params);
+      const result = await offering.run([], () => agent instanceof RappterAgent ? asking.run({ signal, said: typed.getStore() ?? '', thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : asChat(agentName, agent, asked, act)).finally(() => { over = true; });
       const learn = this.agents.get('LearnNew');
       const wrong = learn instanceof LearnNewAgent ? await learn.noLongerRight(agent) : undefined;
       // A call that gave a wrong answer is none to try the next version on.

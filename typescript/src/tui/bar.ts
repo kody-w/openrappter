@@ -28,6 +28,8 @@ export interface TuiBarOptions {
 
 interface TuiState {
   connected: boolean;
+  /** Why there is no connection, in words. */
+  problem?: string;
   agents: Array<{ id: string; type: string; description?: string }>;
   uptime: number;
   view: 'chat' | 'agents' | 'pong' | 'experimental' | 'status';
@@ -164,6 +166,7 @@ function renderStatusView(state: TuiState, _width: number): string[] {
   const lines: string[] = [];
   lines.push(chalk.bold('Gateway'));
   lines.push(`  Status:   ${state.connected ? chalk.green('Connected') : chalk.red('Disconnected')}`);
+  if (state.problem) lines.push(`  ${state.problem}`);
   lines.push(`  Uptime:   ${formatUptime(state.uptime)}`);
   lines.push(`  Agents:   ${state.agents.length}`);
   lines.push('');
@@ -462,9 +465,16 @@ export async function startTuiBar(options: TuiBarOptions = {}): Promise<void> {
         render(state);
       }
     });
-  } catch {
-    state.chatHistory.push({ role: 'system', content: 'OpenRappter does not run. To start it: raptr gateway start' });
+  } catch (error) {
+    state.problem = (error as NodeJS.ErrnoException).code === 'ECONNREFUSED' ? 'OpenRappter does not run. To start it: raptr gateway start' : `I cannot reach OpenRappter: ${error instanceof Error ? error.message : String(error)}`;
+    state.chatHistory.push({ role: 'system', content: state.problem });
   }
+  client?.on('disconnected', () => {
+    if (!state.connected) return;
+    state.connected = false; state.problem = 'The connection to OpenRappter has ended. Close this with q and open it again.';
+    state.chatHistory.push({ role: 'system', content: state.problem });
+    render(state);
+  });
 
   // Set up raw mode for keyboard input
   if (process.stdin.isTTY) {

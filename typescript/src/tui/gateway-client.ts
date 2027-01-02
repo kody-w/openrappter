@@ -33,7 +33,8 @@ export class TuiGatewayClient extends EventEmitter {
         } catch {}
       });
       this.ws.on('close', () => { this.connected = false; this.emit('disconnected'); });
-      this.ws.on('error', (err) => { this.emit('error', err); reject(err); });
+      // Node ends the program for an 'error' that nobody listens to. Who called connect hears of it either way.
+      this.ws.on('error', (err) => { reject(err); if (this.listenerCount('error')) this.emit('error', err); });
     });
   }
 

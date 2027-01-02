@@ -44,6 +44,11 @@ function startupFile() {
     pack() ? 'OpenRappter Pack.vbs' : 'OpenRappter Gateway.vbs');
 }
 
+/** The Mac app keeps a start file of its own. A second one would start a second gateway. */
+const startedByApp = (home: string) => process.platform === 'darwin' && existsSync(join(home, 'Library/LaunchAgents/com.openrappter.gateway.plist'));
+/** Also yes when it is not known on this kind of computer. */
+export const startsWithComputer = () => startedByApp(homedir()) || autostartInstalled() !== false;
+
 export function autostartInstalled() {
   const platform = process.platform;
   if (platform === 'darwin' || platform === 'linux') {
@@ -106,6 +111,8 @@ export function ownsGatewayService(home: string) {
   return existsSync(file) && readFileSync(file, 'utf8') === unitContents(process.platform);
 }
 
+/** By this link systemd knows that it is on. */
+const wanted = (file: string) => join(dirname(file), 'default.target.wants', basename(file));
 export function gatewayAutostart(mode: string, platform = process.platform, exec = run): string {
   if (!['on', 'off', 'status'].includes(mode)) throw new Error('Use gateway autostart on|off|status');
   if (platform !== 'win32') {
@@ -119,13 +126,16 @@ export function gatewayAutostart(mode: string, platform = process.platform, exec
         writeFileSync(file, contents, { flag: 'wx', mode: 0o600 });
       }
       if (platform === 'linux') {
-        exec('systemctl', ['--user', 'daemon-reload']);
-        // By full path: links the unit even when this HOME isn't where the user manager looks (root, custom HOME).
-        exec('systemctl', ['--user', 'enable', file]);
+        try {
+          exec('systemctl', ['--user', 'daemon-reload']);
+          // By full path: links the unit even when this HOME isn't where the user manager looks (root, custom HOME).
+          exec('systemctl', ['--user', 'enable', file]);
+        } catch (error) { if (!existing) rmSync(file, { force: true }); throw error; } // Left there, it would look as if it were on.
       }
     } else if (mode === 'off' && existing) {
       if (readFileSync(file, 'utf8') !== contents) return `Existing service left unchanged: ${file}`;
-      if (platform === 'linux') exec('systemctl', ['--user', 'disable', ...(pack() ? ['--now'] : []), basename(file)]);
+      // Without a systemd that answers, what it keeps itself is taken away by hand.
+      if (platform === 'linux') try { exec('systemctl', ['--user', 'disable', ...(pack() ? ['--now'] : []), basename(file)]); } catch { rmSync(wanted(file), { force: true }); }
       if (platform === 'darwin' && pack()) {
         const domain = `gui/${process.getuid?.()}`;
         let loaded = true;
@@ -479,8 +489,7 @@ export async function gatewayStatus(home = homedir()): Promise<{ running: boolea
     program: `OpenRappter does not run. Another program uses its port, ${port}.`,
     nobody: lease ? `OpenRappter does not run now. ${lease.who} has reserved it${lease.why ? ` (${lease.why})` : ''}; wait for that to end.` : 'OpenRappter does not run. To start it: raptr gateway start',
   }[who];
-  // The Mac app keeps a start file of its own. A second one would start a second gateway.
-  const byApp = process.platform === 'darwin' && existsSync(join(home, 'Library/LaunchAgents/com.openrappter.gateway.plist'));
+  const byApp = startedByApp(home);
   const installed = byApp || autostartInstalled();
   // One that names its run writes it down in its home. Without that note here it is another home's, or began on a full disk.
   const its = who === 'ours' && !noted?.run && await fetch(`http://127.0.0.1:${port}/version`, { signal: AbortSignal.timeout(3000) }).then(r => r.json()).then(it => (it as { run?: string } | null)?.run, () => undefined), stranger = !!its && its !== noted?.id; // Started in front, its note has only the id.

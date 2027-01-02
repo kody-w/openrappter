@@ -125,6 +125,14 @@ function made(home: string) {
   }
   return { files, /** Made here, and taken away by the person since. */ away: new Set([...files.keys()].filter(path => settled.has(path) && !lstatSync(path, { throwIfNoEntry: false }))) };
 }
+/** Without what only lies in Downloads: it may be somebody else's, so what is done without a look by the person leaves it out. What they built from before stays. */
+export function withoutDownloads(home: string, s: Search): Search {
+  // One that also lies elsewhere is a copy of that, and under another name it would be there twice.
+  const before = new Set(made(home).files.values()), own = new Map<string, Set<string>>(), of = (f: Found) => `${f.kind}:${f.sha256}`;
+  for (const f of s.found) if (!f.downloaded) own.set(of(f), (own.get(of(f)) ?? new Set()).add(f.name));
+  const found = s.found.filter(f => !f.downloaded || (own.get(of(f))?.has(f.name) ?? before.has(f.sha256)));
+  return { ...s, found, left: new Set(s.found.filter(f => f.downloaded && !own.has(of(f)) && !before.has(f.sha256)).map(of)).size };
+}
 /** The rappter of this theme: its own name, or the next free one where the person has a rappter called so. */
 function idIn(home: string, theme: string) {
   for (let n = 1; ; n++) {
@@ -133,6 +141,8 @@ function idIn(home: string, theme: string) {
     try { if ((JSON.parse(readFileSync(file, 'utf8')) as RappterSoulConfig).agentsDir === join(home, 'rappters', id, 'agents')) return id; } catch { /* Not one of these. */ }
   }
 }
+/** Which of these the person removed after an earlier build. By itself none of them is made again. */
+export const removedBefore = (home: string, p: Plan) => { const { away } = made(home); return p.rappters.filter(r => away.has(join(home, 'souls', `${idIn(home, r.id)}.json`))); };
 const under = (dir: string): string[] => existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? under(join(dir, e.name)) : [join(dir, e.name)]) : [];
 const called = (path: string) => basename(path) === 'SKILL.md' ? `${basename(dirname(path))}/SKILL.md` : basename(path);
 const print = (path: string) => { try { return lstatSync(path).isFile() ? hash(readFileSync(path)) : undefined; } catch { return undefined; } };
@@ -145,7 +155,7 @@ function inUseFirst(home: string, dir: string, agents: Found[], theirs: (path: s
   return [...agents].sort((a, b) => at(a) - at(b));
 }
 
-export type Built = { rappters: Rappter[]; changed: string[]; rooms: { id: string; name: string }[]; /** The person took these out of a rappter, so they stay out. */ out: string[] };
+export type Built = { /** What counts as a download since and stays with these. */ still: { id: string; name: string }[]; rappters: Rappter[]; changed: string[]; rooms: { id: string; name: string }[]; /** The person took these out of a rappter, so they stay out. */ out: string[] };
 /** Copies of what was found into rappters. The files themselves stay where they are. A copy from an earlier build gives way to a newer one, unless the
  *  person changed it, and what they took out stays out. `byItself` also leaves out whole rappters and rooms that they removed. */
 export const build = (home: string, p: Plan, now = new Date(), byItself = false): Built => alone(home, () => buildAlone(home, p, now, byItself), 'estate', BUSY);
@@ -174,8 +184,19 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
   };
   const rappters = p.rappters.map(r => { const id = idIn(home, r.id); return { ...r, id, name: r.name + id.slice(r.id.length).replace('-', ' ') }; });
   const removed = new Set<string>();
+  // A file that counts as a download since is of no project any more. By itself it is not taken from the rappter that has it, nor given to another when the person changed it there or took it out.
+  const lies = byItself ? [...ours.keys()].filter(path => path.startsWith(join(home, 'rappters') + sep)) : [], held = new Set<string>();
+  const stays = (id: string) => (f: Found) => {
+    // By what is in it: a name that is made from the folder can be another one in Downloads.
+    const at = f.downloaded ? lies.filter(path => ours.get(path) === f.sha256) : [], name = f.kind === 'agent' ? `${f.name}.py` : `${f.name}/SKILL.md`;
+    if (!at.length || at.some(path => path.startsWith(join(home, 'rappters', id) + sep) && called(path) === name)) return true;
+    for (const path of at) held.add(path);
+    return false;
+  };
   for (const r of rappters) {
-    const dir = join(home, 'rappters', r.id);
+    const dir = join(home, 'rappters', r.id), had = r.agents.length + r.skills.length;
+    r.agents = r.agents.filter(stays(r.id)); r.skills = r.skills.filter(stays(r.id));
+    if (had && !r.agents.length && !r.skills.length && !existsSync(join(home, 'souls', `${r.id}.json`))) { removed.add(r.id); continue; }
     if (away.has(join(home, 'souls', `${r.id}.json`))) { if (byItself) { removed.add(r.id); continue; } for (const one of taken) if (one.startsWith(`${r.id}:`)) taken.delete(one); }
     const theirs = (path: string) => !!lstatSync(path, { throwIfNoEntry: false }) && !untouched(path);
     inUseFirst(home, dir, r.agents, theirs).forEach((f, n) => {
@@ -193,7 +214,7 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
   }
   // What now has its place elsewhere leaves the old one.
   const names = new Set([...wanted].filter(path => print(path)).map(called));
-  for (const path of [...ours.keys()]) if (path.startsWith(join(home, 'rappters')) && !wanted.has(path) && names.has(called(path)) && untouched(path)) shift(path);
+  for (const path of [...ours.keys()]) if (path.startsWith(join(home, 'rappters')) && !wanted.has(path) && !held.has(path) && names.has(called(path)) && untouched(path)) shift(path);
   // And what an earlier build put at hand makes room, the oldest first.
   for (const { id } of rappters) {
     const dir = join(home, 'rappters', id, 'agents'), here = existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.py')) : [];
@@ -220,7 +241,8 @@ function buildAlone(home: string, p: Plan, now: Date, byItself: boolean): Built 
   const all = entries(home), past = all.filter(e => e.what === 'build' && !e.undone).slice(0, -BUILDS_BACK).filter(e => !e.past);
   if (past.length) { for (const e of past) e.past = true; write(home, all); }
   for (const e of past) rmSync(join(home, 'estate', 'aside', e.at.replace(/[:.]/g, '-'), 'before'), { recursive: true, force: true });
-  return { rappters: rappters.filter(r => !removed.has(r.id)), changed, out, rooms };
+  const still = [...new Set([...held].map(path => path.slice(join(home, 'rappters').length + 1).split(sep)[0]))].flatMap(id => { try { return [{ id, name: (JSON.parse(readFileSync(join(home, 'souls', `${id}.json`), 'utf8')) as RappterSoulConfig).name ?? id }]; } catch { return []; } });
+  return { still, rappters: rappters.filter(r => !removed.has(r.id)), changed, out, rooms };
 }
 
 /** Where a room lies that was used or changed when its build was taken back. */
@@ -350,6 +372,8 @@ function undoAlone(home: string, now: Date): Undone {
       mkdirSync(dirname(s.from), { recursive: true }); move(s.to, s.from); back++;
     }
   }
+  // Whoever brought nothing to a room has an empty folder there, which no file above led to.
+  for (const s of last.steps) if (s.do === 'made' && s.room && dirname(s.path) === join(home, 'souls')) for (const at of ['agents', '']) try { rmdirSync(join(home, 'rappters', basename(s.path, '.json'), at)); } catch { /* Not empty, or not there. */ }
   // Its name goes with it, when nothing else is left of it.
   for (const id of new Set(last.steps.flatMap(s => s.do === 'made' && dirname(s.path) === join(home, 'souls') ? [basename(s.path, '.json')] : []))) {
     const own = join(home, 'rappters', id), file = join(own, 'guid');

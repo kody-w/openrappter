@@ -10,6 +10,7 @@ import { resolveGithubToken, saveDeviceLogin } from '../copilot-check.js';
 import { changeConfig, CONFIG_FILE, loadEnv } from '../env.js';
 import { brokenWords } from '../estate/broken.js';
 import { build } from '../estate/build.js';
+import { choose, chosen, wake } from '../estate/everywhere.js';
 import { homeDir } from '../lan/peers.js';
 import { PACK, sharedModels } from '../lan/model.js';
 import { download, find, getOllama, hasOllama, pick, test, thisComputer } from '../local-setup.js';
@@ -17,8 +18,8 @@ import { FIRST, lookAtHome, opening, type Hands, type Ui } from './opening.js';
 import { closedNow, untilWhen } from '../providers/closed-note.js';
 import { localSettings, saveLocal } from '../providers/local-settings.js';
 import { startOf, tells } from '../cli/connect.js';
-import { alsoLater, connect, open } from '../estate/connect.js';
-import { gatewayAutostart, startGateway } from '../cli/gateway.js';
+import { alsoLater, connect, laterToo, open } from '../estate/connect.js';
+import { gatewayAutostart, startGateway, startsWithComputer } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
 import { shareWithBrainstem } from '../cli/login.js';
 import { brainstemSharingEnabled } from '../providers/borrowed-token.js';
@@ -125,12 +126,21 @@ export function realHands(agents: () => Promise<Map<string, BasicAgent>>): Hands
     alone: (question, error, done) => quietly(async () => (await (await import('../chat.js')).withoutAi(question, await agents(), error, done))?.replace('/quit, then raptr tools', 'raptr tools')),
     look: () => lookAtHome(userInfo().homedir, homeDir()),
     broken: () => brokenWords(homeDir()),
-    build: p => { const { rappters } = build(homeDir(), p); return { names: rappters.map(r => r.name), first: rappters[0].id }; },
-    others: () => open(userInfo().homedir).map(one => one.label),
+    // As the gateway does it: what the person removed stays removed.
+    build: p => { const { rappters: made, still } = build(homeDir(), p, new Date(), true), rappters = [...made, ...still.filter(one => !made.some(r => r.id === one.id))]; return { names: rappters.map(r => r.name), first: rappters[0]?.id }; },
+    kept: () => chosen(homeDir()).keep,
+    keep: () => { choose(homeDir(), { keep: true }); wake(homeDir()); },
+    // Where a yes stands already, it is not asked again: Enter would take it back.
+    others: () => laterToo(homeDir()) ? [] : open(userInfo().homedir).map(one => one.label),
     joinThem: () => { const said = tells(connect(homeDir(), userInfo().homedir, startOf())); return kept(true) ? said : `${said}\nI could not write down that this is for those you add later too. For those: raptr connect`; },
     notThem: () => kept(false) ? undefined : 'I could not write that down. If you said yes to this before, say no again with: raptr disconnect',
     running: () => gatewayRunning(),
-    stayOn: async () => { gatewayAutostart('on'); await startGateway(true); return undefined; },
+    comesBack: startsWithComputer,
+    stayOn: async () => {
+      let wrong: string | undefined;
+      try { gatewayAutostart('on'); } catch (error) { wrong = (error instanceof Error ? error.message : String(error)).split('\n')[0].replace(/^Command failed: systemctl .*/, 'systemd did not take it for your account').replace(/\.+$/, ''); }
+      await startGateway(true); return wrong;
+    },
     done: async () => {
       const fault = await changeConfig(now => ({ setupComplete: true, onboardedAt: now.onboardedAt ?? new Date().toISOString() }));
       if (fault && !told) { told = true; terminal.say(`I cannot read your settings (${CONFIG_FILE}): ${fault}. I left them as they are. Mend that file, then: raptr onboard`); }

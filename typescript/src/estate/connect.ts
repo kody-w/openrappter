@@ -244,6 +244,8 @@ function later(home: string): Later | undefined {
 /** Only under the lock. */
 const keepLater = (home: string, it: Later, more: string[]) => put(laterFile(home), `${JSON.stringify({ ...it, known: [...new Set([...it.known, ...more])] })}\n`, 0o600);
 const know = (home: string, more: string[]) => { const it = later(home); if (it && more.some(ai => !it.known.includes(ai))) keepLater(home, it, more); };
+/** A yes for those that come later stands. */
+export const laterToo = (home: string) => !!later(home)?.yes;
 export function alsoLater(home: string, user: string, yes: boolean): void {
   alone(home, () => { keepLater(home, { known: [], joined: [], ...later(home), yes }, ais(user).filter(one => one.there).map(one => one.ai)); });
 }

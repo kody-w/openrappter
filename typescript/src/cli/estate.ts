@@ -54,6 +54,8 @@ export function told(p: Plan, all = false): string {
   for (const f of p.rappters.flatMap(r => [...r.agents, ...r.skills])) if (f.on) from.set(f.on, (from.get(f.on) ?? 0) + 1);
   if (from.size) lines.push('', `This computer does not have ${many([...from.values()].reduce((a, b) => a + b, 0), 'of them')}: ${[...from].map(([name, n]) => `${n} from ${name}`).join(', ')}. As part of a rappter they can run here.`.replace('of thems', 'of them'));
   if (p.rooms.length) lines.push('', 'And these rooms, for projects that need several of them:', ...p.rooms.map(r => `  🚪 ${r.name}: ${r.members.join(', ')}`));
+  const downloaded = p.rappters.flatMap(r => [...r.agents, ...r.skills]).filter(f => f.downloaded);
+  if (downloaded.length) lines.push('', `${many(downloaded.length, 'of these')} ${downloaded.length === 1 ? 'lies' : 'lie'} in Downloads and may be somebody else's. As part of a rappter an agent can run here:`.replace('of theses', 'of these'), ...some(downloaded.map(f => `${f.name}, ${where(f)}`)));
   if (p.passed.length) lines.push('', 'Newer, but in Downloads, so your own version is taken. If you want one of these, put it where yours is:', ...some(p.passed.map(f => f.path)));
   if (s.private.length) lines.push('', `${many(s.private.length, 'file')} may hold a password or a key and ${s.private.length === 1 ? 'is' : 'are'} left out.`, ...(all ? s.private.map(f => `      ${f}`) : []));
   const keys = tellKeys(s.keys ?? [], all ? Infinity : 10);
@@ -91,7 +93,7 @@ export async function estateTour(root?: string, all?: boolean): Promise<void> {
   if (p.tidy.length && await yes(`Move ${many(p.tidy.length, 'loose copy').replace('copys', 'copies')} aside? Nothing is deleted.`)) doTidy(p);
   if (!root && !chosen(homeDir()).keep && await yes(`Keep it in order from now on? ${KEEP}`)) keep(true);
 }
-const KEEP = 'What is new here, or on a computer of yours that shows its own, is then sorted in by itself and can run as part of a rappter.';
+const KEEP = 'What is new here, or on a computer of yours that shows its own, is then sorted in by itself and can run as part of a rappter. What lies in Downloads waits until you build yourself.';
 function keep(on: boolean) {
   choose(homeDir(), { keep: on });
   if (on) wake(homeDir());
@@ -201,7 +203,10 @@ export function registerEstateCommand(program: Command): void {
   }));
   cmd.command('undo').description('Take back the last build or tidy').action(safe(() => {
     const { what, back, kept, rooms } = undo(homeDir());
-    if (what && chosen(homeDir()).keep) { choose(homeDir(), { keep: false }); console.log('It no longer keeps itself in order, or it would do the same again. Any time: raptr estate keep on'); }
+    if (chosen(homeDir()).keep) {
+      choose(homeDir(), { keep: false });
+      console.log('It no longer keeps itself in order, or it would do the same again. Any time: raptr estate keep on\nThat it runs in the background is another thing. To end that: raptr gateway autostart off, then raptr gateway stop');
+    }
     if (rooms) console.log(`You used or changed ${rooms.join(', ')}, so what was said there is kept. The next build brings ${rooms.length === 1 ? 'it' : 'them'} back as ${rooms.length === 1 ? 'it was' : 'they were'}.`);
     console.log(what ? `Took back the last ${what}: ${many(back, 'file')}.${kept.length ? ` Left alone, because they changed since:\n${kept.map(f => `  ${f}`).join('\n')}` : ''}` : 'There is nothing to take back.');
   }));
@@ -214,16 +219,16 @@ export function registerEstateCommand(program: Command): void {
   cmd.command('refresh', { hidden: true }).description('What the gateway does for keep and share').action(safe(async () => {
     const home = homeDir();
     if (!due(home)) return;
-    const { gather, takeStock, tradeAll } = await import('../estate/everywhere.js'), { lan } = config(home), local = lan.enabled && peers(home).length ? await localPeer(home, lan) : undefined;
+    const { everywhere, gather, takeStock, tradeAll } = await import('../estate/everywhere.js'), { lan } = config(home), local = lan.enabled && peers(home).length ? await localPeer(home, lan) : undefined;
     await round(home, async () => {
       const s = await search(userInfo().homedir, { stop: AbortSignal.timeout(4 * LONGEST_MS), skip: [home], waiting: unchosen(home) });
       if (!s.whole) throw new Error('The search ran out of time, so nothing was changed.');
       // One that only shows its own asks the others for nothing.
       if (!chosen(home).keep) { takeStock(home, s); if (local) await tradeAll(local); return; }
-      const { plan: p } = await gather(home, s, local), before = entries(home).length;
+      const { plan: p } = await gather(home, s, local, true), before = entries(home).length;
       if (!chosen(home).keep) return; // Turned off meanwhile, by an undo for example.
       build(home, p, new Date(), true);
-      if (entries(home).length > before) writeMap(home, p);
+      if (entries(home).length > before) writeMap(home, plan(everywhere(home, s))); // Also what was left out of the rappters.
     }).catch(error => { console.error('The estate:', error instanceof Error ? error.message : error); process.exit(1); });
     process.exit(0);
   }));

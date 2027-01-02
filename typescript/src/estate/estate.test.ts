@@ -2,9 +2,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { build, MOST_TOOLS, plan, tidy, undo } from './build.js';
-import { search } from './find.js';
+import { build, entries, MOST_TOOLS, plan, tidy, undo, withoutDownloads } from './build.js';
+import { downloadsOnWindows, isMade, search } from './find.js';
 import { fitting, rappters } from '../agents/RappterAgent.js';
+import { choose, chosen } from './everywhere.js';
 import { places, writeMap } from './map.js';
 import { EstateAgent } from '../agents/EstateAgent.js';
 import { answer, listOpen } from '../needs/index.js';
@@ -264,6 +265,67 @@ it('a room for any folder name, with no more at hand than at home, by whom the p
   expect(build(home, p).rooms.map(r => r.id).sort()).toEqual(['constructor-room', 'zoo-room']);
   expect(dirs('zoo-room.maker').filter(n => n.endsWith('_agent.py'))).toHaveLength(MOST_TOOLS); expect(dirs('zoo-room.maker', 'more')).toHaveLength(7); expect(dirs('zoo-room.maker')).toContain('lib'); expect(dirs('zoo-room.maker')).not.toContain('mine_agent.py');
   expect([...dirs('zoo-room.maker'), ...dirs('zoo-room.maker', 'more')]).toContain('zoo_Mail_agent.py'); expect(dirs('zoo-room.organizer')).toEqual([]); expect(dirs('constructor-room.organizer')).toEqual(['constructor_Mail_agent.py']);
+});
+it('taken back, a room leaves nothing behind, also of who brought it no agent', async () => {
+  put('work/film/.git/HEAD', 'x'); put('work/film/cut_agent.py', agent('Cut', 'Cuts a video')); put('work/film/bill_agent.py', agent('Bill', 'Writes an invoice'));
+  for (const name of ['mail', 'calendar']) put(`work/film/skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: Sort the e-mail\n---\nx`);
+  expect(build(home, await look()).rooms).toHaveLength(1); expect(readdirSync(join(home, 'rappters')).filter(id => id.startsWith('film-room.')).some(id => !readdirSync(join(home, 'rappters', id, 'agents')).length)).toBe(true);
+  undo(home); expect(readdirSync(join(home, 'rappters'))).toEqual([]);
+});
+it('knows the folder for downloads by any name, and when it was moved', async () => {
+  const at = ['T\u00e9l\u00e9chargements', 'downloads', 'OneDrive/Downloads', 'data/dl', 'work/site/downloads', 'work']; for (const [i, dir] of at.entries()) put(`${dir}/a${i}_agent.py`, agent(`A${i}`, 'Makes a video'));
+  put('.config/user-dirs.dirs', '# x\nXDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_DOWNLOAD_DIR="$HOME/T\u00e9l\u00e9chargements"\n'); if (!existsSync(join(root, 'Downloads'))) symlinkSync(join(root, 'data', 'dl'), join(root, 'Downloads'), 'junction');
+  const is = async () => (await search(root, { skip: [home], home: root })).found.filter(f => f.downloaded).map(f => f.name).sort();
+  const there = await is(); expect(there).toEqual(expect.arrayContaining(['a0_agent', 'a1_agent', 'a2_agent'])); expect(there).not.toContain('a4_agent'); expect(there).not.toContain('a5_agent'); if (process.platform === 'linux') expect(there).toContain('a3_agent');
+  put('.config/user-dirs.dirs', 'XDG_DOWNLOAD_DIR="$HOME/"\n'); expect(await is()).not.toContain('a5_agent'); // That says: none.
+  expect(downloadsOnWindows('\r\nHKEY_CURRENT_USER\\x\r\n    {374}    REG_EXPAND_SZ    %USERPROFILE%\\My Files\r\n\r\n', 'C:\\u\\a')).toBe('C:\\u\\a\\My Files'); expect(downloadsOnWindows('ERROR', 'x')).toBeUndefined(); expect(isMade('.Trash-1000')).toBe(true);
+});
+it('a rappter keeps what it has, also when that counts as a download since', async () => {
+  for (let i = 0; i < 6; i++) put(`src/shop/a${i}_agent.py`, agent(`A${i}`, 'Does a thing')); put('src/shop/.git/HEAD', 'x');
+  const has = () => readdirSync(join(home, 'rappters/shop/agents')).filter(n => n.startsWith('a')).sort();
+  build(home, await look(), new Date(1), true); expect(has()).toHaveLength(6);
+  put('.config/user-dirs.dirs', 'XDG_DOWNLOAD_DIR="$HOME/src"\n'); put('src/shop/a0_agent.py', agent('A0', 'Does a thing', '# new\n'), 9); put('src/shop/new_agent.py', agent('New', 'Does a thing'));
+  const again = async () => plan(withoutDownloads(home, await search(root, { skip: [home], home: root })));
+  build(home, await again(), new Date(2), true); expect(has()).toHaveLength(6); expect(readdirSync(join(home, 'rappters'))).toEqual(['shop']); expect(readdirSync(join(home, 'souls'))).toEqual(['shop.json']);
+  // What the person took out or changed there is theirs to decide, and one they removed comes back under no other name.
+  rmSync(join(home, 'rappters/shop/agents/a1_agent.py')); writeFileSync(join(home, 'rappters/shop/agents/a2_agent.py'), 'mine'); const after = build(home, await again(), new Date(3), true);
+  expect(after).toMatchObject({ still: [{ id: 'shop' }], rappters: [] }); expect(has()).toHaveLength(5); expect(readdirSync(join(home, 'rappters'))).toEqual(['shop']); expect(entries(home)).toHaveLength(1);
+  rmSync(join(home, 'rappters/shop'), { recursive: true }); rmSync(join(home, 'souls/shop.json')); expect(build(home, await again(), new Date(4), true)).toMatchObject({ still: [], rappters: [] }); expect(readdirSync(join(home, 'souls'))).toEqual([]);
+  mkdirSync(join(root, 'src/downloads/.git'), { recursive: true }); rmSync(join(root, '.config'), { recursive: true }); put('src/downloads/b_agent.py', agent('B', 'x')); // A repo that is called so is a project.
+  expect((await search(root, { skip: [home], home: root })).found.filter(f => f.downloaded)).toEqual([]);
+});
+it('what lies only in Downloads stays out where nobody looks at the plan, until it was chosen', async () => {
+  put('work/film_agent.py', agent('Film', 'Makes a video')); put('Downloads/film_agent.py', agent('Film', 'Makes a video')); put('Downloads/bill_agent.py', agent('Bill', 'Writes an invoice')); put('Downloads/again/bill_agent.py', agent('Bill', 'Writes an invoice'));
+  const all = await search(root, { skip: [home], home: root }), names = (s: typeof all) => plan(s).rappters.flatMap(r => r.agents.map(a => a.name)).sort();
+  expect(names(all)).toEqual(['bill_agent', 'film_agent']); const calm = withoutDownloads(home, all); expect(names(calm)).toEqual(['film_agent']); expect(calm.left).toBe(1);
+  build(home, plan(all)); expect(names(withoutDownloads(home, all))).toEqual(['bill_agent', 'film_agent']); // Built with the person looking on: chosen.
+  put('Downloads/bill_agent.py', agent('Bill', 'Writes an invoice', '# newer\n'), 9); const newer = withoutDownloads(home, await search(root, { skip: [home], home: root })); expect(newer.left).toBe(1); expect(names(newer)).toEqual(['bill_agent', 'film_agent']);
+});
+it('the same file in Downloads, where its name would be another, neither comes beside it nor back after it was taken out', async () => {
+  const same = agent('', 'Waters the plants').replace(/class .*\(BasicAgent\)/, 'class Agent(BasicAgent)'); put('work/garden/agent.py', same, 9); put('Downloads/garden-main/agent.py', same, 1);
+  const has = () => readdirSync(join(home, 'rappters')).flatMap(id => readdirSync(join(home, 'rappters', id, 'agents'))).sort(), again = async () => plan(withoutDownloads(home, await look().then(p => p.search)));
+  build(home, await again(), new Date(1), true); expect(has()).toEqual(['garden_agent.py']);
+  rmSync(join(root, 'work/garden'), { recursive: true }); build(home, await again(), new Date(2), true); expect(has()).toEqual(['garden_agent.py']);
+  const [id] = readdirSync(join(home, 'rappters')); rmSync(join(home, 'rappters', id, 'agents/garden_agent.py')); build(home, await again(), new Date(3), true); expect(has()).toEqual([]);
+});
+it('no agent is called after a folder for downloads, whatever that is called', async () => {
+  put('.config/user-dirs.dirs', 'XDG_DOWNLOAD_DIR="$HOME/Descargas"\n');
+  const bare = (words: string) => agent('', words).replace(/class .*\(BasicAgent\)/, 'class Agent(BasicAgent)'); put('Descargas/agent.py', bare('one')); put('Descargas/agent (1).py', bare('two')); put('Descargas/garden/agent.py', bare('three')); put('OneDrive/Downloads/agent.py', bare('four')); put('OneDrive/Downloads/agent (1).py', bare('five'));
+  const names = (await look()).search.found.map(f => f.name).sort(); expect(names).toHaveLength(5); expect(new Set(names).size).toBe(5); expect(names.join()).not.toContain('descargas'); expect(names).toContain('garden_agent');
+});
+it('asked in a chat to make rappters, it says what it leaves out: downloads nobody chose, and what the person removed', async () => {
+  vi.stubEnv('OPENRAPPTER_HOME', home); mkdirSync(home, { recursive: true });
+  try {
+    const estate = new EstateAgent(root), ask = async (action: string) => (JSON.parse(await estate.perform({ action })) as { message: string }).message, made = () => readdirSync(join(home, 'rappters')).sort();
+    put('Downloads/bill_agent.py', agent('Bill', 'Writes an invoice')); expect(await ask('build')).toMatch(/nothing here[\s\S]*1 more lies in Downloads/); expect(await ask('tidy')).toBe('There are no loose copies to move.'); expect(await listOpen()).toEqual([]);
+    put('work/film_agent.py', agent('Film', 'Makes a video')); put('work/mail_agent.py', agent('Mail', 'Sorts the e-mail'));
+    const go = async () => { await ask('build'); const [card] = await listOpen(); await answer(card.id, 1, 'test'); return { card: JSON.stringify(card), said: await ask('build') }; };
+    const first = await go(); expect(first.card).toContain('1 more lies in Downloads'); expect(made()).toEqual(['maker', 'organizer']);
+    rmSync(join(home, 'rappters/maker'), { recursive: true }); rmSync(join(home, 'souls/maker.json')); put('work/post_agent.py', agent('Post', 'Sorts the e-mail too'));
+    const second = await go(); expect(second.card).toContain('Maker you removed, so it stays out'); expect(second.said).not.toContain('Maker'); expect(made()).toEqual(['organizer']);
+    choose(home, { keep: true }); for (let i = 0; i < 3; i++) { await ask('undo'); const [card] = await listOpen(); await answer(card.id, 1, 'test'); await ask('undo'); } expect(chosen(home).keep).toBe(false);
+    choose(home, { keep: true }); await ask('undo'); const [card] = await listOpen(); await answer(card.id, 1, 'test'); expect(await ask('undo')).toBe('There is nothing to take back. It no longer keeps itself in order.'); expect(chosen(home).keep).toBe(false);
+  } finally { vi.unstubAllEnvs(); }
 });
 it('the same rappter has other agents in another room: what that project uses, in its own version', async () => {
   const mail = (words: string) => agent('Mail', 'Sorts the e-mail', `# ${words}\n`);

@@ -7,7 +7,7 @@ import { answer, listOpen } from '../needs/index.js';
 import { BasicAgent } from './BasicAgent.js';
 import { bodyDir, layBody } from './body.js';
 import { runPeerTask } from '../security/ask-first.js';
-import { takeInPython } from './python.js';
+import { pythonContext, takeInPython } from './python.js';
 
 // GitHub, as far as ColdStore uses it: a folder for each release.
 const GH = `#!/usr/bin/env python3
@@ -57,8 +57,23 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: tru
 
 const posix = process.platform === 'win32' ? it.skip : it;
 
-it('seven files lie in a folder of their own, and each is an agent', () => {
-  expect([...agents.keys()].sort()).toEqual(['CleanUp', 'ColdStore', 'Health', 'Jobs', 'Network', 'Renew', 'WhatTheyKnow']);
+it('eight files lie in a folder of their own, and each is an agent', () => {
+  expect([...agents.keys()].sort()).toEqual(['CleanUp', 'ColdStore', 'Health', 'HouseRules', 'Jobs', 'Network', 'Renew', 'WhatTheyKnow']);
+});
+
+it('the rules of a house are heard with every message while their file is there, and are made by a yes only', async () => {
+  expect(await pythonContext(agents)).not.toContain('short sentences');
+  const keep = { action: 'keep', rule: 'Answer in short sentences.' };
+  expect((await ask('HouseRules', { ...keep, approved: 'yes' })).approval).toBe('pending'); // An AI cannot say yes for its owner.
+  expect((await listOpen())[0].ctx).toContain('Answer in short sentences.');
+  expect(await pythonContext(agents)).not.toContain('short sentences');
+  expect((await yes('HouseRules', keep)).status).toBe('success');
+  expect(await pythonContext(agents)).toContain('- Answer in short sentences.');
+  const file = join(bodyDir(rapp), 'house_rules_agent.py'), text = readFileSync(file);
+  unlinkSync(file); await takeInPython(agents);
+  expect(await pythonContext(agents)).not.toContain('short sentences');
+  writeFileSync(file, text); await takeInPython(agents);
+  expect(await pythonContext(agents)).toContain('- Answer in short sentences.');
 });
 
 it('a file taken out, changed or put in counts for the next question, and an update respects it', async () => {

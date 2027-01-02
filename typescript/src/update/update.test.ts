@@ -254,6 +254,15 @@ describe('self-update', () => {
     expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to });
   });
 
+  it('keeps what a failed command printed, here and nowhere else', async () => {
+    commit(origin, 'typescript/src.txt', 'two');
+    const d = deps({ build: async () => { throw Object.assign(new Error('Command failed: npm ci --no-fund'), { stdout: 'src/a.ts(1,2): error TS2304: no such name\n', stderr: 'npm warn old thing\nnpm error code 2\n' }); } });
+    const done = await update(home, d, { root: install });
+    expect(done.message).toContain('npm ci'); expect(done.message).not.toContain('TS2304');
+    const last = JSON.parse(readFileSync(join(home, 'update', 'journal.jsonl'), 'utf8').trim().split('\n').pop()!);
+    expect(last).toMatchObject({ event: 'build-failed', said: ['src/a.ts(1,2): error TS2304: no such name', 'npm error code 2'] });
+  });
+
   it('keeps a build found bad as bad when a forced try fails for a reason of this machine', async () => {
     const from = sh(install, 'rev-parse', 'HEAD');
     const to = commit(origin, 'typescript/package-lock.json', '{"v":2}');

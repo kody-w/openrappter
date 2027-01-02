@@ -139,10 +139,19 @@ export async function check(home: string, root = installRoot(), to?: string): Pr
  * restarts for an update of its own, and that word still holds. */
 export interface Reach { id: string; name: string; out: boolean; in: boolean | null; away?: boolean }
 /** This machine could not take the build for a reason of its own. That is not held against the build. */
-export class OwnTrouble extends Error {}
-const ownTrouble = (error: unknown): never => { throw new OwnTrouble(error instanceof Error ? error.message : String(error)); };
+export class OwnTrouble extends Error { stdout?: unknown; stderr?: unknown }
+const ownTrouble = (error: unknown): never => {
+  const { stdout, stderr } = (error ?? {}) as { stdout?: unknown; stderr?: unknown };
+  throw Object.assign(new OwnTrouble(error instanceof Error ? error.message : String(error)), { stdout, stderr });
+};
 /** Also when the system refused a file or a program here (no permission). A command that ran and failed has no `syscall`. */
 const isOwn = (error: unknown) => error instanceof OwnTrouble || typeof (error as NodeJS.ErrnoException | undefined)?.syscall === 'string';
+/** The end of what a failed command printed. Its first line, which an Error carries, only names the command. Stays in this machine's own journal. */
+export function printed(error: unknown): string[] | undefined {
+  const { stdout, stderr } = (error ?? {}) as { stdout?: unknown; stderr?: unknown };
+  const lines = [stdout, stderr].flatMap(text => typeof text === 'string' ? text.split('\n').map(l => l.trim()).filter(l => l && !/^npm (warn|notice)/i.test(l)).slice(-12) : []);
+  return lines.length ? lines.map(l => l.slice(0, 300)) : undefined;
+}
 /**
  * How it is remembered: the pack is not told to avoid the build, and this machine tries again by itself. A build already
  * found bad here stays so: a forced try that never got to run it says nothing new about it.
@@ -382,7 +391,9 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     if (isOwn(error)) passOver(s, to, reason);
     else s.bad[to] = { reason, at: Date.now() };
     storeState(home, s);
-    journal(home, { event: 'build-failed', from, to, reason });
+    const said = printed(error);
+    journal(home, { event: 'build-failed', from, to, reason, ...(said && { said }) });
+    if (said) deps.say(said.join('\n'));
     await cleanStage(root, stage).catch(() => {});
     return { status: 'build-failed', from, to, message: `Build ${short(to)} was not installed: ${reason}. Nothing changed.` };
   }

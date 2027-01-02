@@ -67,8 +67,8 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: tru
 
 const posix = process.platform === 'win32' ? it.skip : it;
 
-it('eight files lie in a folder of their own, and each is an agent', () => {
-  expect([...agents.keys()].sort()).toEqual(['CleanUp', 'ColdStore', 'Health', 'HouseRules', 'Jobs', 'Network', 'Renew', 'WhatTheyKnow']);
+it('nine files lie in a folder of their own, and each is an agent', () => {
+  expect([...agents.keys()].sort()).toEqual(['CleanUp', 'ColdStore', 'Health', 'HouseRules', 'Jobs', 'Likeness', 'Network', 'Renew', 'WhatTheyKnow']);
 });
 
 it('the rules of a house are heard with every message while their file is there, and are made by a yes only', async () => {

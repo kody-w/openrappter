@@ -43,6 +43,7 @@ import { asking } from '../gateway/limits.js';
 import { FEW, inShort, needed, opened, opener, openTool } from './needed.js';
 import { HandedBack, handed, handTool, offering } from './hands.js';
 import { nobodyThought, RappterAgent } from './RappterAgent.js';
+import { ImageAgent } from './ImageAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
 import { pythonContext, takeInPython } from './python.js';
 import { MemoryAgent } from './MemoryAgent.js';
@@ -868,7 +869,9 @@ const now = learn.getLoadedAgents();
       }
       // A rappter thinks with what this chat thinks with, and stops with it.
       // What the window can do is for this chat to give back, not for whoever is asked in turn.
-      const result = await offering.run([], () => agent instanceof RappterAgent ? asking.run({ signal, said: typed.getStore() ?? '', thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : asChat(agentName, agent, asked, () => agent.execute(params)));
+      let over = false; // A yes that comes later finds this turn ended, and its stop with it.
+      const act = () => agent instanceof ImageAgent ? asking.run({ ...asking.getStore(), signal: over ? undefined : signal, looksWith: { provider: this.provider, model: this.config.model } }, () => agent.execute(params)) : agent.execute(params);
+      const result = await offering.run([], () => agent instanceof RappterAgent ? asking.run({ signal, said: typed.getStore() ?? '', thinksWith: { githubToken: this.getGithubToken(), model: this.getModel(), waits: this.config.waits } }, () => agent.execute(params)) : asChat(agentName, agent, asked, act)).finally(() => { over = true; });
       const learn = this.agents.get('LearnNew');
       const wrong = learn instanceof LearnNewAgent ? await learn.noLongerRight(agent) : undefined;
       // A call that gave a wrong answer is none to try the next version on.

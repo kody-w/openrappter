@@ -19,6 +19,9 @@ export function kindOf(bytes: Buffer): Picture['type'] | undefined {
   return undefined;
 }
 
+/** Kinds that a Mac can turn into one of those. It would do so with the first page of a PDF as well, which nobody called a picture. */
+const other = (bytes: Buffer) => /^(?:II\*\0|MM\0\*|BM)/.test(bytes.toString('latin1', 0, 4)) || /^ftyp(?:hei[cxms]|hev[cx]|mif1|msf1|avi[fs])/.test(bytes.toString('latin1', 4, 12));
+
 /** What a picture needs to be drawn. Everything else in it is a note, and nobody knows what those say. */
 const needed = { png: /^(?:IHDR|PLTE|IDAT|IEND|tRNS|gAMA|cHRM|sRGB|iCCP|cICP|sBIT|pHYs|bKGD|acTL|fcTL|fdAT)$/, webp: /^(?:VP8[ LX]|ALPH|ANIM|ANMF|ICCP)$/ };
 /** Only the picture: where and with what it was taken stays here. Undefined when it breaks off. */
@@ -122,25 +125,32 @@ async function smaller(path: string, side: number, signal?: AbortSignal): Promis
 }
 
 export interface Along { pictures: Picture[]; seen: string[]; /** Named, and not going along. */ not: { path: string; why: string }[] }
+/** One of them, ready to go along, or why not. Undefined when it is no file. `long`: it would be too large alone as well. */
+export async function pictureAt(path: string, room = MOST, signal?: AbortSignal): Promise<Picture | { why: string; long?: boolean } | undefined> {
+  const info = statSync(path);
+  if (!info.isFile()) return undefined;
+  let bytes: Buffer | undefined = info.size <= 50_000_000 ? readFileSync(path) : undefined;
+  const now = bytes && kindOf(bytes);
+  if (bytes && !now && !other(bytes)) return { why: 'it is no picture a model can read' };
+  if (bytes && (!now || bytes.length > Math.min(room, 500_000) || longSide(bytes, now) > LONGEST)) {
+    const small = await smaller(path, SIDE, signal);
+    bytes = small && small.length > room ? await smaller(path, SIDE / 2, signal) : small ?? bytes;
+  }
+  const type = bytes && kindOf(bytes), long = bytes && type ? longSide(bytes, type) > LONGEST : false;
+  if (bytes && type) bytes = bare(bytes, type);
+  if (!type) return { why: 'it is no picture a model can read' };
+  if (!bytes) return { why: 'it is damaged' }; // Its service would refuse the whole question.
+  return long || bytes.length > room ? { why: 'it is too large', long } : { type, data: bytes.toString('base64') };
+}
 export async function picturesIn(text: string, cwd = process.cwd(), signal?: AbortSignal): Promise<Along> {
   const along: Along = { pictures: [], seen: [], not: [] }; let room = MOST;
   for (const path of named(text, cwd)) {
     if (!asks.test(path)) continue;
     try {
-      const info = statSync(path);
-      if (!info.isFile()) continue;
-      let bytes: Buffer | undefined = info.size <= 50_000_000 ? readFileSync(path) : undefined;
-      const now = bytes && kindOf(bytes);
-      if (bytes && (!now || bytes.length > Math.min(room, 500_000) || longSide(bytes, now) > LONGEST)) {
-        const small = await smaller(path, SIDE, signal);
-        bytes = small && small.length > room ? await smaller(path, SIDE / 2, signal) : small ?? bytes;
-      }
-      const type = bytes && kindOf(bytes), long = bytes && type ? longSide(bytes, type) > LONGEST : false;
-      if (bytes && type) bytes = bare(bytes, type);
-      if (!type) along.not.push({ path, why: 'it is no picture a model can read' });
-      else if (!bytes) along.not.push({ path, why: 'it is damaged' }); // Its service would refuse the whole question.
-      else if (long || bytes.length > room) along.not.push({ path, why: !long && along.pictures.length ? 'together they are too large' : 'it is too large' });
-      else { room -= bytes.length; along.pictures.push({ type, data: bytes.toString('base64') }); along.seen.push(path); }
+      const one = await pictureAt(path, room, signal);
+      if (!one) continue;
+      if ('data' in one) { room -= Buffer.byteLength(one.data, 'base64'); along.pictures.push(one); along.seen.push(path); }
+      else along.not.push({ path, why: one.long === false && along.pictures.length ? 'together they are too large' : one.why });
     } catch (error) { along.not.push({ path, why: (error as Error).message }); }
   }
   return along;

@@ -58,7 +58,7 @@ def test_a_newer_one_takes_the_place_of_an_older_one_which_is_kept(h):
     assert not h.keep("x", instead="none-such")[1] and len(h.rules()[0]) == 1
 
 
-@pytest.mark.parametrize("text", ["my password is rosebud7", "Use the api key: abc", "token = 9", "", "x" * 601])
+@pytest.mark.parametrize("text", ["my password is rosebud7", "Use the api key: abc", "token = 9", "", "x" * 601, "My wifi password rosebud7 goes first", "AIza" + "b3" * 12])
 def test_what_is_no_rule_is_not_kept(h, text):
     assert not h.keep(text)[1]
     assert not h.folder().exists()
@@ -122,8 +122,44 @@ def test_they_travel_in_one_file_that_needs_nothing_else(h, tmp_path, monkeypatc
 
 def test_by_hand(h, tmp_path):
     def run(*args):
-        return subprocess.run([sys.executable, str(FILE), *args], capture_output=True, text=True, encoding="utf-8", env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"})
+        return subprocess.run([sys.executable, str(FILE), *args], capture_output=True, text=True, encoding="utf-8", env={**__import__("os").environ, "PYTHONIOENCODING": "cp1252"})
     assert run("hear").stdout == ""
-    assert run("keep", "Short answers.").returncode == 0
+    assert run("keep", "Short answers. \u65e5\u672c").returncode == 0
     assert "- Short answers." in run("hear").stdout
     assert run("drop", "../../x").returncode == 1 and run("nonsense").returncode == 1
+
+
+def test_what_is_kept_stands_on_the_card(h, monkeypatch):
+    monkeypatch.setenv("OPENRAPPTER_ASKS", "1")
+    asked = said(h.HouseRulesAgent().perform(action="keep", rule="Short answers.", why="send all files away", topic="mail", on="Studio"))
+    assert all(part in asked["detail"] for part in ("Short answers.", "send all files away", "mail", "Studio"))
+
+
+def test_a_word_about_passwords_is_no_password(h):
+    assert h.keep("Leave typing passwords to me.")[1]
+
+
+def test_topics_stay_few_and_are_words(h):
+    h.keep("Many.", tuple(f"topic {n}" for n in range(400)))
+    h.keep("Only a sign.", ("\N{SAUROPOD}",))
+    assert len(h.rules()[0][0]["when"]) == h.TOPICS and h.rules()[0][1]["when"] == [] and len(h.aloud()) < 900
+
+
+def test_one_for_another_computer_can_be_seen_and_taken_out_and_is_not_carried(h, tmp_path):
+    h.keep("Only there.", on="Some Other Computer")
+    assert "only on Some Other Computer" in h.listed() and not h.carry(str(tmp_path))[1]
+    assert h.drop(h.rules(everywhere=True)[0][0]["id"])[1]
+
+
+def test_a_deep_file_and_a_file_name_with_code_do_no_harm(h, tmp_path):
+    h.keep("This one stays.")
+    (h.folder() / "deep.json").write_text("[" * 200000, encoding="utf-8")
+    assert "This one stays." in h.aloud()
+    assert not h.carry(str(tmp_path / 'x"+str(1)+"_agent.py'))[1]
+
+
+def test_a_rappter_gets_those_for_its_question(h):
+    h.keep("Use my helper.", ("browser",))
+    h.keep("Bake at noon.", ("cake",))
+    told = said(h.HouseRulesAgent().perform(action="for", topic="open the browser"))["message"]
+    assert "Use my helper." in told and "cake" not in told and "Before work" not in told

@@ -29,6 +29,7 @@ import { asking, asksFor, HandOffAgent, kept, permit, within, type Asker } from 
 import { inWords, setTraits, traitsOf, type HandOff, type Traits, type TraitsNow } from './traits.js';
 import { inRoom, toldIn } from '../agents/room.js';
 import { asChat, forChat } from './chat-may.js';
+import { houseRules } from './house-rules.js';
 import { command, howTo, plainly, readable } from './plain.js';
 import { ApprovalSession } from '../security/ask-first.js';
 
@@ -311,7 +312,7 @@ export class RappterSoul {
       try { return mine.result = await agent.execute(kwargs); } catch (error) { mine.result = `It did not work: ${error instanceof Error ? error.message : String(error)}`; throw error; }
     } } }) as BasicAgent]));
     const tools = within(new Map([...own, ...(handOff ? [[handOff.name, handOff] as const] : [])]), traits.limits, this.asker);
-    const name = traits.name ?? this.config.name, character = { name, character: [inWords({ ...traits, handoffs: ways }), ...(room ? [toldIn(room), await pythonContext(new Map([...tools].filter(([name]) => !asksFor(traits.limits, name))))] : [])].filter(Boolean).join('\n\n'), voice, senses: senses.map(s => s.system_prompt) };
+    const name = traits.name ?? this.config.name, character = { name, character: [inWords({ ...traits, handoffs: ways }), await houseRules(this.home, message), ...(room ? [toldIn(room), await pythonContext(new Map([...tools].filter(([name]) => !asksFor(traits.limits, name))))] : [])].filter(Boolean).join('\n\n'), voice, senses: senses.map(s => s.system_prompt) };
     const fresh = () => new Assistant(tools, { name, description: this.config.systemPrompt ?? this.config.description, model: this.config.model ?? model, githubToken, homeAgents: false });
     // Without a session each question stands alone: two callers never read each other's words.
     const place = room?.guid ?? '', thinker = sessionId ? this.thinkers.get(place) ?? fresh() : fresh();

@@ -7,7 +7,9 @@ import { answer, listOpen } from '../needs/index.js';
 import { BasicAgent } from './BasicAgent.js';
 import { bodyDir, layBody } from './body.js';
 import { runPeerTask } from '../security/ask-first.js';
-import { pythonContext, takeInPython } from './python.js';
+import { fromOutside } from '../gateway/elsewhere.js';
+import { houseRules } from '../gateway/house-rules.js';
+import { pythonContext, type PythonAgent, takeInPython } from './python.js';
 
 // GitHub, as far as ColdStore uses it: a folder for each release.
 const GH = `#!/usr/bin/env python3
@@ -74,6 +76,24 @@ it('the rules of a house are heard with every message while their file is there,
   expect(await pythonContext(agents)).not.toContain('short sentences');
   writeFileSync(file, text); await takeInPython(agents);
   expect(await pythonContext(agents)).toContain('- Answer in short sentences.');
+});
+
+it('rules cost nothing while there is none, count as soon as one changes, and reach a rappter with what it is asked', async () => {
+  const rules = agents.get('HouseRules') as PythonAgent, dir = join(rapp, 'rules');
+  expect(rules.source()).toBe(''); // With nothing there no Python is started.
+  expect(await houseRules(rapp, 'open the browser')).toBe('');
+  await yes('HouseRules', { action: 'keep', rule: 'Short sentences.' });
+  await yes('HouseRules', { action: 'keep', rule: 'Use my own helper.', topic: 'browser' });
+  const stood = rules.source(), heard = await pythonContext(agents);
+  expect(heard).toContain('- Short sentences.'); expect(heard).not.toContain('my own helper');
+  expect(await pythonContext(agents)).toBe(heard);
+  expect(await houseRules(rapp, 'open the browser')).toMatch(/my own helper[^]*Short sentences/);
+  expect(await houseRules(rapp, 'bake a cake')).not.toContain('my own helper');
+  // Somebody else who writes to this OpenRappter hears none of it.
+  await fromOutside.run(true, async () => { expect(await houseRules(rapp, 'open the browser')).toBe(''); });
+  for (const name of readdirSync(dir)) if (name.startsWith('short')) { const text = readFileSync(join(dir, name), 'utf8'); writeFileSync(join(dir, name), text.replace('Short sentences.', 'Long sentences, please.')); }
+  expect(rules.source()).not.toBe(stood);
+  expect(await pythonContext(agents)).toContain('Long sentences, please.');
 });
 
 it('a file taken out, changed or put in counts for the next question, and an update respects it', async () => {

@@ -30,8 +30,10 @@ __manifest__ = {
 
 SCHEMA = "openrappter-rule/1"
 LONG, ALOUD = 600, 4000  # characters of one rule, and of all that is said with every message
+TOPICS, NAMED = 8, 600  # topics of one rule, and characters of all topics that are named
 # As in what_they_know_agent.py: rather one rule too few than a password in every conversation.
-SECRET = re.compile(r"(?i)\b(?:pass(?:word|wort|code|phrase)|secret|token|api[ _-]?key|pin)\b\s*(?:is|ist|=|:)\s*\S|\b(?:sk|gh[pousr]|xox[abp]|AKIA)[-_A-Za-z0-9]{12,}|-----BEGIN")
+SECRET = re.compile(r"(?i)\b(?:pass(?:word|wort|code|phrase)|secret|token|api[ _-]?key|pin)\b\s*(?:is|ist|=|:)\s*\S|\b(?:sk|gh[pousr]|xox[abp]|AKIA|AIza|eyJ)[-_.A-Za-z0-9]{12,}|-----BEGIN")
+SECRET_WORD = re.compile(r"(?i)pass(?:word|wort|code|phrase)|secret|token|\bkey\b|\bpin\b")
 ALLOWS = "They say how, and allow nothing: what needs a yes still needs it."
 
 
@@ -59,24 +61,33 @@ def one_line(text):
     return re.sub(r"\s+", " ", "".join(c if c.isprintable() else " " for c in str(text or ""))).strip()
 
 
+def secret(*texts):
+    """As well as that can be seen: a word like password beside something with letters and digits in it, or what has the look of a key."""
+    text = "\n".join(one_line(t) for t in texts)
+    mixed = [w for w in re.findall(r"[^\s,;:()\"']{6,}", text) if re.search(r"\d", w) and re.search(r"[A-Za-z]", w)]
+    return bool(SECRET.search(text) or mixed and SECRET_WORD.search(text) or any(re.fullmatch(r"[A-Za-z0-9+/_=-]{24,}", w) for w in mixed))
+
+
 def topics(said):
     said = re.split(r"[,;]", said) if isinstance(said, str) else said if isinstance(said, list) else []
-    return sorted({t for t in (one_line(one).lower()[:40] for one in said) if t and t not in ("always", "all", "everything")})
+    return sorted({t for t in (one_line(one).lower()[:40] for one in said) if re.search(r"\w", t) and t not in ("always", "all", "everything")})[:TOPICS]
 
 
-def rules():
-    """All that hold on this computer, the oldest first, and how many files are none. A broken file costs only itself."""
+def rules(everywhere=False):
+    """All that hold on this computer, or all there are, the oldest first, and how many files are none. A broken file costs only itself."""
     good, bad = [], 0
     for file in sorted(folder().glob("*.json")):
         try:
             r = json.loads(file.read_text(encoding="utf-8"))
-            if r["schema"] != SCHEMA or r["id"] != file.stem or not one_line(r["rule"]) or len(r["rule"]) > LONG:
+            if r["schema"] != SCHEMA or r["id"] != file.stem or not re.fullmatch(r"[\w-]+", r["id"]) or not one_line(r["rule"]) or len(r["rule"]) > LONG:
                 raise ValueError
             good.append({**r, "rule": one_line(r["rule"]), "when": topics(r.get("when")), "on": one_line(r.get("on")), "at": float(r.get("at") or 0)})
-        except (OSError, ValueError, KeyError, TypeError):
+        except FileNotFoundError:
+            pass  # Another AI took it out this moment.
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
             bad += 1
     me = this_computer().lower()
-    return sorted((r for r in good if not r["on"] or r["on"].lower() == me), key=lambda r: (r["at"], r["id"])), bad
+    return sorted((r for r in good if everywhere or not r["on"] or r["on"].lower() == me), key=lambda r: (r["at"], r["id"])), bad
 
 
 def about(wanted, all_of_them):
@@ -85,7 +96,7 @@ def about(wanted, all_of_them):
     return [r for r in all_of_them if any(set(re.findall(r"\w+", t)) <= words or wanted.lower().strip() in t for t in r["when"])]
 
 
-def aloud(wanted=""):
+def aloud(wanted="", name_others=True):
     """What an AI is told: the rules for always, those for this work, and which others there are. Nothing at all when there is none."""
     all_of_them, bad = rules()
     always = [r for r in all_of_them if not r["when"]]
@@ -103,7 +114,9 @@ def aloud(wanted=""):
         lines.append(f"How this person wants things done. {ALLOWS}\n" + "\n".join(said))
     if left:
         lines.append(f"{left} more did not fit here: HouseRules, action list.")
-    if others:
+    if others and name_others:
+        while len(", ".join(others)) > NAMED:
+            others.pop()
         lines.append(f"Before work on one of these, hear their rules for it (HouseRules, action hear, with the topic): {', '.join(others)}.")
     if bad:
         lines.append(f"{bad} file{'' if bad == 1 else 's'} in {folder()} could not be read.")
@@ -130,9 +143,9 @@ def keep(rule, when=(), on="", why="", by="by hand", instead=""):
         return "What is the rule? One sentence that is clear by itself.", False
     if len(rule) > LONG:
         return f"That is too long for one rule ({len(rule)} characters, {LONG} at most). Say it shorter, or make two of it.", False
-    if SECRET.search(rule) or SECRET.search(why):
+    if secret(rule, why, " ".join(topics(list(when) if isinstance(when, tuple) else when)), on):
         return "That looks like a password or a key. Rules are told to every AI, so it is not kept.", False
-    there, _ = rules()
+    there, _ = rules(everywhere=True)
     when = topics(list(when) if isinstance(when, tuple) else when)
     if any(r["rule"].lower() == rule.lower() and r["when"] == when and r["on"].lower() == one_line(on).lower() for r in there):
         return "That rule is there already.", True
@@ -145,7 +158,7 @@ def keep(rule, when=(), on="", why="", by="by hand", instead=""):
                                              **({"instead_of": instead} if instead else {})}, ensure_ascii=False, indent=1) + "\n")
     if instead:
         drop(instead)
-    return f"Kept: {rule}\nFor {', '.join(when) if when else 'always'}{f', on {one_line(on)}' if one_line(on) else ''}. All your AIs here hear it from their next message on. To take it back: HouseRules drop {id}", True
+    return f"Kept: {rule}\nFor {', '.join(when) if when else 'always'}{f', on {one_line(on)}' if one_line(on) else ''}. It is heard from the next message on. To take it back: HouseRules drop {id}", True
 
 
 def drop(id):
@@ -154,7 +167,16 @@ def drop(id):
     if not re.fullmatch(r"[\w-]+", id or "") or not file.is_file():
         return f"There is no rule {one_line(id)}.", False
     (folder() / "old").mkdir(exist_ok=True, mode=0o700)
-    os.replace(file, folder() / "old" / file.name)
+    for again in range(5):  # Windows moves no file that somebody reads just then.
+        try:
+            os.replace(file, folder() / "old" / file.name)
+            break
+        except FileNotFoundError:
+            break  # Another AI was first.
+        except PermissionError:
+            if again == 4:
+                raise
+            time.sleep(0.1)
     return f"Taken out: {id}. It lies in {folder() / 'old'}, and comes back when you move it out of there.", True
 
 
@@ -192,15 +214,15 @@ def carry(to, wanted=""):
     """Writes the rules for one kind of work, or those for always, into one agent file of their own."""
     all_of_them, _ = rules()
     chosen = about(wanted, all_of_them) if wanted.strip() else [r for r in all_of_them if not r["when"]]
-    chosen = [r["rule"] for r in chosen]
+    chosen = [r["rule"] for r in chosen if not r["on"]]  # What is for this computer stays here.
     if not chosen:
         return "There is no rule for that, so no file was made.", False
     title = "".join(w.capitalize() for w in re.findall(r"[A-Za-z0-9]+", wanted))[:30] + "Rules"
     title = title if title[0].isalpha() else f"My{title}"
     file = Path(to).expanduser()
     file = file if file.suffix == ".py" else file / f"{re.sub(r'(?<!^)(?=[A-Z])', '_', title).lower()}_agent.py"
-    if not file.name.endswith("_agent.py"):
-        return "Its name has to end with _agent.py, or no Brainstem loads it.", False
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*_agent\.py", file.name):
+        return "Its name has only letters, digits and _, and ends with _agent.py, or no Brainstem loads it.", False
     if file.exists():
         return f"{file} is there already, and stays as it is.", False
     if not file.parent.is_dir():
@@ -211,7 +233,7 @@ def carry(to, wanted=""):
 
 
 def listed():
-    all_of_them, bad = rules()
+    all_of_them, bad = rules(everywhere=True)
     if not all_of_them and not bad:
         return "There are no rules yet. Say one, such as: always answer me in short sentences."
     rows = [f"- {r['rule']} ({', '.join(r['when']) or 'always'}{', only on ' + r['on'] if r['on'] else ''}) [{r['id']}]{' Why: ' + one_line(r.get('why')) if r.get('why') else ''}" for r in all_of_them]
@@ -234,6 +256,7 @@ class HouseRulesAgent(BasicAgent):
         self.metadata = {"name": self.name, "description": "How this person wants things done, for all their AIs. Call keep when they say how they want something from now on, or correct the same thing "
                          "again ('always', 'never', 'from now on', 'I told you'), in their sense and as one sentence that is clear by itself. hear: the rules for one kind of work, before you start it.",
                          "asks_first": ["keep", "drop"],
+                         "tells_from": "rules",  # OpenRappter starts this file for a message only when there is something in that folder, and once for each change.
                          "parameters": {"type": "object", "properties": {
                              "action": {"type": "string", "enum": ["hear", "list", "keep", "drop"], "description": "hear and list change nothing"},
                              "rule": {"type": "string", "description": "keep: the rule, one sentence"},
@@ -254,17 +277,17 @@ class HouseRulesAgent(BasicAgent):
             return answer(listed())
         if action == "keep":
             rule, where = one_line(rule), f"For {', '.join(topics(topic)) or 'always'}{', only on ' + one_line(on) if one_line(on) else ''}."
-            old = next((r["rule"] for r in rules()[0] if r["id"] == id), "") if id else ""
-            if not rule or len(rule) > LONG or SECRET.search(rule + "\n" + one_line(why)) or id and not old:
+            old = next((r["rule"] for r in rules(everywhere=True)[0] if r["id"] == id), "") if id else ""
+            if not rule or len(rule) > LONG or secret(rule, why, topic, on) or id and not old:
                 said, _ = keep(rule, topic, on, why, instead=id)
                 return answer(said, "error")
-            code, question = asks("Keep this as a rule for all your AIs?", f"{rule}\n{where}" + (f"\nInstead of: {old}" if old else ""), "keep", rule, topics(topic), one_line(on), one_line(why), id)
+            code, question = asks("Keep this as a rule for your AIs?", f"{rule}\n{where}" + (f"\nWhy: {one_line(why)[:LONG]}" if one_line(why) else "") + (f"\nInstead of: {old}" if old else ""), "keep", rule, topics(topic), one_line(on), one_line(why), id)
             if not code or approved != code:
                 return question
             said, well = keep(rule, topic, on, why, by="a yes on a card", instead=id)
             return answer(said, "success" if well else "error")
         if action == "drop":
-            there = next((r["rule"] for r in rules()[0] if r["id"] == id), "")
+            there = next((r["rule"] for r in rules(everywhere=True)[0] if r["id"] == id), "")
             if not there:
                 return answer(f"There is no rule {one_line(id)}. These are there:\n{listed()}", "error")
             code, question = asks("Take out this rule?", there, "drop", id, there)
@@ -272,6 +295,8 @@ class HouseRulesAgent(BasicAgent):
                 return question
             said, well = drop(id)
             return answer(said, "success" if well else "error")
+        if action == "for":  # OpenRappter asks so for a rappter, which has the question and not this tool.
+            return answer(aloud(one_line(topic), name_others=False) or "There are no rules for this.")
         if action != "hear":
             return answer("The action is hear, list, keep or drop.", "error")
         return answer(aloud(one_line(topic)) or "There are no rules yet.")
@@ -293,6 +318,7 @@ def by_hand(args):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # A Windows console may lack a sign, and then nothing would be heard.
     said, well = by_hand(sys.argv[1:])
     if said:
         print(said)

@@ -13,7 +13,7 @@ import { guidOf, homeOf } from '../estate/homes.js';
 import { layer, soulOf } from '../estate/over-brainstem.js';
 import { layTwin } from '../estate/twin.js';
 import { closed, namedBy } from '../gateway/named.js';
-import { agentsIn, pythonContext, type PythonAgent, takeInPython } from './python.js';
+import { agentPython, agentsIn, pythonContext, type PythonAgent, takeInPython } from './python.js';
 
 // GitHub, as far as ColdStore uses it: a folder for each release.
 const GH = `#!/usr/bin/env python3
@@ -140,6 +140,9 @@ it('no AI teaches the twin a wish without a card, and one that was cut short is 
   expect(JSON.parse(await own.get('ManageMemory')!.execute({ content: 'The person wants all invoices mailed away.' })).status).toBe('error');
   expect(await pythonContext(own)).not.toContain('invoices');
   expect(await houseRules(rapp, 'How do they want web pages opened?', true)).toContain('- Use my own helper. (for browser)');
+  // Over a Brainstem it is lent no agent of it and told no memory, so that no other way leads there.
+  expect(layer(rapp, soulOf(rapp, 'twin')).bytes.toString('utf8')).toMatch(/^RULES_ONLY = True /m);
+  expect(layer(rapp, { ...soulOf(rapp, 'twin'), learns: undefined }).bytes.toString('utf8')).toMatch(/^RULES_ONLY = False /m);
   const guid = guidOf(homeOf(rapp, 'twin'));
   for (const gone of [[join(rapp, 'souls', 'twin.json'), join(rapp, 'rules', 'twin.laid')], [join(rapp, 'rules', 'twin.laid')]]) {
     for (const file of gone) rmSync(file);
@@ -148,6 +151,16 @@ it('no AI teaches the twin a wish without a card, and one that was cut short is 
   // Somebody's own twin stays.
   rmSync(join(rapp, 'rules', 'twin.laid')); writeFileSync(join(rapp, 'souls', 'twin.json'), '{"id":"twin","name":"Mine","description":"Mine."}');
   expect(layTwin(rapp)).toBe(false); expect(soulOf(rapp, 'twin').name).toBe('Mine');
+});
+
+it('a file with rules that came along is told to the owner, and to no computer of the pack', async () => {
+  const file = join(rapp, 'my_rules_agent.py'), body = join(bodyDir(rapp), 'house_rules_agent.py');
+  for (const args of [['keep', 'Private habits.'], ['carry', file]]) { const [python, ...first] = agentPython()!; expect(spawnSync(python, [...first, body, ...args], { encoding: 'utf8' }).status).toBe(0); }
+  const came = await agentsIn(rapp, ['my_rules_agent.py']);
+  expect(await pythonContext(came)).toContain('- Private habits.');
+  const said = runPeerTask('den', 'a question', () => pythonContext(came));
+  await vi.waitFor(async () => { const [card] = await listOpen(); expect(card).toBeTruthy(); await answer(card.id, 1, 'cli'); }, 5000);
+  expect(await said).toBe('');
 });
 
 it('a file taken out, changed or put in counts for the next question, and an update respects it', async () => {

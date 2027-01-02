@@ -51,9 +51,9 @@ export function layTwin(home: string): boolean {
     if (laid !== now && existsSync(soul) && existsSync(file) && hash(readFileSync(file)) === laid) { save(file, data); save(note, `${now}\n`); }
     return false;
   }
-  const twin: RappterSoulConfig = { id: TWIN, name: 'Your twin', emoji: '👥', description: 'Knows how you want things done, and tells your other AIs when they ask.', systemPrompt: WORDS, agentsDir }, text = `${JSON.stringify(twin, null, 2)}\n`;
+  const twin: RappterSoulConfig = { id: TWIN, name: 'Your twin', emoji: '👥', description: 'Knows how you want things done, and tells your other AIs when they ask.', systemPrompt: WORDS, learns: 'rules', agentsDir }, text = `${JSON.stringify(twin, null, 2)}\n`;
   // Somebody else of that name stays. One of ours that was cut short on its way is finished.
-  if (existsSync(soul) ? readFileSync(soul, 'utf8') !== text : existsSync(own) && !(existsSync(file) && existsSync(join(agentsDir, 'manage_memory_agent.py')) && readFileSync(file).equals(data))) return false;
+  if (existsSync(soul) ? readFileSync(soul, 'utf8') !== text : existsSync(own) && !(existsSync(file) && existsSync(join(agentsDir, 'manage_memory_agent.py')) && readFileSync(join(agentsDir, 'manage_memory_agent.py'), 'utf8') === NO_MEMORY)) return false;
   if (!existsSync(own)) { // Whole or not at all.
     const part = `${own}.${process.pid}.tmp`; rmSync(part, { recursive: true, force: true });
     mkdirSync(join(part, 'agents'), { recursive: true, mode: 0o700 });
@@ -61,6 +61,6 @@ export function layTwin(home: string): boolean {
     try { renameSync(part, own); } catch (error) { rmSync(part, { recursive: true, force: true }); if (!existsSync(own)) throw error; } // Another process was first.
   }
   mkdirSync(join(home, 'souls'), { recursive: true, mode: 0o700 });
-  save(soul, text); save(note, `${now}\n`);
+  save(soul, text); save(note, `${hash(readFileSync(file))}\n`); // Of what lies there: one that was cut short can be older, and is brought up to date next time.
   return true;
 }

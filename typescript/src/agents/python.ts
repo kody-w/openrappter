@@ -178,7 +178,7 @@ export class PythonAgent extends BasicAgent {
 
   /** What it wants known before every answer, as a memory agent does. One that is slow or fails is left out of this answer. */
   async systemContext(): Promise<string | undefined> {
-    if (!this.tells) return;
+    if (!this.tells || this.metadata.for_owner && forMember()) return; // A chat of somebody else is looked at where this is called.
     const outside = elsewhere() || !!byItself.getStore(), stands = this.source(), key = `${this.file} ${this.name} ${outside} ${!!forMember()}`; // Each hears their own: the owner, a chat, a computer of the pack.
     if (stands === '') return; // Nothing lies there, so no Python is started for it.
     const before = stands && toldLast.get(key);

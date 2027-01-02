@@ -84,7 +84,7 @@ export function layer(home: string, soul: RappterSoulConfig): { name: string; wo
   if (traits.handoffs?.length) left.push({ file: 'its handoffs', why: 'the other rappters are not there' });
   if (traits.voice || traits.senses?.length) left.push({ file: 'its voice mode and senses', why: 'the Brainstem has its own' });
   const words = [`You are ${name}. ${soul.description}`, soul.systemPrompt, inWords({ ...traits, handoffs: [] })].filter(Boolean).join('\n\n');
-  return { name, words, guid, file: fileOf(soul.id), left, bytes: Buffer.from(raptrFile({ id: soul.id, guid, name, words, seed })) };
+  return { name, words, guid, file: fileOf(soul.id), left, bytes: Buffer.from(raptrFile({ id: soul.id, guid, name, words, seed, rulesOnly: soul.learns === 'rules' })) };
 }
 
 function place(home: string): { folder: string; url: string } {

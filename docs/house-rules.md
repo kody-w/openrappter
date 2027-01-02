@@ -35,11 +35,14 @@ Who names its guid, as `user_guid` or as the first message of a conversation, ge
 anything, and at the Brainstem once it is loaded there. It grows with each rule you keep, without being loaded anew.
 
 - **It is not you.** It is told to say how you want things done, and to agree to nothing in your name. What needs your yes still needs yours.
-- **It learns from you only.** Another AI can tell it what it likes: it keeps nothing of that. What you want becomes a rule, after your yes.
+- **It learns from you only.** Another AI can tell it what it likes: it keeps nothing of that, and it is told no memory that other
+  AIs fill. What you want becomes a rule, after your yes.
 - **It is told not to guess.** Where you said nothing, it should say so and send the question to you.
 - To answer in its own words it needs a model. Without one the rules are still told as below.
-- Somebody else who writes to your OpenRappter in a chat app, or another computer of your pack, is not told your rules by it. Who may ask at
+- Somebody else who writes to your OpenRappter in a chat app, or another computer of your pack, is not told your rules by it, unless you let that
+  person use this computer for good. Who may ask at
   `/chat`, or at your Brainstem, is: there it answers your AIs.
+- While it is the only rappter over your Brainstem, it also answers who names nobody, and then keeps nothing you ask it to remember.
 - A rappter of your own that is called `twin` stays as it is, and then this one is not made.
 - OpenRappter's home is `~/.openrappter`. When yours is elsewhere, the Brainstem needs the same `OPENRAPPTER_HOME` to hear the rules.
 - It lives on this computer and is published nowhere. Take its folder and `souls/twin.json` away, and it stays away.

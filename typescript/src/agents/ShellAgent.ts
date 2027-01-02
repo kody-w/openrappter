@@ -288,7 +288,7 @@ export class ShellAgent extends BasicAgent {
     if (!await isProtectedFile(resolvedPath)) return undefined;
     return JSON.stringify({ status: 'error', blocked: true,
       message: inGitFolder(resolvedPath) ? `Not written: ${resolvedPath} is in a repository's own .git folder, where git keeps what it starts. Use git commands.`
-        : `Not written: ${resolvedPath} belongs to OpenRappter itself (approvals, settings, sign-ins, code). Only its owner changes that; use the workspace folder.` });
+        : `Not written: ${resolvedPath} belongs to OpenRappter itself or to your Brainstem (approvals, settings, sign-ins, code). Only its owner changes that; use the workspace folder.` });
   }
 
   private async editFile(filePath: string, old: string, neu: string, all: boolean): Promise<string> {

@@ -332,8 +332,8 @@ class ShellAgent(BasicAgent):
         return json.dumps({
             "status": "error",
             "blocked": True,
-            "message": f"Not written: {p} belongs to OpenRappter itself (approvals, settings, "
-                       "sign-ins, code) or is in a repository's own .git folder. Only the owner "
+            "message": f"Not written: {p} belongs to OpenRappter itself or to your Brainstem (approvals, "
+                       "settings, sign-ins, code) or is in a repository's own .git folder. Only the owner "
                        "changes that; use the workspace folder, or git commands."
         })
 

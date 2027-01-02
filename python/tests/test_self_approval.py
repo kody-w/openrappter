@@ -17,7 +17,7 @@ from openrappter.security.exec_safety import ExecSafety
 from openrappter.security.git_places import as_place, git_place
 from openrappter.security.git_safety import shell_words
 from openrappter.security import protected_files as guard
-from openrappter.security.protected_files import is_protected_file, one_spelling, unplaced
+from openrappter.security.protected_files import holds_protected, is_protected_file, one_spelling, unplaced
 
 
 @pytest.fixture
@@ -52,6 +52,19 @@ def test_nothing_in_the_home_but_the_workspace(home, monkeypatch):
     assert write(home / "workspace" / "deep" / "notes.md")["status"] == "success"
     monkeypatch.setenv("OPENRAPPTER_NEEDS_DIR", str(home / "elsewhere"))
     assert write(home / "elsewhere" / "a.answer.json")["blocked"]
+
+
+def test_nothing_in_the_brainstem(home, monkeypatch):
+    monkeypatch.setenv("OPENRAPPTER_HOME", str(home / ".openrappter"))
+    monkeypatch.delenv("AGENTS_PATH", raising=False)
+    kernel, mine = home / ".brainstem" / "src" / "rapp_brainstem", home / "my-agents"
+    for file in ("agents/x_agent.py", "soul.md", ".brainstem_data/rooms/a/home.json"):
+        assert is_protected_file(kernel / file), file
+    assert not is_protected_file(mine / "x_agent.py") and not is_protected_file(home / ".brainstem-notes" / "a.md")
+    kernel.mkdir(parents=True)
+    (kernel / ".env").write_text(f"AGENTS_PATH={mine}\n", encoding="utf-8")
+    assert is_protected_file(mine / "x_agent.py")
+    assert holds_protected(home)
 
 
 def test_no_file_the_settings_name_and_not_the_running_code(home, monkeypatch, tmp_path_factory):

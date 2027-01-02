@@ -92,13 +92,29 @@ def in_git_folder(path) -> bool:
     return False
 
 
+def _brainstem() -> list:
+    """The Brainstem's folder, and the one with its agents when its settings name another. It runs each agent file that lies there."""
+    own, plain = os.path.abspath(os.getenv('OPENRAPPTER_HOME') or '.'), os.path.join(os.path.expanduser('~'), '.brainstem')
+    root = os.path.join(os.path.dirname(own), '.brainstem') if os.path.basename(own) == '.openrappter' else plain
+    kernel, set_ = os.path.join(root, 'src', 'rapp_brainstem'), os.getenv('AGENTS_PATH')
+    try:
+        with open(os.path.join(kernel, '.env'), encoding='utf-8') as f:
+            for line in f:
+                name, _, value = line.strip().partition('=')
+                if re.sub(r'^export\s+', '', name).strip() == 'AGENTS_PATH':
+                    set_ = value.strip().strip('"\'') or set_
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    return [_real(place) for place in [root, plain] + ([os.path.join(kernel, os.path.expanduser(set_))] if set_ else [])]
+
+
 def holds_protected(folder) -> bool:
-    """Whether the OpenRappter home, its cards or the running code lie somewhere below a folder."""
+    """Whether the OpenRappter home, the Brainstem, its cards or the running code lie somewhere below a folder."""
     try:
         at = _real(folder)
         if unplaced(at):
             return True
-        places = [home_dir(), _CODE] + ([os.environ['OPENRAPPTER_NEEDS_DIR']] if os.getenv('OPENRAPPTER_NEEDS_DIR') else [])
+        places = [home_dir(), _CODE, *_brainstem()] + ([os.environ['OPENRAPPTER_NEEDS_DIR']] if os.getenv('OPENRAPPTER_NEEDS_DIR') else [])
         places = [_real(place) for place in places]
         return any(_within(place, at) or _lies_in(os.path.join(place, '.'), [at]) for place in places)
     except Exception:
@@ -131,10 +147,11 @@ def is_protected_file(path) -> bool:
             workspace = os.path.join(root, 'workspace')
             return at == workspace or not _within(at, workspace)
         code = _real(_CODE)
-        if _within(at, code):
+        brain = _brainstem()
+        if _within(at, code) or any(_within(at, folder) for folder in brain):
             return True
         workspace = os.path.join(root, 'workspace')
-        near = _lies_in(at, [root, os.path.join(root, 'needs'), code, workspace] + ([_real(needs)] if needs else []))
+        near = _lies_in(at, [root, os.path.join(root, 'needs'), code, workspace, *brain] + ([_real(needs)] if needs else []))
         return near is not None and near != workspace
     except Exception:
         return True

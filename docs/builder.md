@@ -63,6 +63,11 @@ What it must not touch.
   13 steps lay waiting. So after three faults one step goes first, inside the same `perDay`. A test that fails on `main` itself goes before it, until that fault was tried.
 - **The change takes the file away.** What lies in `growth/` is what is still open, and the branch `build/<id>` says who is at it.
 - **It never merges one by itself**, also with `--merge`: somebody else judges whether this is the growth that was meant.
+- **What became of one that did not work out** is in an open issue, "Step of growth not built: `growth/<name>.md`": the writer says that no
+  change is right, or no good change came out after all rounds, and why. Each step has one at most, written by the account the builder works
+  with. While it is open, builders with that account leave the step. To give it another try, close the issue and change the first line of
+  the step. There is none when the machine, the network or an assistant failed, when the time was up first, or when somebody stopped the
+  build. A reason that names something private stays in `build/state.json` on that machine, and the issue says so. An issue never becomes work.
 - It takes the usual road (writer, checks, reader, breaker, live run) inside `perDay`, once. For another try, change the first line.
 - `raptr builder` names a file that lacks a part. Off until the owner turns it on, like the rest: AI does more by itself with it.
   `raptr builder on` sets everything anew, so name `--grow` each time. `builder run <id>` builds a step also while it is off.

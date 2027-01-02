@@ -169,3 +169,21 @@ fn a_sign_in_made_here_is_renewed_before_it_runs_out() {
     assert!(kept.contains("ghu_secondsecond") && kept.contains("ghr_secondsecond"));
     let _ = std::fs::remove_dir_all(own);
 }
+
+/// A renewal and a sign-in that end at the same moment: both are saved, and the file is always a whole one. The part that renews
+/// works only once, so one that is not written down means signing in again.
+#[test]
+fn two_sign_ins_saved_at_once_are_both_saved() {
+    let own = std::env::temp_dir().join(format!("login-at-once-{}", std::process::id()));
+    for n in 0..60 {
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|s| for who in 0..4 { let (own, start) = (&own, &start); s.spawn(move || {
+            start.wait();
+            save_sign_in(own, &format!("ghu_{who}"), Some(&format!("ghr_{who}"))).unwrap_or_else(|e| panic!("round {n}: {e}"));
+        }); });
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(own.join(".copilot_token")).unwrap()).unwrap();
+        assert_eq!(v["access_token"].as_str().unwrap()[4..], v["refresh_token"].as_str().unwrap()[4..], "one whole sign-in");
+        assert_eq!(std::fs::read_dir(&own).unwrap().count(), 1, "no half file stays");
+    }
+    let _ = std::fs::remove_dir_all(&own);
+}

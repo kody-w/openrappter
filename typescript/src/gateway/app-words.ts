@@ -9,3 +9,5 @@ export const asTheAiReads = (message: string): string => message.replace(SHORT, 
 export const asTheySaid = (message: string): string => message
   .replace(/^\(Your owner named you [^\n]{1,200} in the notch\.\)\n/, '')
   .replace(SHORT, '').replace(/\n\nWhat you say to me yourself: under \d{1,3} words, and nothing about that\. [^\n]*$/, '');
+/** Only what they ask, for who looks at its words: what stood in the window in front of them is somebody else's text. */
+export const theirQuestion = (message: string): string => asTheySaid(asTheySaid(message).split(/(?:\n\nBelow are the words in my front window: [^\n]*)?\n<window>\n/)[0]);

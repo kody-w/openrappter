@@ -44,5 +44,5 @@ it('opening costs no step of the work, and an agent that is called Tools stays i
   expect(opener(agents)).toBe('MoreTools');
   const { chat, sent } = start(3, [call('MoreTools', { names: ['Tool3', 'Tools'] }), call('Tool3'), call('Tools'), { content: 'done' }]), { content, agentLogs } = await chat.getResponse('go', undefined, undefined, 'a');
   expect([content, agentLogs.join().includes('Tools did it')]).toEqual(['done', true]); expect(sent[1]).toEqual(['MoreTools', 'Shell', 'Memory', 'Tool3', 'Tools']);
-  const forever = start(2, [call('MoreTools', { names: ['Tool3'] })]); expect((await forever.chat.getResponse('go', undefined, undefined, 'a')).content).toContain('I stopped here, after 2 steps'); expect(forever.sent).toHaveLength(5);
+  const forever = start(2, [call('MoreTools', { names: ['Tool3'] })]); expect((await forever.chat.getResponse('go', undefined, undefined, 'a')).content).toContain('I stopped here, after 2 steps'); expect(forever.sent.filter(tools => tools.length)).toHaveLength(5); expect(forever.sent.slice(5)).toEqual([[]]); // Then one last answer, without tools.
 });

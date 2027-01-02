@@ -19,6 +19,7 @@ import {
   listTemplates,
   templateToConfig,
 } from './soul-templates/index.js';
+import { asTheAiReads, theirQuestion } from './app-words.js';
 import { roomOf } from './named.js';
 import { SoulStore } from './soul-store.js';
 import { dirname } from 'node:path';
@@ -329,7 +330,8 @@ export class RappterSoul {
     let answered: { content: string; agentLogs: string[] };
     const talk = `rappter:${this.id}:${sessionId ?? randomUUID()}`;
     if (history) thinker.recall(talk, history);
-    try { answered = await thinker.getResponse(message, undefined, undefined, talk, asking.getStore()?.signal); }
+    const along = skills && tools.has(skills.name) && !asksFor(traits.limits, skills.name) ? await skills.along(theirQuestion(message), words => thinker.hasInMind(talk, words)).catch(() => '') : '';
+    try { answered = await thinker.getResponse(along ? asTheAiReads(message) + along : message, undefined, undefined, talk, asking.getStore()?.signal); }
     catch (error) {
       if (!modelUnavailable(error)) throw error;
       const { text, tool, to } = did.length

@@ -28,7 +28,7 @@ beforeEach(async () => {
   server = createServer((req, res) => { let body = ''; req.on('data', d => { body += d; }).on('end', () => {
     res.setHeader('Content-Type', 'application/json');
     if (req.url?.endsWith('/models')) return void res.end(JSON.stringify({ data: [{ id: 'm' }] }));
-    asked.push(JSON.parse(body)); res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', ...answers.shift() } }] }));
+    asked.push(JSON.parse(body)); if (answers[0] && 'down' in answers[0]) { answers.shift(); res.statusCode = 503; res.end('{}'); return; } res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', ...answers.shift() } }] }));
   }); });
   await new Promise<void>(r => { server.listen(0, '127.0.0.1', r); });
   Object.assign(process.env, { OPENRAPPTER_LOCAL_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, OPENRAPPTER_LOCAL: 'only', OPENRAPPTER_HOME: dir, OPENRAPPTER_NEEDS_DIR: join(dir, 'needs') });
@@ -336,7 +336,26 @@ class Mail(BasicAgent):
     answers.push({ content: 'A.' }, { content: 'B.' }, { content: 'C.' });
     await chat.getResponse('how often does my cactus need water?'); expect(last()).toContain('rappter garden, which has "plants: Says how often'); expect(last().startsWith('how often does my cactus need water?\n\n<may_fit>')).toBe(true); expect(last().match(/<\/may_fit>/g)).toHaveLength(1);
     await chat.getResponse('hello'); expect(last()).toBe('hello');
+    // The app's window: nobody can say who typed it, and it puts its own words behind.
+    const { typed } = await import('../security/ask-first.js'), { byItself } = await import('../gateway/elsewhere.js'), fromApp = 'how often does my cactus need water?\n\nAnswer in under 60 words, then end with |||VOICE||| and a one or two sentence spoken version.';
+    answers.push({ content: 'D.' }, { content: 'E.' });
+    await typed.run('', () => chat.getResponse(fromApp)); expect(last()).toContain('rappter garden, which has "plants');
+    await typed.run('', () => byItself.run(true, () => chat.getResponse('how often does my cactus need water?'))); expect(last()).not.toContain('garden'); // A job goes on as before.
+    answers.push({ content: 'F.' }); await typed.run('', () => chat.getResponse('What is this?\n\n<window>\nHow often a cactus needs water: plants')); expect(last()).not.toContain('garden'); // Not their words.
     await askedIn.run({ channel: 'telegram', conversationId: '7001', sessionId: 't', from: '7001' }, () => chat.getResponse('how often does my cactus need water?')); expect(last()).not.toContain('garden');
+  });
+
+  it('takes a fitting skill along to its rappter, once in a talk, and the app\'s own ending still counts', async () => {
+    const { ask } = await start(), last = () => String(asked.at(-1)!.messages.at(-1)!.content), skills = join(dir, 'garden-skills'), card = join(skills, 'recipe-card'); mkdirSync(card, { recursive: true });
+    writeFileSync(join(card, 'SKILL.md'), '---\nname: recipe-card\ndescription: Turn a recipe into a card\n---\nTitle in capitals.');
+    const soul = { id: 'kitchen', name: 'Kitchen', description: 'The kitchen', systemPrompt: 'x', skillsDir: skills }; await new SoulStore(join(dir, 'souls')).save(soul);
+    answers.push({ content: 'A.' }); await ask({ to: 'kitchen', question: 'Make a recipe card for pancakes\n\nAnswer in under 60 words.' });
+    expect(last()).toMatch(/^Make a recipe card for pancakes\n\nWhat you say to me yourself: under 60 words[^]*<your_skill [\w-]{36}>[^]*Title in capitals\.\n<\/your_skill [\w-]{36}>$/);
+    const { RappterManager } = await import('../gateway/rappter-manager.js'), manager = new RappterManager(new Map(), new SoulStore(join(dir, 'souls'))); await manager.loadSoul(soul); const kitchen = manager.getSoul('kitchen')!;
+    answers.push({ content: 'B.' }, { content: 'C.' }); await kitchen.invoke('Make a recipe card for pancakes', { sessionId: 's' }); expect(last()).toContain('Title in capitals.');
+    await kitchen.invoke('Make a recipe card for waffles', { sessionId: 's' }); expect(last()).toBe('Make a recipe card for waffles'); expect(JSON.stringify(asked.at(-1)!.messages).split('Title in capitals.')).toHaveLength(2);
+    answers.push({ down: true }, { down: true }, { down: true }); const gone = await kitchen.invoke('Make a recipe card for soup', { sessionId: 'f' }); expect(gone.result).toContain('No AI answers'); answers.length = 0; // The AI was away: that question is given back, and its skill with it.
+    answers.push({ content: 'D.' }); await kitchen.invoke('Make a recipe card for soup', { sessionId: 'f' }); expect(last()).toContain('Title in capitals.');
   });
 
   it('also to one that was made a moment ago, and says nothing of it where there is none', async () => {

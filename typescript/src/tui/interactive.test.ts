@@ -42,6 +42,15 @@ beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'talk-')); vi.stubEnv('TERM
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
 
 describe('the conversation in the terminal', () => {
+  it.each([['', 'Dear Ben, thank you.'], ['Let me look.', 'Let me look.']])('says that it stopped when its steps are used up, also under what it said (%s)', async (before, shows) => {
+    const { Assistant: Real } = await import('../agents/Assistant.js'), { BasicAgent } = await import('../agents/BasicAgent.js');
+    class Look extends BasicAgent { constructor() { super('Look', { name: 'Look', description: 'looks', parameters: { type: 'object', properties: {}, required: [] } }); } async perform() { return JSON.stringify({ status: 'success', message: 'nothing' }); } }
+    const real = new Real(new Map([['Look', new Look()]]) as never, { model: 'x', maxToolRounds: 2, workspaceDir: join(home, 'work') }); let n = 0;
+    (real as unknown as { provider: unknown }).provider = { chat: async () => ({ content: 'Dear Ben, thank you.\n|||VOICE|||\nIt is written.' }), async *chatStream() { if (before) yield { content: before, done: false }; yield { tool_calls: [{ index: 0, id: `c${n++}`, type: 'function', function: { name: 'Look', arguments: '{}' } }], done: false }; yield { done: true }; } };
+    const { out } = await talk(async type => { await type('a note to Ben'); await type('\r'); await type(''); await type(''); }, { getResponseStreaming: (...all: Streams) => real.getResponseStreaming(...all) });
+    expect(out).toContain(shows); expect(out).toContain('I stopped here, after 2 steps'); expect(out).not.toContain('VOICE');
+  });
+
   it('shows the answer as it comes, what is done meanwhile, and keeps it to go on with', async () => {
     const getResponseStreaming = vi.fn(async (...[, onDelta, , , hear]: Streams) => {
       onDelta('I look.\n'); hear!({ tool: 'Shell', args: { action: 'edit', path: 'a.txt', old_text: 'hi', new_text: 'good day' } });

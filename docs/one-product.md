@@ -6,7 +6,7 @@
 
 Today two programs carry the name. Both are called OpenRappter, both answer to the command `openrappter`, and both write into
 `~/.openrappter`. Somebody who installs both gets two assistants that do not know each other. This page says how they become
-one. It replaces the part of [which OpenRappter is which](../changes/which-openrappter.md) that sends people to one or the other.
+one. It replaces the part of the README that sends people to one or the other.
 
 ## What there is
 

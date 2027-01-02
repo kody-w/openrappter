@@ -58,4 +58,16 @@ h = t / "co"; (h / "habits").mkdir(parents=True); hab2 = h / "habits"
 (hab2 / "habits.json").write_text(json.dumps([B])); (hab2 / "seen.json").write_text(json.dumps(["9"]))
 rc, o = run("tick", {"home": str(h), "user_home": str(t), "hour": 9})
 check("c: old list seen read safely (no repeat)", rc == 0 and isinstance(o, dict) and o["say"] == [])
+# (d) what the person reads
+def reply(home, text): return run("after_reply", {"home": str(home), "reply": text})[1]["reply"]
+h = t / "d"
+for r, words in [({"watch": "new_files", "at": "Desktop", "say": "{n} new files on the desk."}, "New habit: I tell you when new files land in Desktop."),
+                 ({"watch": "hour", "at": "9am", "say": "Water the plants"}, 'New habit: at 9:00 I say "Water the plants".'),
+                 ({"watch": "idle_minutes", "at": "30", "say": "Stretch?"}, 'New habit: after 30 minutes without a break I say "Stretch?".')]:
+    line = "REFLEX " + json.dumps(r)
+    check(f"d: {r['watch']} is told in plain words", reply(h, "Done.\n" + line) == "Done.\n\n" + words)
+    check(f"d: {r['watch']} said again is no news", reply(h, "Done.\n" + line) == "Done.")
+check("d: one that was there from the start is no news", reply(t / "d2", 'Hi.\nREFLEX {"watch": "new_files", "at": "Downloads", "say": "{n} new files landed in Downloads."}') == "Hi.")
+check("d: an answer is never left empty", "there already" in reply(h, line))
+_, o = run("set", {"home": str(h), **r}); check("d: set again is fine", o["ok"] and len(o["habits"]) == 5)
 print(f"{sum(res)}/{len(res)}"); sys.exit(0 if all(res) else 1)

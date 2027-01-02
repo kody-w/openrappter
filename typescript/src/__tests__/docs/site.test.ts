@@ -181,7 +181,8 @@ describe('Navigation consistency', () => {
       });
 
       it('says which OpenRappter it is about, and where the app is', () => {
-        expect(doc.body.textContent).toMatch(/version 3/);
+        expect(doc.body.textContent).toMatch(/in the terminal/);
+        expect(doc.body.textContent).not.toMatch(/version 3|OpenRappter 4/); // One product, one number.
         expect(Array.from(doc.querySelectorAll('a')).some(a => a.getAttribute('href') === 'https://kody-w.github.io/openrappter/')).toBe(true);
         expect(readDoc(file)).not.toContain('OpenRappter-Bar-1.8.0.dmg');
       });

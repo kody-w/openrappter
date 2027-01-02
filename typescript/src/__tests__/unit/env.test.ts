@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
-import { changeEnv, loadEnv, saveEnv, loadConfig, saveConfig, configFault, changeConfig } from '../../env.js';
+import { changeEnv, keepModel, loadEnv, saveEnv, loadConfig, saveConfig, configFault, changeConfig } from '../../env.js';
 
 let tmpDir: string;
 
@@ -226,5 +226,15 @@ describe('changeEnv', () => {
     await fs.mkdir(folder); await fs.writeFile(file, 'A=1\n'); await fs.chmod(folder, 0o500);
     try { await changeEnv({ B: '2' }, file); expect(await loadEnv(file)).toEqual({ A: '1', B: '2' }); }
     finally { await fs.chmod(folder, 0o700); }
+  });
+
+  it('a chosen model counts at once for what starts outside the chat, also when another was chosen before', async () => {
+    const file = path.join(tmpDir, '.env'); vi.stubEnv('OPENRAPPTER_MODEL', 'first');
+    try {
+      await keepModel('second', file);
+      for (const [key, value] of Object.entries(await loadEnv(file))) process.env[key] ??= value; // As a rappter in a job reads it.
+      expect(process.env.OPENRAPPTER_MODEL).toBe('second');
+      expect(await loadEnv(file)).toEqual({ OPENRAPPTER_MODEL: 'second' });
+    } finally { vi.unstubAllEnvs(); }
   });
 });

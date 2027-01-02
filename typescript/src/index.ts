@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url';
 import { AgentRegistry } from './agents/index.js';
 import { stayForCards } from './agents/python.js';
 import type { AgentInfo } from './agents/types.js';
-import { changeEnv, ensureHomeDir, loadEnv, loadConfig, saveConfig, configFault, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
+import { changeEnv, keepModel, ensureHomeDir, loadEnv, loadConfig, saveConfig, configFault, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
 import { autoAuthIfNeeded, lastTokenWasChecked, resolveGithubToken, watchSignIn } from './copilot-check.js';
 import { closedNow, saysClosed } from './providers/closed-note.js';
 import { chat, displayResult, isError, resetChatProvider, unanswered } from './chat.js';
@@ -801,7 +801,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
     // Persist to .env so it survives restarts
     try {
-      await changeEnv({ OPENRAPPTER_MODEL: params.model });
+      await keepModel(params.model);
     } catch { /* non-fatal — runtime switch still works */ }
 
     log(`${EMOJI} Model switched: ${oldModel} → ${params.model}`);

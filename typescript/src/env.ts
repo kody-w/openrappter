@@ -135,3 +135,9 @@ export async function configFault(filePath: string = CONFIG_FILE): Promise<strin
   try { return readSettings(await fs.readFile(filePath, 'utf-8')).fault; }
   catch (error) { const { code } = error as NodeJS.ErrnoException; return code === 'ENOENT' ? undefined : code ?? 'it cannot be opened'; }
 }
+
+/** The model the person chose: from now on for whoever starts here outside that chat as well, such as a rappter in a job, and after a restart. */
+export function keepModel(model: string, filePath: string = ENV_FILE): Promise<void> {
+  process.env.OPENRAPPTER_MODEL = model;
+  return changeEnv({ OPENRAPPTER_MODEL: model }, filePath);
+}

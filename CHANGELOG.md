@@ -353,6 +353,8 @@ New changes are written in [changes/](changes/README.md), one file each, and mov
 
 ### Fixed
 
+- In the app, a renewed GitHub sign-in is saved also when another sign-in is saved at the same moment, or when another program on Windows has the file open just then. Before, it could be lost, and you had to sign in again.
+- The app no longer says for a moment that you are not signed in to GitHub when one of your sign-ins ran out and another one is good. Two looks at the start could put the one that ran out back in its place, and on Windows the good one was not written down while another program read the file.
 - **A separate browser opened while the last one was closing can be closed again.** It used to stay until the gateway ended. A site that answers with a protocol nobody asked for is reported at once instead of never.
 - **A paired machine that is busy no longer counts as a fault of this one.** When it asked for a pause, that was logged as a warning, which could become work for the builder. It is still in the log.
 - Health called "not busy" a failure, every channel counted as set up, and the version shown was an old one.

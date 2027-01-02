@@ -5,7 +5,7 @@ Say once how you want things done, and OpenRappter and your rappters hear it fro
 > From now on, answer me in short sentences.
 
 OpenRappter shows you the sentence on a card. After your yes it is kept, and told with every message of yours. Other people who write to your
-OpenRappter do not get it told.
+OpenRappter do not get it told, unless you let them use this computer for good.
 
 ## One rule, one file
 

@@ -13,6 +13,9 @@ assert "host: studio" in asks("RemoteControl", command="df -h", host="studio")[1
 for gap in ("\u3164", "\u2800", "\u00a0", "\ud800"): assert "\\u{%x}" % ord(gap) in asks("RemoteControl", command="ls" + gap + "; rm x")[1], ascii(gap)
 far = asks("RemoteControl", command="ls" + " " * 900 + "\n  " * 300 + "; rm x")[1]; assert "(900 spaces)" in far and "empty lines)" in far and len(far) < 200, far
 for mix in (" \ufe0f" * 300, "\n\u034f" * 200, " \u17b4" * 300): a = asks("RemoteControl", command="ls" + mix + "; rm x"); assert "\\u{" in a[1], ascii(mix[:4])
+for said, real in ((1, 5), ("0", 60), (99999, 1440), ("x", 60), (None, 60)): assert "every %d minutes" % real in asks("KeepAnEye", action="look", ability="Boiler", minutes=said)[1], said
+eye = asks("KeepAnEye", action="look", ability="Boiler", minutes=30); assert "Boiler" in eye[0] and "every 30 minutes" in eye[1] and asks("KeepAnEye", action="anything", ability="x")
+assert not asks("KeepAnEye", action="list") and not asks("KeepAnEye", action="stop", ability="Boiler")
 love = "\u2764\ufe0f \U0001f468\u200d\U0001f469 see you"; assert love in asks("iMessage", recipient="Sam", message=love)[1]
 assert "sandbox: False" in asks("ClaudeCode", task="x", sandbox=False)[1]
 assert "\\u{202e}" in asks("RemoteControl", command="rm a\u202eb")[1] and "\\u{200b}" in asks("ClaudeCode", task="a\u200bb")[1]

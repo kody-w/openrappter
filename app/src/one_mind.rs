@@ -101,7 +101,7 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
     crate::brainstem::copy_kernel(&s.brainstem, &root)?;
     // Its own hands first, always those of this version: an older OpenRappter may have left its own of the same name in the
     // person's Brainstem, and that one would come along below and stand in the way of every later one.
-    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FIND, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR, crate::mind::MAKE_FILE, crate::mind::CHANGE_FILE, crate::mind::WORK_IT_OUT, crate::mind::PAST_TALKS, crate::mind::DRAFT_MAIL, crate::mind::PHOTO, crate::mind::CHANCE, crate::mind::SHOW_WHERE, crate::mind::PRESS].into_iter().chain(crate::mind::hands()) {
+    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FIND, crate::mind::KEEP_AN_EYE, crate::mind::THIS_COMPUTER, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR, crate::mind::MAKE_FILE, crate::mind::CHANGE_FILE, crate::mind::WORK_IT_OUT, crate::mind::PAST_TALKS, crate::mind::DRAFT_MAIL, crate::mind::PHOTO, crate::mind::CHANCE, crate::mind::SHOW_WHERE, crate::mind::PRESS].into_iter().chain(crate::mind::hands()) {
         if std::fs::read_to_string(root.join("agents").join(name)).ok().as_deref() != Some(words) { std::fs::write(root.join("agents").join(name), words).map_err(say)?; }
     }
     crate::estate::drop_copies(&s.home, &s.brainstem, &root.join("agents"), &crate::mind::hands().map(|(n, _)| n));

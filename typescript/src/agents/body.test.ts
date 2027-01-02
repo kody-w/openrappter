@@ -313,7 +313,10 @@ for (const real of [false, true]) (real && spawnSync('age', ['--version']).error
 
   const first = readFileSync(key); unlinkSync(key); // Gone before anything was stored: still a lock.
   expect((await ask('ColdStore', { action: 'store', query: 'letters' })).message).toMatch(/put the key back/); expect((await ask('ColdStore', { action: 'lock' })).message).toMatch(/put the key back/);
+  const lock = join(home, '.cold-store', 'lock.txt'), chosen = readFileSync(lock, 'utf8'); writeFileSync(lock, ''); // Cut off by a full disk.
+  expect((await ask('ColdStore', { action: 'store', query: 'letters' })).message).toMatch(/put the key back/); writeFileSync(lock, chosen);
   spawnSync('age-keygen', ['-o', key]); expect((await ask('ColdStore', { action: 'store', query: 'letters' })).message).toMatch(/another key/); writeFileSync(key, first);
+  unlinkSync(lock); await ask('ColdStore', { action: 'lock' }); expect(readFileSync(lock, 'utf8')).toBe(chosen); // Never written: made good.
   put(join(home, 'copies', 'notes.txt'), `mine\nAGE-SECRET-${'KEY-1'}${'Q'.repeat(58)}\n`);
   expect((await yes('ColdStore', { action: 'store', query: 'copies' })).message).toMatch(/looks like a key/);
 

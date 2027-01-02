@@ -61,7 +61,7 @@ QUIET_DAYS, BIG = 14, 0.3 * GB
 NOT_THESE = {"Library", "Applications", "Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Public", "AppData", "snap", "Dropbox", "OneDrive", "Google Drive"}
 KEY_NAME = re.compile(r"(^\.env($|\.)|\.env$|credential|passw(or)?[dt]|keychain|(^|[._-])(secrets?|(access|auth|api|bearer)?[._-]?tokens?)($|[._-])"
                       r"|^[._]netrc$|^\.(pypirc|pgpass|aws|ssh|gnupg|kube)$|^id_(rsa|dsa|ecdsa|ed25519)|\.(pem|p12|pfx|key|kdbx|age|ppk|jks)$)", re.I)
-KEY_TEXT = re.compile(rb"""-----BEGIN [A-Z ]*PRIVATE KEY|AGE-SECRET-KEY-1[A-Z0-9]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bsk-[A-Za-z0-9_-]{24,}|\bAKIA[0-9A-Z]{16}\b|\bnpm_[A-Za-z0-9]{36}|\b[rs]k_live_[A-Za-z0-9]{16,}|\bglpat-[A-Za-z0-9_-]{20,}|\bhf_[A-Za-z0-9]{30,}|\bAIza[A-Za-z0-9_-]{35}|(?i:aws_secret_access_key|_authtoken|db_password)[\"']?\s*[=:]\s*[\"']?[^\s$<{\"']{6,}|\bxox[abprs]-[A-Za-z0-9-]{20,}""")
+KEY_TEXT = re.compile(rb"""-----BEGIN [A-Z ]*PRIVATE KEY|AGE-SECRET-KEY-(PQ-)?1[A-Z0-9]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bsk-[A-Za-z0-9_-]{24,}|\bAKIA[0-9A-Z]{16}\b|\bnpm_[A-Za-z0-9]{36}|\b[rs]k_live_[A-Za-z0-9]{16,}|\bglpat-[A-Za-z0-9_-]{20,}|\bhf_[A-Za-z0-9]{30,}|\bAIza[A-Za-z0-9_-]{35}|(?i:aws_secret_access_key|_authtoken|db_password)[\"']?\s*[=:]\s*[\"']?[^\s$<{\"']{6,}|\bxox[abprs]-[A-Za-z0-9-]{20,}""")
 
 
 class Held(Exception):
@@ -300,15 +300,30 @@ def my_keys():
 def the_lock():
     """The public half that new folders are locked with. None: no lock was ever chosen. It is written down by itself, so that a key that is
     gone or is another one stops the work, instead of letting folders go up unlocked or locked with something that is on no paper."""
-    chosen = own("lock.txt").read_text(encoding="utf-8").strip() if own("lock.txt").exists() else next((n["lock"] for n in reversed(stored()) if n.get("lock")), None)
+    there = own("lock.txt").exists()  # Also when it is empty, which a full disk can leave behind.
+    written = own("lock.txt").read_text(encoding="utf-8").strip() if there else ""
+    chosen = written or next((n["lock"] for n in reversed(stored()) if n.get("lock")), None)
     if not lock_key().exists():
-        if chosen:
+        if chosen or there:
             raise Held(f"Your lock's key is not here any more. Open your sheets at {DECODER} and put the key back into {lock_key()} first.")
         return None
     keys = my_keys()
     if chosen and chosen not in keys:
         raise Held(f"{lock_key()} holds another key than the one your lock was made with. Put the right one back first.")
-    return chosen or keys[-1]
+    chosen = chosen or keys[-1]
+    if not written:
+        write_lock(chosen)
+    return chosen
+
+
+def write_lock(public):
+    """Whole or not at all."""
+    new = own("lock.txt.new")
+    with open(new, "w", encoding="utf-8") as f:
+        f.write(public + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(new, own("lock.txt"))
 
 
 def opens(lock):
@@ -704,7 +719,7 @@ class ColdStoreAgent(BasicAgent):
         note = store(folder, files, repo, lock)
         try:
             if lock and the_lock() != lock:  # A copy that nobody can open is none.
-                raise Held("its key is not here any more")
+                raise Held("its key is not here any more, and without it the copy can't be opened. Don't delete the folder until the key is back")
             to_trash(folder, files)
         except (Held, OSError) as e:
             if member():
@@ -725,7 +740,7 @@ class ColdStoreAgent(BasicAgent):
             return question
         run("age-keygen", "-o", lock_key())
         os.chmod(lock_key(), 0o600)
-        own("lock.txt").write_text(my_keys()[-1] + "\n", encoding="utf-8")
+        write_lock(my_keys()[-1])
         return answer(f"New folders are locked from now on. The key lies in {lock_key()}, and only there. Put it on paper today: open {DECODER}, choose \"Make private sheets\", and paste the line that begins with AGE-SECRET-KEY. "
                       "One sheet and your chant open it, or any two sheets. Never paste the key into a chat.")
 

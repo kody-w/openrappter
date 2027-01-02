@@ -41,7 +41,27 @@ elif a[0] == "release":
             p = os.path.join(at, os.path.basename(a[3])); d = bytearray(open(p, "rb").read()); d[len(d) // 2] ^= 255; open(p, "wb").write(d)
     elif a[1] == "download": sys.stdout.buffer.write(open(os.path.join(at, opt("--pattern")), "rb").read())
     elif a[1] == "delete": shutil.rmtree(at)
+    elif a[1] == "edit" and os.environ.get("FAKE_LOSES"): os.remove(os.environ["FAKE_LOSES"])
 `;
+
+// The program age, as far as ColdStore uses it. It opens with the right key only, and notices damage.
+const AGE = `#!/usr/bin/env python3
+import hashlib, os, sys
+a = sys.argv[1:]
+pub = lambda key: "age1" + hashlib.sha256(key.encode()).hexdigest()[:20]
+if sys.argv[0].endswith("age-keygen"):
+    if a[0] == "-o": open(a[1], "x").write("TEST-KEY-" + os.urandom(8).hex())
+    else: print(pub(open(a[1]).read().strip()))
+    sys.exit()
+turn = lambda d, k: bytes(b ^ k for b in d)
+if a[0] == "-r":
+    d = sys.stdin.buffer.read(); sys.stdout.buffer.write(a[1].encode() + hashlib.sha256(d).digest() + turn(d, 90))
+else:
+    d, p = sys.stdin.buffer.read(), pub(open(a[2]).read().strip()).encode(); plain = turn(d[len(p) + 32:], 90)
+    if not d.startswith(p) or hashlib.sha256(plain).digest() != d[len(p):len(p) + 32]: sys.exit(1)
+    sys.stdout.buffer.write(plain)
+`;
+const fakeAge = () => { for (const name of ['age', 'age-keygen']) { writeFileSync(join(home, 'bin', name), AGE); chmodSync(join(home, 'bin', name), 0o755); } };
 
 let home: string, rapp: string, agents: Map<string, BasicAgent>;
 const OLD = new Date(Date.now() - 40 * 86_400_000);
@@ -278,6 +298,42 @@ posix('ColdStore stores in pieces, compares, moves to the Trash and brings back 
   expect(Math.round(lstatSync(join(folder, 'link')).mtimeMs)).toBe(1e12);
   expect(statSync(join(folder, 'in')).mode & 0o777).toBe(0o700);
   expect(readdirSync(home).filter(n => n.startsWith('.cold-store-'))).toEqual([]);
+}, 60_000);
+
+// With the real program too, where it is installed.
+for (const real of [false, true]) (real && spawnSync('age', ['--version']).error ? it.skip : posix)(`ColdStore with a lock sends nothing that can be read, and only its key opens it (${real ? 'real' : 'stand-in'} age)`, async () => {
+  if (!real) fakeAge();
+  const key = join(home, '.cold-store', 'lock-key.txt'), folder = join(home, 'letters'), text = 'dear diary '.repeat(9000);
+  const noise = Array.from({ length: 60000 }, (_, n) => `${n * 7919 % 100003}`).join(' ');
+  put(join(folder, 'to-grandma.txt'), text); put(join(folder, 'b.txt'), noise);
+  const made = await yes('ColdStore', { action: 'lock' });
+  expect(made.message).toMatch(/only there/); expect(statSync(key).mode & 0o777).toBe(0o600);
+  const secret = readFileSync(key, 'utf8').trim().split('\n').pop()!; expect(made.message).not.toContain(secret);
+  expect((await ask('ColdStore', { action: 'lock' })).message).toMatch(/already/); expect(readFileSync(key, 'utf8')).toContain(secret);
+
+  const first = readFileSync(key); unlinkSync(key); // Gone before anything was stored: still a lock.
+  expect((await ask('ColdStore', { action: 'store', query: 'letters' })).message).toMatch(/put the key back/); expect((await ask('ColdStore', { action: 'lock' })).message).toMatch(/put the key back/);
+  spawnSync('age-keygen', ['-o', key]); expect((await ask('ColdStore', { action: 'store', query: 'letters' })).message).toMatch(/another key/); writeFileSync(key, first);
+  put(join(home, 'copies', 'notes.txt'), `mine\nAGE-SECRET-${'KEY-1'}${'Q'.repeat(58)}\n`);
+  expect((await yes('ColdStore', { action: 'store', query: 'copies' })).message).toMatch(/looks like a key/);
+
+  vi.stubEnv('FAKE_DAMAGE', 'part-0002'); expect((await yes('ColdStore', { action: 'store', query: 'letters' })).status).toBe('error');
+  vi.stubEnv('FAKE_DAMAGE', ''); expect(existsSync(folder)).toBe(true); expect(readdirSync(join(home, 'gh', 'repo'))).toEqual([]);
+
+  vi.stubEnv('FAKE_LOSES', key); put(join(home, 'late', 'a.txt'), 'late'); expect((await yes('ColdStore', { action: 'store', query: 'late' })).message).toMatch(/still here too/); expect(existsSync(join(home, 'late', 'a.txt'))).toBe(true);
+  vi.stubEnv('FAKE_LOSES', ''); writeFileSync(key, first); rmSync(join(home, 'gh', 'repo'), { recursive: true }); mkdirSync(join(home, 'gh', 'repo'));
+
+  expect((await yes('ColdStore', { action: 'store', query: 'letters' })).message).toMatch(/is in the Trash/); expect(existsSync(folder)).toBe(false);
+  const [tag] = readdirSync(join(home, 'gh', 'repo')), at = join(home, 'gh', 'repo', tag), parts = readdirSync(at);
+  expect(parts.length).toBeGreaterThan(2);
+  for (const part of parts) { const sent = readFileSync(join(at, part)); expect(sent.includes('to-grandma')).toBe(false); expect(sent.subarray(0, 2).toString('hex')).not.toBe('1f8b'); }
+
+  const kept = readFileSync(key); unlinkSync(key); // Lost: nothing goes up unlocked instead, and no new key takes its place.
+  put(join(home, 'more', 'a.txt'), 'more'); if (real) { writeFileSync(key, `AGE-SECRET-${'KEY-1'}oops`); expect((await ask('ColdStore', { action: 'restore', query: tag })).message).toMatch(/not whole/); unlinkSync(key); }
+  for (const args of [{ action: 'restore', query: tag }, { action: 'store', query: 'more' }, { action: 'lock' }]) expect((await ask('ColdStore', args)).message).toMatch(/put the key back/);
+  spawnSync('age-keygen', ['-o', key]); expect((await ask('ColdStore', { action: 'restore', query: tag })).message).toMatch(/another key/);
+  appendFileSync(key, real ? kept : ''); if (!real) writeFileSync(key, kept); /* Two keys in one file do as well. */ expect((await ask('ColdStore', { action: 'restore', query: tag })).message).toMatch(/It is back/);
+  expect(readFileSync(join(folder, 'to-grandma.txt'), 'utf8')).toBe(text); expect(readFileSync(join(folder, 'b.txt'), 'utf8')).toBe(noise);
 }, 60_000);
 
 posix('where no card can be shown, a model cannot say yes for the person', () => {

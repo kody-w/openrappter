@@ -8,6 +8,7 @@ What keeps your work safe, in this order:
 4. It goes to the Trash, not away: the room comes back when you empty that.
 Kept are contents, links, dates and permissions. Finder tags and other extras of the system are not.
 It goes up in pieces, so that a full disk is no reason not to begin.
+With a lock (ColdStore lock) it goes up encrypted, by the program age, with a key that only this computer has until you put it on paper.
 """
 import hashlib
 import contextlib
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -59,7 +61,7 @@ QUIET_DAYS, BIG = 14, 0.3 * GB
 NOT_THESE = {"Library", "Applications", "Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Public", "AppData", "snap", "Dropbox", "OneDrive", "Google Drive"}
 KEY_NAME = re.compile(r"(^\.env($|\.)|\.env$|credential|passw(or)?[dt]|keychain|(^|[._-])(secrets?|(access|auth|api|bearer)?[._-]?tokens?)($|[._-])"
                       r"|^[._]netrc$|^\.(pypirc|pgpass|aws|ssh|gnupg|kube)$|^id_(rsa|dsa|ecdsa|ed25519)|\.(pem|p12|pfx|key|kdbx|age|ppk|jks)$)", re.I)
-KEY_TEXT = re.compile(rb"""-----BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bsk-[A-Za-z0-9_-]{24,}|\bAKIA[0-9A-Z]{16}\b|\bnpm_[A-Za-z0-9]{36}|\b[rs]k_live_[A-Za-z0-9]{16,}|\bglpat-[A-Za-z0-9_-]{20,}|\bhf_[A-Za-z0-9]{30,}|\bAIza[A-Za-z0-9_-]{35}|(?i:aws_secret_access_key|_authtoken|db_password)[\"']?\s*[=:]\s*[\"']?[^\s$<{\"']{6,}|\bxox[abprs]-[A-Za-z0-9-]{20,}""")
+KEY_TEXT = re.compile(rb"""-----BEGIN [A-Z ]*PRIVATE KEY|AGE-SECRET-KEY-(PQ-)?1[A-Z0-9]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bsk-[A-Za-z0-9_-]{24,}|\bAKIA[0-9A-Z]{16}\b|\bnpm_[A-Za-z0-9]{36}|\b[rs]k_live_[A-Za-z0-9]{16,}|\bglpat-[A-Za-z0-9_-]{20,}|\bhf_[A-Za-z0-9]{30,}|\bAIza[A-Za-z0-9_-]{35}|(?i:aws_secret_access_key|_authtoken|db_password)[\"']?\s*[=:]\s*[\"']?[^\s$<{\"']{6,}|\bxox[abprs]-[A-Za-z0-9-]{20,}""")
 
 
 class Held(Exception):
@@ -278,6 +280,150 @@ class Back(io.RawIOBase):
         super().close()
 
 
+DECODER = "https://kody-w.github.io/RAR/cards/creatures.html"
+
+
+def lock_key():
+    return own("lock-key.txt")
+
+
+def my_keys():
+    """The public half of each key in the file."""
+    if not (shutil.which("age") and shutil.which("age-keygen")):
+        raise Held("Your lock needs the program age, which is not here. Get it at https://github.com/FiloSottile/age")
+    try:
+        return run("age-keygen", "-y", lock_key()).split()
+    except Held:
+        raise Held(f"The key in {lock_key()} is not whole. It is one line that begins with AGE-SECRET-KEY-1, all in capitals.") from None
+
+
+def the_lock():
+    """The public half that new folders are locked with. None: no lock was ever chosen. It is written down by itself, so that a key that is
+    gone or is another one stops the work, instead of letting folders go up unlocked or locked with something that is on no paper."""
+    there = own("lock.txt").exists()  # Also when it is empty, which a full disk can leave behind.
+    written = own("lock.txt").read_text(encoding="utf-8").strip() if there else ""
+    chosen = written or next((n["lock"] for n in reversed(stored()) if n.get("lock")), None)
+    if not lock_key().exists():
+        if chosen or there:
+            raise Held(f"Your lock's key is not here any more. Open your sheets at {DECODER} and put the key back into {lock_key()} first.")
+        return None
+    keys = my_keys()
+    if chosen and chosen not in keys:
+        raise Held(f"{lock_key()} holds another key than the one your lock was made with. Put the right one back first.")
+    chosen = chosen or keys[-1]
+    if not written:
+        write_lock(chosen)
+    return chosen
+
+
+def write_lock(public):
+    """Whole or not at all."""
+    new = own("lock.txt.new")
+    with open(new, "w", encoding="utf-8") as f:
+        f.write(public + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(new, own("lock.txt"))
+
+
+def opens(lock):
+    """Before anything is fetched: is the key here that it was locked with?"""
+    if lock and not lock_key().exists():
+        raise Held(f"Its key is not here any more. Open your sheets at {DECODER} and put the key back into {lock_key()} first.")
+    if lock and lock not in my_keys():
+        raise Held(f"It was locked with another key than the one in {lock_key()}.")
+
+
+class Through(io.RawIOBase):
+    """A stream that age locks or opens on its way. One thread pumps, so that neither side waits for the other for ever."""
+    def __init__(self, other, lock=None):
+        self.other, self.wrong, self.writes = other, None, lock is not None
+        self.age = subprocess.Popen(["age", "-r", lock] if lock else ["age", "-d", "-i", str(lock_key())], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ENV)
+        self.pump = threading.Thread(target=self.move, daemon=True)
+        self.pump.start()
+
+    def move(self):
+        try:
+            if self.writes:
+                for data in iter(lambda: self.age.stdout.read(1 << 16), b""):  # Small, so that a piece ends where it should.
+                    self.other.write(data)
+            else:
+                for data in iter(lambda: self.other.read(1 << 20), b""):
+                    self.age.stdin.write(data)
+                self.age.stdin.close()
+        except (Held, OSError, ValueError, subprocess.SubprocessError) as e:
+            self.wrong = e
+            self.age.kill()
+
+    def writable(self):
+        return self.writes
+
+    def readable(self):
+        return not self.writes
+
+    def ended(self):
+        self.pump.join()
+        code = self.age.wait()
+        if isinstance(self.wrong, Held):
+            raise self.wrong
+        if code or self.wrong:
+            raise Held("The lock did not work" if self.writes else "The lock did not open: the key is another one, or the copy is damaged.")
+
+    def write(self, data):
+        try:
+            self.age.stdin.write(data)
+        except OSError:
+            self.ended()
+            raise
+        return len(data)
+
+    def readinto(self, into):
+        data = self.age.stdout.read(len(into))
+        into[:len(data)] = data
+        if not data:
+            self.ended()
+        return len(data)
+
+    def finish(self):
+        with contextlib.suppress(OSError):
+            self.age.stdin.close()
+        self.ended()
+        self.other.finish()
+
+    def close(self):
+        if not self.closed:
+            if self.age.poll() is None:
+                self.age.kill()
+            fetching = getattr(getattr(self.other, "raw", None), "now", None)
+            if fetching is not None:  # Else the thread waits for GitHub, and we for the thread.
+                fetching.kill()
+            self.pump.join()
+            self.age.wait()
+            for end in (self.age.stdin, self.age.stdout):
+                with contextlib.suppress(OSError):
+                    end.close()
+            if not self.writes:
+                self.other.close()
+        super().close()
+
+
+def sealed(data, lock, back=False):
+    """The list of files, which names them all, goes the same way as the files."""
+    if not lock:
+        return data
+    r = subprocess.run(["age", "-d", "-i", str(lock_key())] if back else ["age", "-r", lock], input=data, capture_output=True, env=ENV)
+    if r.returncode:
+        raise Held("The lock did not open: the key is another one, or the copy is damaged." if back else "The lock did not work.")
+    return r.stdout
+
+
+def the_list(repo, tag, lock):
+    r = subprocess.run(["gh", "release", "download", tag, "--repo", repo, "--pattern", "files.json", "--output", "-"], stdin=subprocess.DEVNULL, capture_output=True, env=ENV)
+    if r.returncode:
+        raise Held("The list of files could not be fetched back.")
+    return json.loads(sealed(r.stdout, lock, back=True))
+
+
 class Reading:
     """A file on its way into the archive: its sum is taken from the very bytes that go in, and no key goes with them."""
     def __init__(self, file, name):
@@ -317,10 +463,11 @@ def private(repo, make=False):
         raise Held(f"{repo} is not private, so nothing goes there.")
 
 
-def compare(repo, tag, pieces, sums, into=None):
+def compare(repo, tag, pieces, sums, into=None, lock=None):
     """Read the stored copy to its end and compare each file; with `into`, also lay it down there."""
     seen, modes = {}, []
-    with io.BufferedReader(Back(repo, tag, pieces), 1 << 20) as stream, tarfile.open(fileobj=stream, mode="r|gz") as tar:
+    back = io.BufferedReader(Back(repo, tag, pieces), 1 << 20)
+    with (io.BufferedReader(Through(back), 1 << 20) if lock else back) as stream, tarfile.open(fileobj=stream, mode="r|gz") as tar:
         for m in tar:
             if m.name.startswith("/") or ".." in Path(m.name).parts or m.name not in sums:
                 raise Held(f"The copy holds something that was not in the folder: {m.name}")
@@ -427,17 +574,17 @@ def forget_unfinished():
     write_notes("unfinished.jsonl", left)
 
 
-def store(folder, files, repo):
+def store(folder, files, repo, agreed):
     import fcntl
     with open(own("lock"), "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise Held("I am storing another folder right now. Ask again when that is done.") from None
-        return store_alone(folder, files, repo)
+        return store_alone(folder, files, repo, agreed)
 
 
-def store_alone(folder, files, repo):
+def store_alone(folder, files, repo, agreed):
     for name, _, _ in files:  # All of it is read for keys before the first byte leaves.
         path = folder / name
         if not name.endswith("/") and not path.is_symlink():
@@ -445,6 +592,9 @@ def store_alone(folder, files, repo):
                 source = Reading(f, name)
                 while source.read(1 << 20):
                     pass
+    lock = the_lock()
+    if lock != agreed:  # Between the yes and now.
+        raise Held("Your lock changed meanwhile. Ask again.")
     private(repo, make=True)
     forget_unfinished()
     room = own("room")
@@ -454,9 +604,11 @@ def store_alone(folder, files, repo):
     tag = (tag or "folder") + time.strftime("-%Y%m%d-%H%M%S")
     add_note("unfinished.jsonl", {"tag": tag, "repo": repo})
     run("gh", "release", "create", tag, "--repo", repo, "--title", folder.name, "--notes", "Being filled. Not complete until it says so.")
+    out = None
     try:
         sums = {}
-        out = Pieces(room, lambda path: run("gh", "release", "upload", tag, path, "--repo", repo))
+        pieces = Pieces(room, lambda path: run("gh", "release", "upload", tag, path, "--repo", repo))
+        out = Through(pieces, lock) if lock else pieces
         with tarfile.open(fileobj=out, mode="w|gz", format=tarfile.PAX_FORMAT) as tar:
             for name, _, _ in files:
                 path = folder / name
@@ -474,15 +626,17 @@ def store_alone(folder, files, repo):
                     sums[m.name] = "link " + m.linkname if m.issym() else "folder"
         out.finish()
         note = room / "files.json"
-        note.write_text(json.dumps(sums, ensure_ascii=False), encoding="utf-8")
+        note.write_bytes(sealed(json.dumps(sums, ensure_ascii=False).encode(), lock))
         run("gh", "release", "upload", tag, note, "--repo", repo)
-        if json.loads(run("gh", "release", "download", tag, "--repo", repo, "--pattern", "files.json", "--output", "-")) != sums:
+        if the_list(repo, tag, lock) != sums:
             raise Held("The list of files did not arrive as it was.")
-        compare(repo, tag, out.names, sums)
+        compare(repo, tag, pieces.names, sums, lock=lock)
         if look_through(folder) != files:
             raise Held("It changed while I stored it, so it stays.")
-        run("gh", "release", "edit", tag, "--repo", repo, "--notes", f"Complete. {count(files)} files, each compared after it was fetched back. By hand: gh release download {tag} --repo {repo}, then: cat part-* | tar xz")
+        run("gh", "release", "edit", tag, "--repo", repo, "--notes", f"Complete. {count(files)} files, each compared after it was fetched back. By hand: gh release download {tag} --repo {repo}, then: cat part-* | {'age -d -i lock-key.txt | ' if lock else ''}tar xz")
     except BaseException:
+        if lock and out:  # Its thread must not send another piece.
+            out.close()
         try:
             run("gh", "release", "delete", tag, "--repo", repo, "--yes", "--cleanup-tag")
         except (Held, OSError):
@@ -490,7 +644,7 @@ def store_alone(folder, files, repo):
         raise
     finally:
         shutil.rmtree(room, ignore_errors=True)
-    note = {"tag": tag, "repo": repo, "folder": str(folder), "bytes": sum(s for _, s, _ in files), "files": count(files), "pieces": out.names, "at": time.strftime("%Y-%m-%d")}
+    note = {"tag": tag, "repo": repo, "folder": str(folder), "bytes": sum(s for _, s, _ in files), "files": count(files), "pieces": pieces.names, "at": time.strftime("%Y-%m-%d"), **({"lock": lock} if lock else {})}
     add_note("receipts.jsonl", note)
     # It is finished. Were it still in that list, a lost receipt would have the next store delete the only copy.
     write_notes("unfinished.jsonl", [n for n in notes("unfinished.jsonl") if n["tag"] != tag])
@@ -524,9 +678,9 @@ def unused(seconds=40):
 class ColdStoreAgent(BasicAgent):
     def __init__(self):
         self.name = "ColdStore"
-        self.metadata = {"name": self.name, "description": "Frees room by moving a folder that is no longer used to the person's own private GitHub repository. look: big folders nobody touched lately. store: back one up, check every file, then move it to the Trash; it asks first. list: what is stored. restore: bring one back.",
-                         "asks_first": ["store", "restore"], "takes_seconds": 7200,
-                         "parameters": {"type": "object", "properties": {"action": {"type": "string", "enum": ["look", "store", "list", "restore"], "description": "look and list change nothing"},
+        self.metadata = {"name": self.name, "description": "Frees room by moving a folder that is no longer used to the person's own private GitHub repository. look: big folders nobody touched lately. store: back one up, check every file, then move it to the Trash; it asks first. list: what is stored. restore: bring one back. lock: from now on encrypt what is stored, with a key of their own; it asks first.",
+                         "asks_first": ["store", "restore", "lock"], "takes_seconds": 7200,
+                         "parameters": {"type": "object", "properties": {"action": {"type": "string", "enum": ["look", "store", "list", "restore", "lock"], "description": "look and list change nothing"},
                                         "query": {"type": "string", "description": "store: the folder. restore: its name in list"}, "approved": {"type": "string", "description": "The code from the first call, only after the person said yes."}}, "required": []}}
         super().__init__(self.name, self.metadata)
 
@@ -534,7 +688,7 @@ class ColdStoreAgent(BasicAgent):
         try:
             if sys.platform != "win32":
                 put_back()
-            return getattr(self, "do_" + (action if action in ("look", "store", "list", "restore") else "look"))(query or "", approved)
+            return getattr(self, "do_" + (action if action in ("look", "store", "list", "restore", "lock") else "look"))(query or "", approved)
         except Exception as e:
             if member():
                 return answer("That cannot be done there. The reason is for its owner: ask on that computer.", "error")
@@ -557,19 +711,38 @@ class ColdStoreAgent(BasicAgent):
         if not query.strip():
             raise Held("Say which folder.")
         folder = folder_named(query)
-        files, repo = look_through(folder), the_repo()
+        files, repo, lock = look_through(folder), the_repo(), the_lock()
         size = sum(s for _, s, _ in files)
-        code, question = asks(f"Move {folder.name} ({size / GB:.2f} GB) to your private GitHub?", f"{folder}\n{count(files)} files go to {repo} (made if it is not there, always private). Each is fetched back and compared. Then the folder goes to the Trash.{MAC}", "store", str(folder), repo, files)
+        code, question = asks(f"Move {folder.name} ({size / GB:.2f} GB) to your private GitHub?", f"{folder}\n{count(files)} files go to {repo} (made if it is not there, always private){', locked with your key: without it nobody can open them' if lock else ''}. Each is fetched back and compared. Then the folder goes to the Trash.{MAC}", "store", str(folder), repo, files, lock)
         if not code or approved != code:
             return question
-        note = store(folder, files, repo)
+        note = store(folder, files, repo, lock)
         try:
+            if lock and the_lock() != lock:  # A copy that nobody can open is none.
+                raise Held("its key is not here any more, and without it the copy can't be opened. Don't delete the folder until the key is back")
             to_trash(folder, files)
         except (Held, OSError) as e:
             if member():
                 raise
             return answer(f"{folder.name} is stored and every file was compared, but it is still here too: {e}. Look at it before you delete it. Back again with: ColdStore restore {note['tag']}")
         return answer(f"{folder.name} is stored, every one of its {count(files)} files was compared, and it is in the Trash. {size / GB:.2f} GB come free when you empty that. Back again with: ColdStore restore {note['tag']}")
+
+    def do_lock(self, query, approved):
+        if member() or sys.platform == "win32":
+            raise Held("A lock is made on the computer it is for, and not on Windows yet.")
+        if the_lock():
+            return answer(f"There is a lock already, and new folders go up encrypted. Its key lies in {lock_key()}. On paper: {DECODER}")
+        if not (shutil.which("age") and shutil.which("age-keygen")):
+            raise Held("I need the program age for that. Get it at https://github.com/FiloSottile/age")
+        code, question = asks("Lock what goes to the cold store from now on?", f"A new key is made in {lock_key()}. Without it nobody can open the folders, you neither. So put it on paper the same day. "
+                              "Folders stored before stay as they are. A folder's name, its size and the number of its files can still be seen in your repository.", "lock")
+        if not code or approved != code:
+            return question
+        run("age-keygen", "-o", lock_key())
+        os.chmod(lock_key(), 0o600)
+        write_lock(my_keys()[-1])
+        return answer(f"New folders are locked from now on. The key lies in {lock_key()}, and only there. Put it on paper today: open {DECODER}, choose \"Make private sheets\", and paste the line that begins with AGE-SECRET-KEY. "
+                      "One sheet and your chant open it, or any two sheets. Never paste the key into a chat.")
 
     def do_list(self, query, approved):
         if member():
@@ -584,20 +757,21 @@ class ColdStoreAgent(BasicAgent):
             code, question = asks(f"Bring {Path(note['folder']).name} back ({note['bytes'] / GB:.2f} GB)?", f"{note['folder']}\nIt is fetched from {note['repo']}.", "restore", note["tag"])
             if not code or approved != code:
                 return question
+        opens(note.get("lock"))
         the_repo()  # Which sign-in to go by.
         target = Path(note["folder"])
         if os.path.lexists(target):
             target = target.with_name(target.name + time.strftime(" back %Y-%m-%d %H.%M.%S"))
         if shutil.disk_usage(Path.home()).free < note["bytes"] * 1.1 + GB:
             raise Held("There is not enough room for it.")
-        sums = json.loads(run("gh", "release", "download", note["tag"], "--repo", note["repo"], "--pattern", "files.json", "--output", "-"))
+        sums = the_list(note["repo"], note["tag"], note.get("lock"))
         target.parent.mkdir(parents=True, exist_ok=True)
         for left in target.parent.glob(".cold-store-back-*"):  # My own, of one that was cut off. None runs for three hours.
             if time.time() - left.stat().st_mtime > 3 * 3600:
                 shutil.rmtree(left, ignore_errors=True)
         part = Path(tempfile.mkdtemp(prefix=".cold-store-back-", dir=target.parent))
         try:
-            compare(note["repo"], note["tag"], note["pieces"], sums, part)
+            compare(note["repo"], note["tag"], note["pieces"], sums, part, note.get("lock"))
             os.rename(part, target)
         except BaseException:
             shutil.rmtree(part, ignore_errors=True)

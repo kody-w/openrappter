@@ -45,10 +45,11 @@ raptr --task "Jobs restart"                   # start what failed again
 raptr --task "CleanUp clear"                  # old download caches, from its own short list
 raptr --task "ColdStore store old-films"      # to your own private GitHub repository, then the Trash
 raptr --task "ColdStore restore old-films"
+raptr --task "ColdStore lock"                 # from now on encrypted, with a key of your own
 raptr --task "Health look" --on RAPPTER-3     # the same on another computer of the pack
 ```
 
-- **They ask first.** Restarting, clearing and storing show you a card on that computer, every time. The yes stands for exactly
+- **They ask first.** Restarting, clearing, storing and locking show you a card on that computer, every time. The yes stands for exactly
   what the card names (for caches: which ones, not their size to the byte): when that changes, nothing is done. A model cannot give
   it. In a plain Brainstem it could, so there these three only look.
 - **"Tidy my computer"** means the whole of it. Without an AI the answer is how it is, how its way to the internet is, and what can go
@@ -63,6 +64,13 @@ raptr --task "Health look" --on RAPPTER-3     # the same on another computer of 
   It holds folders in which something changed in the last 14 days, Git work that is only here, and files that look like a key or a
   password. No list of those is complete, so look at what the card names. Contents, links, dates and permissions come back;
   Finder tags do not. A store has two hours: give it very big folders in parts. Not on Windows yet.
+- **ColdStore lock** encrypts what is stored from then on, with the program [age](https://github.com/FiloSottile/age), which you install
+  yourself. File names and contents can then be read only with your key; a folder's name, its size and the number of its files still show. The key lies in
+  `~/.cold-store/lock-key.txt` and nowhere else, and **without it nobody can open the folders, you neither**. So print it the same day:
+  the [creature sheets](https://github.com/kody-w/RAR/blob/main/docs/CREATURE-SHEETS.md) hold it as three folded QR codes. One sheet and a
+  chant only you know open it, or any two sheets. When the key is missing or is another one, ColdStore
+  stops instead of storing unlocked. On a new computer `restore` doesn't know your old stores yet: write the key into a file `lock-key.txt`
+  and open them by hand, with the line that each release in your repository tells you.
 - **Another computer of the pack** can ask for all of this. It hears how much and how many, never names or places.
 - **They are swappable.** They lie in `~/.openrappter/body/`. Change one, replace it or take it out, and the next question knows:
   no restart. An update leaves a file you changed or removed alone.

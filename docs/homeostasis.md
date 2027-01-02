@@ -82,7 +82,8 @@ has moved past. A run on `main` that has started is left to finish. It needs no 
 cancelled run can be started again. When GitHub had no machine for a check on a commit that still matters, it is asked
 for again, up to five attempts. The TypeScript tests on a Mac run once a night on `main`; when they failed they are asked for once
 more, and again when `main` has moved on, so a mend is proven without waiting for the next night. GitHub may leave out a run that is due at a set
-time: when the Macs' tests or the day of trouble had no turn on `main` for 26 hours, they are started. If GitHub leaves any question unanswered, that pass cancels nothing.
+time: when the Macs' tests or the day of trouble had no turn on `main` for 26 hours, they are started.
+A fix of the builder's that is ready and green everywhere else gets a turn on a Mac, once for each commit, as the session that merges those asks for it and may start none. If GitHub leaves any question unanswered, that pass cancels nothing.
 `python3 scripts/ci_tidy.py --dry-run` shows what it would do.
 
 ## A day of trouble

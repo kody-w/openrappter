@@ -307,6 +307,18 @@ describe('self-update', () => {
     expect(compile).not.toBeInstanceOf(OwnTrouble);
   });
 
+  it('has the development tools for the build, also when the gateway was started with NODE_ENV=production', async () => {
+    const dir = join(root, 'tools');
+    put(dir, 'package.json', JSON.stringify({ name: 'x', version: '1.0.0', scripts: { prepare: `node -e "require.resolve('tool/package.json')"`, build: 'node -e 0' }, devDependencies: { tool: 'file:tool' } }));
+    put(dir, 'tool/package.json', JSON.stringify({ name: 'tool', version: '1.0.0' }));
+    put(dir, 'package-lock.json', JSON.stringify({ name: 'x', version: '1.0.0', lockfileVersion: 3, requires: true, packages: {
+      '': { name: 'x', version: '1.0.0', devDependencies: { tool: 'file:tool' } },
+      'node_modules/tool': { resolved: 'tool', link: true }, tool: { version: '1.0.0', dev: true } } }));
+    put(dir, 'dist/index.js', '');
+    vi.stubEnv('NODE_ENV', 'production');
+    try { await realDeps(home).build(dir, true); } finally { vi.unstubAllEnvs(); }
+  });
+
   it('leaves a copy with its own commits or conflicting edits as it is', async () => {
     commit(origin, 'typescript/src.txt', 'two');
     put(install, 'typescript/src.txt', 'edited here');
